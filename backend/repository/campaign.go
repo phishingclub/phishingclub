@@ -1269,7 +1269,7 @@ func (r *Campaign) GetAllEvents(
 		return result, errs.Wrap(err)
 	}
 	if sortedByTime {
-		db = db.Clauses(eventTimeOrder(options.QueryArgs.Desc, walk))
+		db = db.Clauses(eventTimeOrder(dialectOf(db), options.QueryArgs.Desc, walk))
 		if !walk {
 			db = db.Where(r.dashboardCampaigns(companyID))
 		}
@@ -1323,13 +1323,14 @@ func (r *Campaign) GetEventsByCampaignID(
 	return r.getEventsInScope(ctx, scope, options, since, true)
 }
 
-// eventTimeOrder sorts campaign events by time and then by row id, so events
-// of the same time keep the order a walk of the created_at index gives. With
+// eventTimeOrder sorts campaign events by time and then by row id, the seq
+// column on postgres, so events of the same time keep the order they were
+// added in, the order a walk of the created_at index gives on sqlite. With
 // indexed false the time is not read through its index, so SQLite sorts the
 // rows the other predicates found.
-func eventTimeOrder(desc, indexed bool) clause.OrderBy {
+func eventTimeOrder(d Dialect, desc, indexed bool) clause.OrderBy {
 	createdAt := clause.Column{Table: database.CAMPAIGN_EVENT_TABLE, Name: "created_at"}
-	rowID := clause.Column{Table: database.CAMPAIGN_EVENT_TABLE, Name: "rowid"}
+	rowID := d.rowOrderColumn(database.CAMPAIGN_EVENT_TABLE)
 	if indexed {
 		return clause.OrderBy{Columns: []clause.OrderByColumn{
 			{Column: createdAt, Desc: desc},
@@ -1337,9 +1338,9 @@ func eventTimeOrder(desc, indexed bool) clause.OrderBy {
 		}}
 	}
 	if desc {
-		return clause.OrderBy{Expression: clause.Expr{SQL: "+? DESC, ? DESC", Vars: []any{createdAt, rowID}}}
+		return clause.OrderBy{Expression: clause.Expr{SQL: "? DESC, ? DESC", Vars: []any{notIndexed(createdAt), rowID}}}
 	}
-	return clause.OrderBy{Expression: clause.Expr{SQL: "+? ASC, ? ASC", Vars: []any{createdAt, rowID}}}
+	return clause.OrderBy{Expression: clause.Expr{SQL: "? ASC, ? ASC", Vars: []any{notIndexed(createdAt), rowID}}}
 }
 
 // campaignEventJoins joins the event type and the recipient to a campaign
@@ -1399,7 +1400,7 @@ func (r *Campaign) getEventsInScope(
 	}
 	createdAt := clause.Column{Table: database.CAMPAIGN_EVENT_TABLE, Name: "created_at"}
 	if queryArgs != options.QueryArgs {
-		db = db.Clauses(eventTimeOrder(options.QueryArgs.Desc, timeIndexed))
+		db = db.Clauses(eventTimeOrder(dialectOf(db), options.QueryArgs.Desc, timeIndexed))
 	}
 	// the time bounds as the sort reads the created_at column
 	var created any = createdAt
@@ -1505,7 +1506,7 @@ func (r *Campaign) EachCampaignEventForExport(
 				recipientCol("last_name"),
 				recipientCol("email"),
 			}},
-			eventTimeOrder(desc, false),
+			eventTimeOrder(dialectOf(r.DB), desc, false),
 		).
 		Where(clause.Eq{Column: eventCol("campaign_id"), Value: campaignID}).
 		Rows()
@@ -1805,7 +1806,7 @@ func (r *Campaign) GetEventsByProgramID(
 	case options.RecipientID != nil:
 		// one recipient is read through the recipient index, the unary plus
 		// keeps the campaign predicate off its index
-		campaign = clause.Expr{SQL: "+?", Vars: []any{campaign}}
+		campaign = notIndexed(campaign)
 	case eventsSortedByCreatedAt(options.QueryArgs):
 		few, err := r.programHasFewEvents(ctx, programID, options.EventTypeIDs)
 		if err != nil {
@@ -1818,7 +1819,7 @@ func (r *Campaign) GetEventsByProgramID(
 		} else {
 			// newest first walks the created_at index back and stops after
 			// one page, which SQLite does not pick without statistics
-			campaign = clause.Expr{SQL: "+?", Vars: []any{campaign}}
+			campaign = notIndexed(campaign)
 			res, ok, err := r.programEventsCappedWalk(ctx, programID, campaign, options)
 			if err != nil || ok {
 				return res, err
@@ -1867,7 +1868,7 @@ func (r *Campaign) programEventsCappedWalk(
 	// the stored text as it is
 	edge := r.DB.WithContext(ctx).
 		Model(&database.CampaignEvent{}).
-		Select("+? AS edge", createdAt)
+		Select("? AS edge", notIndexed(createdAt))
 	if options.CreatedFrom != nil {
 		edge = edge.Where(clause.Expr{SQL: "? >= ?", Vars: []any{createdAt, utils.RFC3339UTC(*options.CreatedFrom)}})
 	}
@@ -1945,7 +1946,7 @@ func (r *Campaign) programHasFewEvents(ctx context.Context, programID *uuid.UUID
 // eventsSortedByCreatedAt reports whether a page of events is sorted by when
 // the event was created
 func eventsSortedByCreatedAt(q *vo.QueryArgs) bool {
-	return q != nil && q.OrderBy == TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at")
+	return q != nil && sameColumnToken(activeDialect(), q.OrderBy, TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"))
 }
 
 // GetAll gets all campaigns with pagination
@@ -2314,7 +2315,7 @@ func (r *Campaign) EachProgramEventForExport(
 			}},
 			clause.OrderBy{Columns: []clause.OrderByColumn{
 				{Column: eventCol("created_at"), Desc: desc},
-				{Column: eventCol("rowid"), Desc: desc},
+				{Column: dialectOf(r.DB).rowOrderColumn(database.CAMPAIGN_EVENT_TABLE), Desc: desc},
 			}},
 		).
 		Where(clause.Expr{SQL: "? IN (?)", Vars: []any{eventCol("campaign_id"), r.programCampaignIDs(programID)}}).
@@ -2630,12 +2631,12 @@ func (r *Campaign) GetReadyToDataAnonymize(
 		Where(clause.Lte{Column: at, Value: utils.NowRFC3339UTC()}).
 		Where(clause.Or(
 			clause.Eq{Column: ran, Value: nil},
-			clause.Expr{SQL: "julianday(?) < julianday(?)", Vars: []any{ran, at}},
+			timeBefore(ran, at),
 		)).
 		Where(clause.Or(
 			clause.Eq{Column: closed, Value: nil},
 			clause.Eq{Column: ran, Value: nil},
-			clause.Expr{SQL: "julianday(?) < julianday(?)", Vars: []any{ran, closed}},
+			timeBefore(ran, closed),
 		)).
 		Where(clause.Eq{Column: clause.Column{Table: database.CAMPAIGN_TABLE, Name: "anonymized_at"}, Value: nil}), options.QueryArgs).
 		Find(&dbCampaigns)
@@ -2691,6 +2692,56 @@ func (r *Campaign) SaveEvent(
 	ctx context.Context,
 	campaignEvent *model.CampaignEvent,
 ) error {
+	res := r.DB.Model(&database.CampaignEvent{}).Create(campaignEventRow(campaignEvent))
+	if res.Error != nil {
+		return res.Error
+	}
+	return nil
+}
+
+// ErrEventCampaignClosed is returned by SaveEventIfOpen for an event whose
+// campaign is closed or anonymized, nothing is saved
+var ErrEventCampaignClosed = errors.New("the campaign of the event is closed")
+
+// SaveEventIfOpen saves a tracking event only while its campaign is open and
+// not anonymized, else it saves nothing and returns ErrEventCampaignClosed.
+// The caller then drops the event and what follows it (notable event,
+// webhooks), as for a request that came after the close.
+//
+// The insert and the check run in one short transaction, the insert first.
+// On sqlite the insert holds the write lock, so a close either committed
+// before the check, which sees it and rolls back, or waits for the commit and
+// then finds the event. On postgres the insert holds the event insert lock
+// shared until its commit (see dbengine.RegisterEventInsertLock), so a close
+// that committed after the check is followed by waitForEventInserts before
+// the anonymize writes, which waits for this commit.
+func (r *Campaign) SaveEventIfOpen(
+	ctx context.Context,
+	campaignEvent *model.CampaignEvent,
+) error {
+	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&database.CampaignEvent{}).Create(campaignEventRow(campaignEvent)).Error; err != nil {
+			return err
+		}
+		var open []int
+		if err := tx.Model(&database.Campaign{}).
+			Select("1").
+			Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: campaignEvent.CampaignID}).
+			Where(clause.Eq{Column: clause.Column{Name: "closed_at"}, Value: nil}).
+			Where(clause.Eq{Column: clause.Column{Name: "anonymized_at"}, Value: nil}).
+			Limit(1).
+			Scan(&open).Error; err != nil {
+			return err
+		}
+		if len(open) == 0 {
+			return ErrEventCampaignClosed
+		}
+		return nil
+	})
+}
+
+// campaignEventRow is the row SaveEvent and SaveEventIfOpen insert
+func campaignEventRow(campaignEvent *model.CampaignEvent) map[string]any {
 	row := map[string]any{
 		"id":          campaignEvent.ID.String(),
 		"event_id":    campaignEvent.EventID.String(),
@@ -2712,11 +2763,7 @@ func (r *Campaign) SaveEvent(
 		row["anonymized_id"] = campaignEvent.AnonymizedID.String()
 	}
 	AddTimestamps(row)
-	res := r.DB.Model(&database.CampaignEvent{}).Create(row)
-	if res.Error != nil {
-		return res.Error
-	}
-	return nil
+	return row
 }
 
 // HasMessageReadEvent checks if a recipient has a MESSAGE_READ event for a campaign
@@ -2827,8 +2874,10 @@ func (r *Campaign) UpdateByID(
 }
 
 // UpdateByIDWith updates a campaign like UpdateByID. When then is set, it
-// runs in the same transaction as the campaign row and its language routes,
-// so either all of them are written or none.
+// runs in the same transaction as the campaign row, its allow and deny lists
+// and its language routes, so either all of them are written or none. On
+// postgres the transaction can run more than once, so then must follow the
+// rules of RunInTx.
 func (r *Campaign) UpdateByIDWith(
 	ctx context.Context,
 	id *uuid.UUID,
@@ -2837,15 +2886,27 @@ func (r *Campaign) UpdateByIDWith(
 ) error {
 	row := campaign.ToDBMap()
 	AddUpdatedAt(row)
-	var writeErr error
-	if campaign.LanguageRoutes.IsSpecified() || then != nil {
-		// the campaign row and its language routes are written together
-		writeErr = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	allowDeny, allowDenyErr := campaign.AllowDenyIDs.Get()
+	replaceAllowDeny := allowDenyErr == nil
+	if campaign.LanguageRoutes.IsSpecified() || then != nil || replaceAllowDeny {
+		// the campaign row, its allow and deny lists and its language routes
+		// are written together. The campaign UPDATE comes first and holds the
+		// row on postgres, so two edits of one campaign replace the lists one
+		// after the other, and a list write that fails leaves the old lists.
+		// A pool change in then writes recipient rows that a template save
+		// with a null stamp writes in another order, so on postgres RunInTx
+		// runs the side a deadlock ends again.
+		return RunInTx(ctx, r.DB, func(tx *gorm.DB) error {
 			if err := tx.
 				Model(&database.Campaign{}).
 				Where("id = ?", id).
 				Updates(row).Error; err != nil {
 				return err
+			}
+			if replaceAllowDeny {
+				if err := replaceCampaignAllowDenyTx(tx, id, allowDeny); err != nil {
+					return err
+				}
 			}
 			if campaign.LanguageRoutes.IsSpecified() {
 				routes := map[string]string{}
@@ -2861,32 +2922,32 @@ func (r *Campaign) UpdateByIDWith(
 			}
 			return nil
 		})
-	} else {
-		writeErr = r.DB.
-			Model(&database.Campaign{}).
-			Where("id = ?", id).
-			Updates(row).Error
 	}
-	// a failed campaign write leaves the allow and deny lists as they are
-	if writeErr != nil {
-		return writeErr
-	}
+	return r.DB.
+		Model(&database.Campaign{}).
+		Where("id = ?", id).
+		Updates(row).Error
+}
 
-	if allowDeny, err := campaign.AllowDenyIDs.Get(); err == nil {
-		denyLen := len(allowDeny)
-		err = r.RemoveAllowDenyListsByCampaignID(ctx, id)
-		if err != nil {
-			return err
-		}
-		if denyLen > 0 {
-			err = r.AddAllowDenyLists(ctx, id, allowDeny)
-			if err != nil {
-				return err
-			}
-		}
+// replaceCampaignAllowDenyTx replaces the allow and deny lists of a campaign
+// inside tx: the links are deleted and the given lists linked
+func replaceCampaignAllowDenyTx(tx *gorm.DB, campaignID *uuid.UUID, allowDenyIDs []*uuid.UUID) error {
+	if err := tx.
+		Where("campaign_id = ?", campaignID).
+		Delete(&database.CampaignAllowDeny{}).Error; err != nil {
+		return err
 	}
-
-	return nil
+	if len(allowDenyIDs) == 0 {
+		return nil
+	}
+	batch := make([]database.CampaignAllowDeny, 0, len(allowDenyIDs))
+	for _, allowDenyID := range allowDenyIDs {
+		batch = append(batch, database.CampaignAllowDeny{
+			CampaignID:  campaignID,
+			AllowDenyID: allowDenyID,
+		})
+	}
+	return tx.Create(&batch).Error
 }
 
 // SetPausedByID marks a campaign as paused by setting its paused at timestamp.
@@ -2921,7 +2982,10 @@ func (r *Campaign) PauseOpenByID(
 }
 
 // SetClosedAtByID writes only the closed at time, so a campaign row loaded
-// earlier can not write back other columns that changed since
+// earlier can not write back other columns that changed since. Only a
+// campaign that is not closed is written: when no row changed, because the
+// campaign is closed or gone, it returns errs.ErrCampaignAlreadyClosed, so of
+// two closes at the same time only one goes on to the close event and stats.
 func (r *Campaign) SetClosedAtByID(
 	ctx context.Context,
 	id *uuid.UUID,
@@ -2929,10 +2993,18 @@ func (r *Campaign) SetClosedAtByID(
 ) error {
 	row := map[string]any{"closed_at": utils.RFC3339UTC(closedAt)}
 	AddUpdatedAt(row)
-	return r.DB.WithContext(ctx).
+	res := r.DB.WithContext(ctx).
 		Model(&database.Campaign{}).
 		Where("id = ?", id).
-		Updates(row).Error
+		Where(clause.Eq{Column: clause.Column{Name: "closed_at"}, Value: nil}).
+		Updates(row)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errs.ErrCampaignAlreadyClosed
+	}
+	return nil
 }
 
 // SetCloseAtByID writes only the time the campaign is set to close, so a
@@ -3051,13 +3123,33 @@ func (r *Campaign) RemoveCampaignRecipientGroupByGroupID(
 	return nil
 }
 
+// campaignDeleteLockTimeoutSQL bounds each lock wait of the campaign delete
+// transaction on postgres. A constant statement.
+const campaignDeleteLockTimeoutSQL = "SET LOCAL lock_timeout = '2s'"
+
 // DeleteByID deletes a campaign by id including its stats
 func (r *Campaign) DeleteByID(
 	ctx context.Context,
 	id *uuid.UUID,
 ) error {
-	// the pool rows and the campaign row go together
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// the pool rows and the campaign row go together. On postgres a lock wait
+	// that runs out of time ends the try and RunInTx runs it again.
+	err := RunInTx(ctx, r.DB, func(tx *gorm.DB) error {
+		// on postgres every lock wait of this transaction is bounded, so the
+		// FOR UPDATE below is held only for a few short statements: an event
+		// insert of this campaign waits for it while it holds the event insert
+		// lock shared, see dbengine.RegisterEventInsertLock
+		if dialectOf(tx).IsPostgres() {
+			if err := tx.Exec(campaignDeleteLockTimeoutSQL).Error; err != nil {
+				return err
+			}
+		}
+		// on postgres the row is locked first, so an event insert waits for
+		// the delete instead of adding an event between the event delete and
+		// the row delete. sqlite has one writer.
+		if _, err := lockRowForDelete(tx, &database.Campaign{}, id); err != nil {
+			return err
+		}
 		if err := tx.
 			Where("campaign_id = ?", id.String()).
 			Delete(&database.CampaignTemplatePool{}).Error; err != nil {
@@ -3219,6 +3311,11 @@ func (r *Campaign) AnonymizeCampaignEventData(
 		"metadata":   "",
 	}
 	AddUpdatedAt(row)
+	// on postgres an event insert in flight is waited for, so its row is
+	// scrubbed too, see waitForEventInserts
+	if err := waitForEventInserts(ctx, r.DB); err != nil {
+		return errs.Wrap(err)
+	}
 	res := r.DB.
 		Model(&database.CampaignEvent{}).
 		Where("campaign_id = ?", campaignID).
@@ -4230,7 +4327,7 @@ func (r *Campaign) getGroupedResultStatsByLanguage(
 		GROUP BY COALESCE(anonymized_id, recipient_id)
 	) AS ev ON ev.person = p.person
 	LEFT JOIN campaign_templates t ON t.id = p.template_id
-	GROUP BY p.template_id, p.language
+	GROUP BY p.template_id, p.language, t.language
 	`,
 		campaignID,
 		beforeID, pageID, afterID,
@@ -4335,7 +4432,7 @@ func (r *Campaign) HasLanguageGroupDataByCampaignID(
 		UNION
 		SELECT c.language_default AS language FROM campaigns c
 		WHERE c.id = ? AND c.language_route_by <> '' AND c.language_default <> ''
-	)`, id.String(), id.String()).Scan(&routed)
+	) AS routed`, id.String(), id.String()).Scan(&routed)
 	if res.Error != nil {
 		return false, res.Error
 	}
@@ -4352,7 +4449,7 @@ func (r *Campaign) HasLanguageGroupDataByCampaignID(
 		LEFT JOIN campaign_templates t ON t.id = COALESCE(cr.campaign_template_id, c.campaign_template_id)
 		WHERE cr.campaign_id = ?
 		LIMIT 2
-	)`, id.String()).Scan(&used)
+	) AS used`, id.String()).Scan(&used)
 	if res.Error != nil {
 		return false, res.Error
 	}

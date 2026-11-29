@@ -12,6 +12,8 @@
 	let downloadURL = false;
 	let newVersion = null;
 	let isUpdating = false;
+	// false on postgres, where a backup holds the files only
+	let backupIncludesDatabase = true;
 
 	let isUpdateAlertVisible = false;
 
@@ -31,6 +33,7 @@
 				newVersion = res.data.latestVersion;
 				isUpdateAvailable = res.data.updateAvailable || false;
 				isUpdateLocal = res.data.updateInApp || false;
+				backupIncludesDatabase = res.data.backupIncludesDatabase !== false;
 			}
 		} catch (e) {
 			console.error('failed to get update details:', e);
@@ -106,7 +109,13 @@
 									<p
 										class="mt-4 text-sm text-gray-600 dark:text-gray-300 transition-colors duration-200"
 									>
-										Consider creating a backup before updating to ensure you can restore if needed.
+										{#if backupIncludesDatabase}
+											Consider creating a backup before updating to ensure you can restore if needed.
+										{:else}
+											Consider creating a backup before updating. The backup holds the files only,
+											back up the PostgreSQL database with pg_dump or the backups of your database
+											service as well.
+										{/if}
 									</p>
 								</div>
 							</div>

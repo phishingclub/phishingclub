@@ -11,10 +11,8 @@ import (
 	"github.com/phishingclub/phishingclub/app"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // TestDevSeedFreshDatabase runs the full install and development seed on an
@@ -22,7 +20,7 @@ import (
 // countries it adds
 func TestDevSeedFreshDatabase(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "seed.db") + "?_foreign_keys=ON"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

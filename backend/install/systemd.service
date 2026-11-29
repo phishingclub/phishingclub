@@ -1,7 +1,7 @@
 [Unit]
 Description=Phishing Club
-After=network.target
-Wants=network.target
+After=network.target{{if .Postgres}} network-online.target postgresql.service{{end}}
+Wants=network.target{{if .Postgres}} network-online.target{{end}}
 
 [Service]
 Type=simple
@@ -19,8 +19,9 @@ RestrictRealtime=true
 RestrictSUIDSGID=true
 Restart=always
 RestartSec=5s
-StartLimitBurst=3
+{{if .Postgres}}StartLimitInterval=0
+{{else}}StartLimitBurst=3
 StartLimitInterval=60s
-
+{{end}}
 [Install]
 WantedBy=multi-user.target

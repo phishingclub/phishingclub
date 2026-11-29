@@ -212,6 +212,7 @@ func NewControllers(
 		Common:        common,
 		UpdateService: services.Update,
 		OptionService: services.Option,
+		BackupService: services.Backup,
 	}
 	importController := &controller.Import{
 		Common:        common,

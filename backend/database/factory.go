@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/mattn/go-sqlite3"
 	"github.com/phishingclub/phishingclub/config"
+	"github.com/phishingclub/phishingclub/database/dbengine"
 	"github.com/phishingclub/phishingclub/errs"
+	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -84,9 +87,73 @@ func FromConfig(conf config.Config) (*gorm.DB, error) {
 		}
 		innerDB.SetMaxOpenConns(sqliteMaxConns)
 		innerDB.SetMaxIdleConns(sqliteMaxConns)
+	case config.DatabaseEnginePostgres:
+		var err error
+		db, err = openPostgres(conf.Database())
+		if err != nil {
+			return nil, err
+		}
 	default:
 		return nil, config.ErrInvalidDatabase
 	}
+	// the repository helpers that quote without a connection at hand quote
+	// for this engine, a second engine in the process is refused
+	if err := dbengine.SetActive(db.Dialector); err != nil {
+		if sqlDB, dbErr := db.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
+		return nil, errs.Wrap(err)
+	}
+	return db, nil
+}
+
+// openPostgres opens the postgres database with the configured pool.
+// errors never hold the DSN password.
+func openPostgres(conf config.Database) (*gorm.DB, error) {
+	pool, err := conf.Pool()
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	// checked here too for callers that did not validate the config. The
+	// parse error is not passed on as it can hold parts of the DSN.
+	pgConf, err := pgx.ParseConfig(conf.DSN)
+	if err != nil {
+		return nil, errs.Wrap(config.ErrInvalidDatabaseDSN)
+	}
+	if err := config.CheckQueryExecMode(pgConf); err != nil {
+		return nil, errs.Wrap(err)
+	}
+	db, err := gorm.Open(dbengine.NewPostgres(postgres.Config{
+		DSN: conf.DSN,
+	}), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+		// driver errors become gorm errors such as gorm.ErrDuplicatedKey,
+		// the driver error stays readable, see dbengine.NewPostgres
+		TranslateError: true,
+	})
+	if err != nil {
+		// gorm keeps the pool it opened when the first ping fails
+		if db != nil {
+			if sqlDB, dbErr := db.DB(); dbErr == nil && sqlDB != nil {
+				_ = sqlDB.Close()
+			}
+		}
+		return nil, errs.Wrap(config.MaskDSNInError(err, conf.DSN))
+	}
+	innerDB, err := db.DB()
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	// campaign event inserts take the lock the event mark read waits on
+	if err := dbengine.RegisterEventInsertLock(db); err != nil {
+		_ = innerDB.Close()
+		return nil, errs.Wrap(err)
+	}
+	// IN lists bind one array parameter, see dbengine.RegisterArrayIN
+	dbengine.RegisterArrayIN(db)
+	innerDB.SetMaxOpenConns(pool.MaxOpenConns)
+	innerDB.SetMaxIdleConns(pool.MaxIdleConns)
+	innerDB.SetConnMaxLifetime(pool.ConnMaxLifetime)
 	return db, nil
 }
 

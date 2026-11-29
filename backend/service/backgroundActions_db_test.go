@@ -15,6 +15,7 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 )
 
@@ -65,8 +66,7 @@ func TestProgramResumeFailureIsShown(t *testing.T) {
 	if err := p.svc.Pause(p.ctx, session, &programID); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
-	if err := p.db.Exec(`CREATE TRIGGER fail_resume BEFORE UPDATE OF paused_at ON programs
-		WHEN NEW.paused_at IS NULL BEGIN SELECT RAISE(ABORT, 'resume refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(p.db, "fail_resume", "BEFORE UPDATE OF paused_at", "programs", "NEW.paused_at IS NULL", "resume refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	if err := p.svc.Resume(p.ctx, session, &programID); err != nil {
@@ -84,7 +84,7 @@ func TestProgramResumeFailureIsShown(t *testing.T) {
 	if program.ActionFailure == nil || program.ActionFailure.Action != programActionResume || program.ActionFailure.Reason == "" {
 		t.Fatalf("the failure must be shown, got %+v", program.ActionFailure)
 	}
-	if err := p.db.Exec(`DROP TRIGGER fail_resume`).Error; err != nil {
+	if err := testdb.DropFailTrigger(p.db, "fail_resume", "programs"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	if err := p.svc.resumeWait(p.ctx, session, &programID); err != nil {
@@ -146,8 +146,7 @@ func TestProgramAnonymizeDataInBackground(t *testing.T) {
 	}
 	f.svc.releaseAnonymizing(f.programID)
 
-	if err := f.db.Exec(`CREATE TRIGGER fail_scrub BEFORE UPDATE ON campaign_events
-		BEGIN SELECT RAISE(ABORT, 'scrub refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(f.db, "fail_scrub", "BEFORE UPDATE", "campaign_events", "", "scrub refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	if err := f.svc.AnonymizeDataByID(f.ctx, session, &f.programID); err != nil {
@@ -174,7 +173,7 @@ func TestProgramAnonymizeDataInBackground(t *testing.T) {
 	if err != nil || len(ids) != 1 || *ids[0] != f.programID {
 		t.Fatalf("the background pass must find the run: %v %v", ids, err)
 	}
-	if err := f.db.Exec(`DROP TRIGGER fail_scrub`).Error; err != nil {
+	if err := testdb.DropFailTrigger(f.db, "fail_scrub", "campaign_events"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	if err := f.svc.anonymizeDataWait(f.ctx, session, &f.programID); err != nil {
@@ -581,7 +580,7 @@ func (f *deleteFixture) enableForeignKeys() {
 		f.t.Fatalf("db: %v", err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if err := f.db.Exec("PRAGMA foreign_keys = ON").Error; err != nil {
+	if err := testdb.SetForeignKeys(f.db, true); err != nil {
 		f.t.Fatalf("foreign keys: %v", err)
 	}
 }
@@ -793,8 +792,7 @@ func TestCompanyDeleteNeverUnmarksAfterRemoval(t *testing.T) {
 	f.svc.releaseStopping(programID)
 
 	// the last write fails, the programs are gone and the mark stays
-	if err := f.db.Exec(`CREATE TRIGGER fail_company BEFORE DELETE ON companies
-		BEGIN SELECT RAISE(ABORT, 'company delete refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(f.db, "fail_company", "BEFORE DELETE", "companies", "", "company delete refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	f.companies.deletes.mu.Lock()
@@ -814,7 +812,7 @@ func TestCompanyDeleteNeverUnmarksAfterRemoval(t *testing.T) {
 	if err != nil || c.DeleteFailure == "" {
 		t.Fatalf("a delete that is tried again shows why it waits: %+v %v", c, err)
 	}
-	if err := f.db.Exec(`DROP TRIGGER fail_company`).Error; err != nil {
+	if err := testdb.DropFailTrigger(f.db, "fail_company", "companies"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	f.companies.deletes.mu.Lock()
@@ -899,8 +897,7 @@ func TestRecipientGroupDeleteNeverLeftEmptied(t *testing.T) {
 	f.create(&database.Campaign{ID: &campaignID, CreatedAt: &now, UpdatedAt: &now, Name: "campaign " + campaignID.String()})
 	f.create(&database.CampaignRecipientGroup{CampaignID: &campaignID, RecipientGroupID: &groupID})
 	pending := f.sendAt(campaignID, alice, time.Now().Add(time.Hour), false)
-	if err := f.db.Exec(`CREATE TRIGGER fail_group BEFORE DELETE ON recipient_groups
-		BEGIN SELECT RAISE(ABORT, 'group delete refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(f.db, "fail_group", "BEFORE DELETE", "recipient_groups", "", "group delete refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	if err := f.groups.DeleteByID(f.ctx, session, &groupID); err != nil {
@@ -913,7 +910,7 @@ func TestRecipientGroupDeleteNeverLeftEmptied(t *testing.T) {
 	if row := f.groupRow(groupID); row.DeletingAt == nil {
 		t.Fatal("a delete that removed something must keep its mark")
 	}
-	if err := f.db.Exec(`DROP TRIGGER fail_group`).Error; err != nil {
+	if err := testdb.DropFailTrigger(f.db, "fail_group", "recipient_groups"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	f.groups.deletes.mu.Lock()

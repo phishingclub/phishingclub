@@ -26,6 +26,7 @@ import (
 	"github.com/phishingclub/phishingclub/app"
 	"github.com/phishingclub/phishingclub/build"
 	"github.com/phishingclub/phishingclub/cli"
+	"github.com/phishingclub/phishingclub/config"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/errs"
@@ -151,7 +152,21 @@ func main() {
 	// setup database connection
 	db, err := app.SetupDatabase(conf)
 	if err != nil {
-		golog.Fatalf("Failed to connect to database: %s\nDSN: %s", err, conf.Database().DSN)
+		golog.Fatalf("Failed to connect to database: %s\nDSN: %s", err, conf.Database().DisplayDSN())
+	}
+	clearDatabaseSecretsFromEnv(conf)
+	// on postgres only one instance may use the database, the lock is taken
+	// before any migration and held until shutdown
+	instanceLock, runMode, err := acquireLockForRun(db, *flagRecovery, *flagMigrate)
+	if err != nil {
+		golog.Fatalf("Failed to start: %s", err)
+	}
+	if runMode == lockNextToServer {
+		// the running server has migrated the schema, recovery only
+		// changes one user and needs no migration or seeding
+		_, _ = fmt.Println("The server is running, recovering the account next to it")
+		interactiveAccountRecovery(app.NewRepositories(db), app.NewUtils())
+		return
 	}
 	logger, atomicLogger, auditLogger, err := app.SetupLogger(buildMode, conf)
 	if err != nil {
@@ -161,6 +176,19 @@ func main() {
 		_ = auditLogger.Sync()
 		_ = logger.Sync()
 	}()
+	// the lock ends with its session, for example when postgres restarts, and
+	// a second instance could then start, so losing it stops this process
+	instanceLock.Watch(database.InstanceLockCheckInterval, database.StopOnInstanceLockLoss(
+		func(err error) {
+			logger.Errorw("lost the database instance lock, stopping so that no second instance runs next to this one", "error", err)
+			_ = auditLogger.Sync()
+			_ = logger.Sync()
+		},
+		os.Exit,
+	))
+	if w := conf.Database().TransportWarning(); w != "" {
+		logger.Warnw(w, "dsn", conf.Database().DisplayDSN())
+	}
 	// logged before the stored log level is applied so it is always shown
 	if p := conf.AuditLogPath; len(p) > 0 {
 		logger.Infow("using audit log file", "path", p)
@@ -606,6 +634,9 @@ func main() {
 		}
 
 		// Close database connections
+		if err := instanceLock.Release(); err != nil {
+			logger.Errorw("Error releasing the database instance lock", "error", err)
+		}
 		sqlDB, err := db.DB()
 		if err != nil {
 			logger.Errorw("Error getting DB instance", "error", err)
@@ -754,4 +785,53 @@ func setLogLevels(db *gorm.DB, atomicLogger *zap.AtomicLevel, forceDebug bool) e
 		atomicLogger.SetLevel(zap.ErrorLevel)
 	}
 	return nil
+}
+
+// lockMode is how a run of the binary uses the instance lock
+type lockMode int
+
+const (
+	// lockHeld: this run holds the lock, it migrates and may run the server
+	lockHeld lockMode = iota
+	// lockNextToServer: a running server holds the lock, this one shot
+	// command runs next to it without migration or seeding
+	lockNextToServer
+)
+
+// acquireLockForRun takes the instance lock for this run. A running server
+// holds it on postgres, so a second server is refused. Account recovery
+// changes one user and runs next to the running server, which has already
+// migrated the schema. A named migration rewrites data in bulk and needs the
+// server stopped first. sqlite has no lock and always gets lockHeld.
+func acquireLockForRun(db *gorm.DB, recovery bool, migration string) (*database.InstanceLock, lockMode, error) {
+	lock, err := database.AcquireInstanceLock(db)
+	if err == nil {
+		return lock, lockHeld, nil
+	}
+	if !errors.Is(err, database.ErrOtherInstanceRunning) {
+		return nil, lockHeld, err
+	}
+	switch {
+	case migration != "":
+		return nil, lockHeld, fmt.Errorf("--migrate %s rewrites data in bulk, stop the server first: %w", migration, err)
+	case recovery:
+		return nil, lockNextToServer, nil
+	}
+	return nil, lockHeld, err
+}
+
+// clearDatabaseSecretsFromEnv removes the database secrets from the
+// environment once the pool is open, so no process started later inherits
+// them. pgx reads PGPASSWORD when the DSN is parsed, which happens once when
+// the pool is made, and new connections of the pool use that parsed config.
+func clearDatabaseSecretsFromEnv(conf *config.Config) {
+	if conf.Database().Engine != config.DatabaseEnginePostgres {
+		return
+	}
+	for _, key := range []string{
+		"PGPASSWORD",
+		config.EnvDatabaseDSN,
+	} {
+		_ = os.Unsetenv(key)
+	}
 }

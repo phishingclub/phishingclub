@@ -12,11 +12,10 @@ import (
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"gorm.io/gorm/logger"
 )
 
 // addEvents stores n events of one type for a campaign, each for a new person
@@ -121,7 +120,7 @@ func TestCampaignDeletesInBatches(t *testing.T) {
 // enforced as the app runs
 func TestCampaignDeleteAfterLateEvent(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "fk.db") + "?_foreign_keys=ON&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -267,11 +266,18 @@ func TestRepeatOffenderWindowBoundary(t *testing.T) {
 // TestPauseBetweenWritesRespectsCancel checks the pause between chunked writes
 // waits its time and ends early with the context error once the context ends
 func TestPauseBetweenWritesRespectsCancel(t *testing.T) {
+	// opened first, it sets the engine of the process the pause depends on
+	db := newProgramTestDB(t)
 	start := time.Now()
 	if err := PauseBetweenWrites(context.Background()); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
-	if took := time.Since(start); took < WriteChunkPause {
+	took := time.Since(start)
+	// postgres writes the chunks back to back, see writePacing
+	if testdb.IsPostgres() && took >= WriteChunkPause {
+		t.Fatalf("postgres paused for %v", took)
+	}
+	if !testdb.IsPostgres() && took < WriteChunkPause {
 		t.Fatalf("pause took %v, want at least %v", took, WriteChunkPause)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -285,7 +291,6 @@ func TestPauseBetweenWritesRespectsCancel(t *testing.T) {
 	}
 	// a batched delete stops at the first pause of an ended context and keeps
 	// the rows it did not reach
-	db := newProgramTestDB(t)
 	camp, eventID := ptrUUID(), ptrUUID()
 	addEvents(t, db, camp, eventID, deleteBatch*3)
 	ctx, cancel = context.WithCancel(context.Background())
@@ -394,21 +399,39 @@ func TestPacedUpdateReadsThenWrites(t *testing.T) {
 	db := newProgramTestDB(t)
 	ctx := context.Background()
 	repo := &CampaignRecipient{DB: db}
+	// the rows are read and written by rowid, by id on postgres
+	keyWhere := "rowid = ?"
+	if testdb.IsPostgres() {
+		keyWhere = "id = ?"
+	}
+	firstKey := func(dest any) (any, bool) {
+		switch keys := dest.(type) {
+		case *[]int64:
+			if len(*keys) > 0 {
+				return (*keys)[0], true
+			}
+		case *[]uuid.UUID:
+			if len(*keys) > 0 {
+				return (*keys)[0], true
+			}
+		}
+		return nil, false
+	}
 
 	// a row sent between the read and the write is not cancelled
 	camp := ptrUUID()
 	addSends(t, db, camp, ProgramWriteChunk+5)
-	var sentMeanwhile int64
+	var sentMeanwhile any
 	once := false
 	if err := db.Callback().Query().After("gorm:query").Register("zz_send_meanwhile", func(tx *gorm.DB) {
-		rowids, ok := tx.Statement.Dest.(*[]int64)
-		if once || !ok || len(*rowids) == 0 {
+		key, ok := firstKey(tx.Statement.Dest)
+		if once || !ok {
 			return
 		}
 		once = true
-		sentMeanwhile = (*rowids)[0]
+		sentMeanwhile = key
 		res := db.Session(&gorm.Session{NewDB: true}).Model(&database.CampaignRecipient{}).
-			Where("rowid = ?", sentMeanwhile).Update("sent_at", utils.NowRFC3339UTC())
+			Where(keyWhere, sentMeanwhile).Update("sent_at", utils.NowRFC3339UTC())
 		if res.Error != nil || res.RowsAffected != 1 {
 			t.Errorf("send meanwhile: %v %d", res.Error, res.RowsAffected)
 		}
@@ -427,7 +450,7 @@ func TestPacedUpdateReadsThenWrites(t *testing.T) {
 		t.Fatal("the rows must be read before the write")
 	}
 	var sent database.CampaignRecipient
-	db.Where("rowid = ?", sentMeanwhile).First(&sent)
+	db.Where(keyWhere, sentMeanwhile).First(&sent)
 	if sent.CancelledAt != nil {
 		t.Fatalf("a row sent between the read and the write must not be cancelled: sent %v cancelled %v", sent.SentAt, sent.CancelledAt)
 	}
@@ -442,7 +465,7 @@ func TestPacedUpdateReadsThenWrites(t *testing.T) {
 	anon := ptrUUID()
 	unlinked := addSends(t, db, anon, 2*ProgramWriteChunk+3)
 	if err := db.Model(&database.CampaignRecipient{}).Where("campaign_id = ?", anon).
-		Updates(map[string]any{"recipient_id": nil, "anonymized_id": gorm.Expr("id"), "message_id": gorm.Expr("id")}).Error; err != nil {
+		Updates(map[string]any{"recipient_id": nil, "anonymized_id": gorm.Expr("id"), "message_id": gorm.Expr("CAST(id AS TEXT)")}).Error; err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 	if err := repo.AnonymizeRowsOfCampaign(ctx, anon); err != nil {
@@ -459,10 +482,32 @@ func TestPacedUpdateReadsThenWrites(t *testing.T) {
 // pause and pauses once the writes since the last pause took half of
 // MaxBusyWait
 func TestWritePacer(t *testing.T) {
+	// sets the engine of the process the pause depends on
+	newProgramTestDB(t)
 	defer func(v time.Duration) { WriteChunkPause = v }(WriteChunkPause)
 	WriteChunkPause = 30 * time.Millisecond
 	ctx := context.Background()
 	var p WritePacer
+	if testdb.IsPostgres() {
+		// postgres never pauses, see writePacing, an ended context still ends
+		// the run
+		start := time.Now()
+		for i := 0; i < 5; i++ {
+			if err := p.Pause(ctx); err != nil {
+				t.Fatalf("pause: %v", err)
+			}
+			time.Sleep(MaxBusyWait / 2)
+		}
+		if took := time.Since(start); took >= 5*MaxBusyWait/2+WriteChunkPause {
+			t.Fatalf("postgres paused, the run took %v", took)
+		}
+		ended, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := p.Pause(ended); !errors.Is(err, context.Canceled) {
+			t.Fatalf("pause on an ended context: %v", err)
+		}
+		return
+	}
 	start := time.Now()
 	for i := 0; i < 5; i++ {
 		if err := p.Pause(ctx); err != nil {

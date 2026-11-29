@@ -16,12 +16,11 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // newPauseResumeService builds a Campaign service with only the dependencies the
@@ -31,7 +30,7 @@ import (
 func newPauseResumeService(t *testing.T) (*Campaign, *gorm.DB) {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "pauseresume.db")
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

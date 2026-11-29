@@ -114,26 +114,41 @@ func (r *Program) GetCampaignStepID(ctx context.Context, campaignID *uuid.UUID) 
 // are found through the unsent campaign index. A close runs it after it let
 // go of the lifecycle lock, so it must not be called while that lock or a
 // transaction is held.
+//
+// On postgres the write repeats the untaken check, so a send the sender took
+// after the batch was read is not cancelled, and the loop ends only when no
+// untaken send is left, see inBatch and batchWritesDone.
 func (r *Program) CancelAllUnsent(ctx context.Context, programID *uuid.UUID) error {
+	postgres := dialectOf(r.DB).IsPostgres()
+	inProgram := func() clause.Expression {
+		return clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "campaign_id"}, r.programCampaignIDs(programID)}}
+	}
 	for {
 		batch := r.DB.
 			Model(&database.CampaignRecipient{}).
 			Select("id").
-			Where(clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "campaign_id"}, r.programCampaignIDs(programID)}}).
+			Where(inProgram()).
 			Where(untakenSends()).
 			Limit(ProgramWriteChunk)
 		now := utils.NowRFC3339UTC()
-		res := r.DB.WithContext(ctx).
+		write := r.DB.WithContext(ctx).
 			Model(&database.CampaignRecipient{}).
-			Where(clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "id"}, batch}}).
-			Updates(map[string]any{
-				"cancelled_at": now,
-				"updated_at":   now,
-			})
+			Where(clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "id"}, batch}})
+		if postgres {
+			write = write.Where(untakenSends())
+		}
+		res := write.Updates(map[string]any{
+			"cancelled_at": now,
+			"updated_at":   now,
+		})
 		if res.Error != nil {
 			return errs.Wrap(res.Error)
 		}
-		if res.RowsAffected < ProgramWriteChunk {
+		done, err := batchWritesDone(ctx, r.DB, &database.CampaignRecipient{}, clause.And(inProgram(), untakenSends()), res.RowsAffected, ProgramWriteChunk)
+		if err != nil {
+			return errs.Wrap(err)
+		}
+		if done {
 			return nil
 		}
 		if err := PauseBetweenWrites(ctx); err != nil {
@@ -175,27 +190,33 @@ func (r *Program) StopEnrollments(ctx context.Context, programID *uuid.UUID) err
 
 // updateEnrollmentsPaced sets fields on the enrollments that match where, at
 // most ProgramWriteChunk rows per write with PauseAfterWrite between two
-// writes. The fields must make a row stop matching where, or the loop would
-// find the same rows again.
+// writes. Each batch is found and written in one statement, see inBatch, and
+// the loop ends when no row matches where, see batchWritesDone. The fields
+// must make a row stop matching where, or the loop would find the same rows
+// again.
 func (r *Program) updateEnrollmentsPaced(ctx context.Context, where clause.Expression, fields map[string]any) error {
 	for {
-		batch := r.DB.Session(&gorm.Session{NewDB: true}).
-			Model(&database.ProgramEnrollment{}).
-			Select("rowid").
-			Where(where).
-			Limit(ProgramWriteChunk)
+		batch, err := inBatch(r.DB, &database.ProgramEnrollment{}, where, ProgramWriteChunk)
+		if err != nil {
+			return errs.Wrap(err)
+		}
 		start := time.Now()
 		res := r.DB.WithContext(ctx).
 			Model(&database.ProgramEnrollment{}).
-			Where(clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "rowid"}, batch}}).
+			Where(batch).
 			Updates(fields)
 		if res.Error != nil {
 			return errs.Wrap(res.Error)
 		}
-		if res.RowsAffected < ProgramWriteChunk {
+		took := time.Since(start)
+		done, err := batchWritesDone(ctx, r.DB, &database.ProgramEnrollment{}, where, res.RowsAffected, ProgramWriteChunk)
+		if err != nil {
+			return errs.Wrap(err)
+		}
+		if done {
 			return nil
 		}
-		if err := PauseAfterWrite(ctx, time.Since(start)); err != nil {
+		if err := PauseAfterWrite(ctx, took); err != nil {
 			return err
 		}
 	}
@@ -248,7 +269,8 @@ func (r *Program) SetFieldsAndCampaignPause(
 // finishes, or until the end date is moved later. It returns how many
 // campaigns it changed. Each statement reads the programs and writes the
 // campaigns at once, so a pause or resume that runs at the same time is not
-// undone.
+// undone: on sqlite the one writer orders the statement and the pause, on
+// postgres the programs it reads are locked FOR SHARE, see lockProgramsShared.
 func (r *Program) ReconcileCampaignPause(ctx context.Context) (int64, error) {
 	now := utils.NowRFC3339UTC()
 	endAt := clause.Column{Name: "end_at"}
@@ -261,7 +283,7 @@ func (r *Program) ReconcileCampaignPause(ctx context.Context) (int64, error) {
 		clause.Eq{Column: endAt, Value: nil},
 		clause.Gt{Column: endAt, Value: at},
 	)
-	pausedPrograms := r.DB.Model(&database.Program{}).
+	pausedPrograms := lockProgramsShared(r.DB.Model(&database.Program{})).
 		Select("id").
 		Where(clause.Or(
 			clause.Neq{Column: clause.Column{Name: "paused_at"}, Value: nil},
@@ -280,7 +302,7 @@ func (r *Program) ReconcileCampaignPause(ctx context.Context) (int64, error) {
 		return 0, errs.Wrap(res.Error)
 	}
 	changed := res.RowsAffected
-	runningPrograms := r.DB.Model(&database.Program{}).
+	runningPrograms := lockProgramsShared(r.DB.Model(&database.Program{})).
 		Select("id").
 		Where(clause.Eq{Column: clause.Column{Name: "paused_at"}, Value: nil}).
 		Where(notEnded)
@@ -295,6 +317,21 @@ func (r *Program) ReconcileCampaignPause(ctx context.Context) (int64, error) {
 		return changed, errs.Wrap(res.Error)
 	}
 	return changed + res.RowsAffected, nil
+}
+
+// lockProgramsShared makes a postgres sub select of programs lock the rows it
+// reads FOR SHARE. A pause or resume updates the program row before the
+// campaigns, so the sub select waits for one that has not committed and then
+// reads the program again, and a pause that starts later waits for the
+// statement. Without it the sub select reads the snapshot of the statement
+// start and the campaign write undoes a pause that committed meanwhile. The
+// lock order is program, then campaign, the order of the pause. sqlite gets
+// the query as it is, its one writer orders the statements.
+func lockProgramsShared(q *gorm.DB) *gorm.DB {
+	if !dialectOf(q).IsPostgres() {
+		return q
+	}
+	return q.Clauses(clause.Locking{Strength: clause.LockingStrengthShare})
 }
 
 // RemovedStepSend is a send that is neither sent nor cancelled in an open
@@ -498,8 +535,8 @@ func (r *Program) GetProgramsWithStaleCampaignSettings(ctx context.Context, limi
 		Where(clause.Eq{Column: program("closing_at"), Value: nil}).
 		Where(clause.Eq{Column: program("deleting_at"), Value: nil}).
 		Where(clause.Or(
-			clause.Expr{SQL: "? IS NOT ?", Vars: []any{campaign("deny_page_id"), program("deny_page_id")}},
-			clause.Expr{SQL: "? IS NOT ?", Vars: []any{campaign("evasion_page_id"), program("evasion_page_id")}},
+			nullSafeNotEqual(campaign("deny_page_id"), program("deny_page_id")),
+			nullSafeNotEqual(campaign("evasion_page_id"), program("evasion_page_id")),
 			clause.Expr{SQL: "? <> (? AND NOT ?)", Vars: []any{campaign("save_submitted_data"), program("save_submitted_data"), program("is_anonymous")}},
 			clause.Expr{SQL: "EXISTS (?)", Vars: []any{missingAllowDeny}},
 			clause.Expr{SQL: "EXISTS (?)", Vars: []any{extraAllowDeny}},

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"fmt"
 	"time"
 
@@ -20,6 +22,43 @@ import (
 type Session struct {
 	Common
 	SessionRepository *repository.Session
+	// UserRepository reads the API key of a user for StillValid
+	UserRepository *repository.User
+}
+
+// StillValid reports whether the session a long request began with, such as
+// a websocket stream, still allows it. A stored session must not be logged
+// out, expired (an expire all or a password change) or past its max age, and
+// its user must exist, see repository.Session.IsLiveByID; the idle timeout is
+// not checked, the stream does not renew the session. An API key session
+// needs the user to still hold the key the request was made with, apiKey.
+func (s *Session) StillValid(ctx context.Context, session *model.Session, apiKey string) (bool, error) {
+	if session == nil {
+		return false, nil
+	}
+	if session.IsAPITokenRequest {
+		if session.User == nil || s.UserRepository == nil || apiKey == "" {
+			return false, nil
+		}
+		userID, err := session.User.ID.Get()
+		if err != nil {
+			return false, nil
+		}
+		stored, err := s.UserRepository.GetAPIKey(ctx, &userID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, errs.Wrap(err)
+		}
+		if stored == "" {
+			return false, nil
+		}
+		want := sha256.Sum256([]byte(stored))
+		got := sha256.Sum256([]byte(apiKey))
+		return subtle.ConstantTimeCompare(want[:], got[:]) == 1, nil
+	}
+	return s.SessionRepository.IsLiveByID(ctx, session.ID)
 }
 
 // GetSession returns a session if one exists associated with the request
@@ -333,25 +372,14 @@ func (s *Session) ExpireAllByUserID(
 		s.Logger.Errorw("failed to get user from session when expiring session", "error", err)
 		return err
 	}
-	sessions, err := s.SessionRepository.GetAllActiveSessionByUserID(
-		ctx,
-		userID,
-		&repository.SessionOption{},
-	)
+	// one statement, so a session created while it runs is either expired or
+	// created after it
+	expired, err := s.SessionRepository.ExpireAllByUserID(ctx, userID, nil)
 	if err != nil {
-		s.Logger.Errorw("failed to get user sessions when expiring session", "error", err)
+		s.Logger.Errorw("failed to expire the sessions of a user", "error", err)
 		return err
 	}
-	if len(sessions.Rows) == 0 {
-		s.Logger.Debugw("no sessions to remove", "userID", userID.String())
-	}
-	for _, session := range sessions.Rows {
-		err = s.SessionRepository.Expire(ctx, session.ID)
-		if err != nil {
-			s.Logger.Errorw("failed a users expiring session", "error", err)
-			return err
-		}
-	}
+	ae.Details["expiredSessions"] = expired
 	s.AuditLogAuthorized(ae)
 
 	return nil

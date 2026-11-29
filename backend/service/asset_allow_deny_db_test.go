@@ -15,10 +15,9 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 type assetFilterFixture struct {
@@ -35,11 +34,11 @@ func newAssetFilterFixture(t *testing.T) *assetFilterFixture {
 	t.Helper()
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "filter.db") + "?_foreign_keys=ON&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+	if err := testdb.SetForeignKeys(db, false); err != nil {
 		t.Fatalf("pragma: %v", err)
 	}
 	if err := db.AutoMigrate(
@@ -55,7 +54,7 @@ func newAssetFilterFixture(t *testing.T) *assetFilterFixture {
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if err := db.Exec("PRAGMA foreign_keys = ON").Error; err != nil {
+	if err := testdb.SetForeignKeys(db, true); err != nil {
 		t.Fatalf("pragma: %v", err)
 	}
 	common := Common{Logger: zap.NewNop().Sugar()}

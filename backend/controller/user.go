@@ -43,6 +43,8 @@ type UserLoginRequest struct {
 // UserSetupTOTPRequest is a request for setting up TOTP
 type UserSetupTOTPRequest struct {
 	Password string `json:"password"`
+	// TOTP is the current code, needed only when MFA is already enabled
+	TOTP string `json:"totp"`
 }
 
 // UserSetupDisableTOTPRequest is a request for disabling TOTP
@@ -592,9 +594,13 @@ func (c *User) Login(g *gin.Context) {
 				c.Response.BadRequestMessage(g, "Invalid recovery code")
 				return
 			}
-			// as the recovery code is valid, we can now disable MFA
-			// no session exists yet during login so pass nil
-			err = c.UserService.DisableTOTP(g, nil, &userID, g.ClientIP())
+			// as the recovery code is valid, MFA is disabled. The write uses
+			// the code up, a login that sent the same code at once fails here
+			err = c.UserService.DisableTOTPWithRecoveryCode(g, &userID, recoveryCode, g.ClientIP())
+			if errors.Is(err, errs.ErrUserWrongRecoveryCode) {
+				c.Response.BadRequestMessage(g, "Invalid recovery code")
+				return
+			}
 			if ok := c.handleErrors(g, err); !ok {
 				return
 			}
@@ -753,15 +759,32 @@ func (c *User) SetupTOTP(g *gin.Context) {
 		c.Response.ValidationFailed(g, "Password", err)
 		return
 	}
+	var currentCode *vo.String64
+	if len(request.TOTP) > 0 {
+		currentCode, err = vo.NewString64(request.TOTP)
+		if err != nil {
+			c.Response.ValidationFailed(g, "TOTP", err)
+			return
+		}
+	}
 	// get and save TOTP for user
 	totpValues, err := c.UserService.SetupTOTP(
 		g.Request.Context(),
 		session,
 		passwd,
+		currentCode,
 	)
 	// handle response
 	if errors.Is(err, errs.ErrAuthenticationFailed) {
 		c.Response.BadRequestMessage(g, "Incorrect password")
+		return
+	}
+	if errors.Is(err, errs.ErrMFAEnabled) {
+		c.Response.BadRequestMessage(g, "MFA is already enabled, disable it first")
+		return
+	}
+	if errors.Is(err, errs.ErrUserWrongTOTP) {
+		c.Response.BadRequestMessage(g, "Invalid TOTP")
 		return
 	}
 	if ok := handleServerError(g, c.Response, err); !ok {

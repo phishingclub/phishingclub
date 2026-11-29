@@ -56,7 +56,7 @@ func (r *Program) GetIDsToDataAnonymize(ctx context.Context, now time.Time, skip
 		clause.Lte{Column: at, Value: now.UTC()},
 		clause.Or(
 			clause.Eq{Column: ran, Value: nil},
-			clause.Expr{SQL: "julianday(?) < julianday(?)", Vars: []any{ran, at}},
+			timeBefore(ran, at),
 		),
 	)
 	// a run by hand that did not finish
@@ -361,42 +361,88 @@ func (r *Program) MoveEventsToPseudonyms(ctx context.Context, campaignID *uuid.U
 	// is found by the person the event still names
 	fields["anonymized_id"] = clause.Expr{SQL: "(?)", Vars: []any{pseudonym}}
 	fields["recipient_id"] = nil
-	return r.updateCampaignEventsPaced(ctx, campaignID, notIndexedNeq("recipient_id"), fields)
+	named := notIndexedNeq("recipient_id")
+	return r.updateCampaignEventsPaced(ctx, campaignID, named, named, fields)
 }
 
 // ScrubCampaignEventData removes the submitted data, IP address, user agent
 // and browser metadata of every event of a campaign and keeps who the event
 // is about, see updateCampaignEventsPaced
 func (r *Program) ScrubCampaignEventData(ctx context.Context, campaignID *uuid.UUID) error {
-	return r.updateCampaignEventsPaced(ctx, campaignID, nil, scrubbedEventFields())
+	return r.updateCampaignEventsPaced(ctx, campaignID, nil, notScrubbedEvent(), scrubbedEventFields())
+}
+
+// notScrubbedEvent matches an event that still holds a value
+// scrubbedEventFields removes. The columns are not read through an index.
+func notScrubbedEvent() clause.Expression {
+	col := func(name string) clause.Expression { return notIndexed(clause.Column{Name: name}) }
+	return clause.Or(
+		clause.Expr{SQL: "? IS NOT NULL", Vars: []any{col("ip_address")}},
+		clause.Expr{SQL: "? IS NULL", Vars: []any{col("user_agent")}},
+		clause.Expr{SQL: "? <> ?", Vars: []any{col("user_agent"), "anonymized"}},
+		clause.Expr{SQL: "? <> ?", Vars: []any{col("data"), "anonymized"}},
+		clause.Expr{SQL: "? <> ?", Vars: []any{col("metadata"), ""}},
+	)
 }
 
 // updateCampaignEventsPaced sets fields on the events of a campaign that
 // match filter, or on all of them when filter is nil. The events are walked
-// once in the order of the campaign and event index, by event and row id,
-// at most ProgramWriteChunk per write with PauseAfterWrite between two
-// writes, so a large campaign does not hold the database for long. filter
-// must not read an index, see notIndexedNeq, and is repeated on the write so
-// a row changed in between is left as it is. It must not be called inside a
-// transaction or while the lifecycle lock is held.
+// once in the order of the campaign and event index, by event and row order
+// (rowid on sqlite, seq on postgres, see rowOrderColumn), at most
+// ProgramWriteChunk per write with PauseAfterWrite between two writes, so a
+// large campaign does not hold the database for long. On sqlite a new event
+// gets a higher rowid than every event before it, so one added during the
+// walk to the event bucket being walked is still reached. postgres reads the
+// walk through idx_campaign_events_campaign_event_seq, sqlite through the
+// campaign and event index, which holds the rowid. filter must not read an
+// index, see notIndexedNeq, and is repeated on the write so a row changed in
+// between is left as it is. It must not be called inside a transaction or
+// while the lifecycle lock is held.
+//
+// postgres gives out a seq at insert and not at commit, so an event with a
+// seq below the walk cursor can commit after the walk passed it. Once the
+// walk ends postgres waits for the event inserts in flight to end (see
+// waitForEventInserts) and walks again from the start over the events that
+// match pending, which a written row no longer matches, so only the rows the
+// first walk did not reach are written.
 func (r *Program) updateCampaignEventsPaced(
+	ctx context.Context,
+	campaignID *uuid.UUID,
+	filter clause.Expression,
+	pending clause.Expression,
+	fields map[string]any,
+) error {
+	if err := r.walkCampaignEventsPaced(ctx, campaignID, filter, fields); err != nil {
+		return err
+	}
+	if !dialectOf(r.DB).IsPostgres() {
+		return nil
+	}
+	if err := waitForEventInserts(ctx, r.DB); err != nil {
+		return errs.Wrap(err)
+	}
+	return r.walkCampaignEventsPaced(ctx, campaignID, pending, fields)
+}
+
+// walkCampaignEventsPaced is the walk of updateCampaignEventsPaced
+func (r *Program) walkCampaignEventsPaced(
 	ctx context.Context,
 	campaignID *uuid.UUID,
 	filter clause.Expression,
 	fields map[string]any,
 ) error {
 	eventColumn := clause.Column{Name: "event_id"}
-	rowidColumn := clause.Column{Name: "rowid"}
+	keyColumn := dialectOf(r.DB).rowOrderColumn("")
 	started := false
 	lastEvent := ""
-	var lastRowID int64
+	lastKey := int64(0)
 	for {
 		q := r.DB.WithContext(ctx).
 			Model(&database.CampaignEvent{}).
-			Select("? AS row_id, ? AS event_id", rowidColumn, eventColumn).
+			Select("? AS row_id, ? AS event_id", keyColumn, eventColumn).
 			Where(clause.Eq{Column: clause.Column{Name: "campaign_id"}, Value: campaignID})
 		if started {
-			q = q.Where(clause.Expr{SQL: "(?, ?) > (?, ?)", Vars: []any{eventColumn, rowidColumn, lastEvent, lastRowID}})
+			q = q.Where(clause.Expr{SQL: "(?, ?) > (?, ?)", Vars: []any{eventColumn, keyColumn, lastEvent, lastKey}})
 		}
 		if filter != nil {
 			q = q.Where(filter)
@@ -407,7 +453,7 @@ func (r *Program) updateCampaignEventsPaced(
 		}
 		if err := q.Order(clause.OrderBy{Columns: []clause.OrderByColumn{
 			{Column: eventColumn},
-			{Column: rowidColumn},
+			{Column: keyColumn},
 		}}).Limit(ProgramWriteChunk).Scan(&rows).Error; err != nil {
 			return errs.Wrap(err)
 		}
@@ -416,7 +462,7 @@ func (r *Program) updateCampaignEventsPaced(
 		}
 		started = true
 		lastEvent = rows[len(rows)-1].EventID
-		lastRowID = rows[len(rows)-1].RowID
+		lastKey = rows[len(rows)-1].RowID
 		rowids := make([]int64, len(rows))
 		for i, row := range rows {
 			rowids[i] = row.RowID
@@ -424,7 +470,7 @@ func (r *Program) updateCampaignEventsPaced(
 		start := time.Now()
 		write := r.DB.WithContext(ctx).
 			Model(&database.CampaignEvent{}).
-			Where(clause.IN{Column: rowidColumn, Values: int64Values(rowids)})
+			Where(clause.IN{Column: keyColumn, Values: int64Values(rowids)})
 		if filter != nil {
 			write = write.Where(filter)
 		}

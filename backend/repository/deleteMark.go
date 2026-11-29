@@ -109,13 +109,13 @@ func (r *Company) GetDeleteBlockers(ctx context.Context, id *uuid.UUID) ([]strin
 }
 
 // HasDomainNamed reports whether a company has a domain of the given name,
-// in any case
+// in any case of the ASCII letters
 func (r *Company) HasDomainNamed(ctx context.Context, id *uuid.UUID, name string) (bool, error) {
 	var n int64
 	err := r.DB.WithContext(ctx).
 		Model(&database.Domain{}).
 		Where(clause.Eq{Column: clause.Column{Name: "company_id"}, Value: id}).
-		Where(clause.Expr{SQL: "LOWER(?) = LOWER(?)", Vars: []any{clause.Column{Name: "name"}, name}}).
+		Where(equalIgnoringASCIICase(clause.Column{Name: "name"}, name)).
 		Count(&n).Error
 	if err != nil {
 		return false, errs.Wrap(err)

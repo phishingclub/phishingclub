@@ -13,10 +13,9 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 type assetDeleteFixture struct {
@@ -31,7 +30,7 @@ func newAssetDeleteFixture(t *testing.T) *assetDeleteFixture {
 	t.Helper()
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "asset.db") + "?_foreign_keys=OFF"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

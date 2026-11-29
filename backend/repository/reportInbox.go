@@ -361,12 +361,16 @@ type PendingMessage struct {
 // PendingMessages returns pending messages of an inbox that last failed before
 // the given time, the ones that failed longest ago first
 func (r *ReportInbox) PendingMessages(ctx context.Context, inboxID *uuid.UUID, limit int, failedBefore time.Time) ([]PendingMessage, error) {
+	order, err := nullsFirst(r.DB, clause.Column{Name: "last_failed_at"})
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
 	var rows []database.ReportInboxMessage
 	res := r.DB.WithContext(ctx).
 		Where("report_inbox_id = ?", inboxID.String()).
 		Where("pending = ?", true).
 		Where("last_failed_at IS NULL OR last_failed_at < ?", fixedTime(failedBefore)).
-		Order("last_failed_at").
+		Order(order).
 		Limit(limit).
 		Find(&rows)
 	if res.Error != nil {
@@ -410,8 +414,8 @@ func (r *ReportInbox) SampleRecipientEmails(ctx context.Context, companyID *uuid
 	}
 	db := r.DB.WithContext(ctx).Model(&database.Recipient{}).
 		Where("email IS NOT NULL").
-		Where("LOWER(email) LIKE ?", "%@"+domain).
-		Where("LOWER(email) <> ?", strings.ToLower(mailbox)).
+		Where(clause.Expr{SQL: "? LIKE ?", Vars: []any{lowerASCII(clause.Column{Name: "email"}), "%@" + domain}}).
+		Where(clause.Expr{SQL: "? <> ?", Vars: []any{lowerASCII(clause.Column{Name: "email"}), strings.ToLower(mailbox)}}).
 		// a deactivated recipient often has no mailbox any more
 		Where("scim_soft_deleted_at IS NULL")
 	if companyID == nil {

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
 )
@@ -259,9 +260,11 @@ func TestProgramEnrollmentMigrateCreatesIndexes(t *testing.T) {
 		t.Fatalf("migrate sends: %v", err)
 	}
 	has := func(name string) bool {
-		var n int64
-		db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", name).Scan(&n)
-		return n > 0
+		ok, err := testdb.HasIndex(db, name)
+		if err != nil {
+			t.Fatalf("index %s: %v", name, err)
+		}
+		return ok
 	}
 	for _, name := range []string{
 		"idx_program_enrollments_status_due",

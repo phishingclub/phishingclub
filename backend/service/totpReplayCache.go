@@ -24,26 +24,20 @@ func (c *TOTPReplayCache) key(userID, token string) string {
 	return userID + ":" + token
 }
 
-// isUsed reports whether token has already been consumed for userID within the window.
-func (c *TOTPReplayCache) isUsed(userID, token string) bool {
+// tryUse records token as used for userID and reports true, or reports false
+// when it was already used within the window. The check and the record are
+// one step under the lock, so of two requests with the same token only one
+// gets true. Call it only after the token was validated, so a wrong token
+// never uses up a right one.
+func (c *TOTPReplayCache) tryUse(userID, token string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	usedAt, ok := c.entries[c.key(userID, token)]
-	if !ok {
+	k := c.key(userID, token)
+	if usedAt, ok := c.entries[k]; ok && time.Since(usedAt) <= totpWindow {
 		return false
 	}
-	if time.Since(usedAt) > totpWindow {
-		delete(c.entries, c.key(userID, token))
-		return false
-	}
+	c.entries[k] = time.Now()
 	return true
-}
-
-// markUsed records token as consumed for userID.
-func (c *TOTPReplayCache) markUsed(userID, token string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.entries[c.key(userID, token)] = time.Now()
 }
 
 func (c *TOTPReplayCache) runCleanup() {

@@ -11,6 +11,7 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -200,12 +201,11 @@ func TestProgramCloseReleasesLockForBulk(t *testing.T) {
 // fails in its long part. The returned function removes the refusal.
 func failCampaignClose(t *testing.T, db *gorm.DB) func() {
 	t.Helper()
-	if err := db.Exec(`CREATE TRIGGER fail_campaign_close BEFORE UPDATE OF closed_at ON campaigns
-		WHEN NEW.closed_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'close refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(db, "fail_campaign_close", "BEFORE UPDATE OF closed_at", "campaigns", "NEW.closed_at IS NOT NULL", "close refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	return func() {
-		if err := db.Exec(`DROP TRIGGER fail_campaign_close`).Error; err != nil {
+		if err := testdb.DropFailTrigger(db, "fail_campaign_close", "campaigns"); err != nil {
 			t.Fatalf("drop trigger: %v", err)
 		}
 	}
@@ -303,8 +303,7 @@ func TestProgramDeleteReleasesLockForBulk(t *testing.T) {
 	if err := p.db.Model(&database.Campaign{}).Where("id = ?", campaigns[2]).Update("name", "blocked").Error; err != nil {
 		t.Fatalf("name campaign: %v", err)
 	}
-	if err := p.db.Exec(`CREATE TRIGGER fail_delete BEFORE DELETE ON campaigns
-		WHEN OLD.name = 'blocked' BEGIN SELECT RAISE(ABORT, 'delete refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(p.db, "fail_delete", "BEFORE DELETE", "campaigns", "OLD.name = 'blocked'", "delete refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	if err := p.svc.DeleteByID(p.ctx, session, &programID); err != nil {
@@ -353,7 +352,7 @@ func TestProgramDeleteReleasesLockForBulk(t *testing.T) {
 	if p.loadProgram(programID).IsClosed() {
 		t.Fatalf("the scheduler must not close a program being deleted")
 	}
-	if err := p.db.Exec(`DROP TRIGGER fail_delete`).Error; err != nil {
+	if err := testdb.DropFailTrigger(p.db, "fail_delete", "campaigns"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	if err := p.svc.DeleteByID(p.ctx, session, &programID); err != nil {

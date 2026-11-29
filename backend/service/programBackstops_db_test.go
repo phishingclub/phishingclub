@@ -13,6 +13,7 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 	"gorm.io/gorm"
 )
@@ -154,12 +155,11 @@ func TestScimDeprovisionKeepsProgramSends(t *testing.T) {
 // fail until the returned func is called
 func failReactivation(t *testing.T, db *gorm.DB) func() {
 	t.Helper()
-	if err := db.Exec(`CREATE TRIGGER fail_reactivate BEFORE UPDATE OF status ON program_enrollments
-		WHEN OLD.status = 'completed' AND NEW.status = 'active' BEGIN SELECT RAISE(ABORT, 'reactivate refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(db, "fail_reactivate", "BEFORE UPDATE OF status", "program_enrollments", "OLD.status = 'completed' AND NEW.status = 'active'", "reactivate refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	return func() {
-		if err := db.Exec(`DROP TRIGGER fail_reactivate`).Error; err != nil {
+		if err := testdb.DropFailTrigger(db, "fail_reactivate", "program_enrollments"); err != nil {
 			t.Fatalf("drop trigger: %v", err)
 		}
 	}

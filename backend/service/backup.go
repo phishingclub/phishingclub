@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/phishingclub/phishingclub/data"
+	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/validate"
@@ -45,7 +46,19 @@ type BackupStatus struct {
 	EndTime      time.Time `json:"endTime"`
 	BackupPath   string    `json:"backupPath"`
 	Progress     string    `json:"progress"`
+	// DatabaseIncluded is false on postgres, where the backup holds the
+	// files only and the operator backs up the database
+	DatabaseIncluded bool `json:"databaseIncluded"`
 }
+
+// BackupDatabaseNotice tells why a backup holds no database. A postgres
+// database is not a file next to the application, the operator backs it up
+// with pg_dump or the backups of a managed service.
+const BackupDatabaseNotice = "the database is not part of this backup: it runs on postgres and must be backed up by the operator, for example with pg_dump or the backups of a managed database service"
+
+// backupDatabaseNoticeFile is the file in a backup without a database that
+// holds BackupDatabaseNotice
+const backupDatabaseNoticeFile = "DATABASE_NOT_INCLUDED.txt"
 
 // BackupResult represents the result of a backup operation
 type BackupResult struct {
@@ -60,7 +73,14 @@ var (
 	currentBackupStatus *BackupStatus
 )
 
-// CreateBackup creates a backup of the database and files
+// IncludesDatabase reports whether a backup holds the database. sqlite is a
+// file the backup copies, a postgres database is backed up by the operator.
+func (b *Backup) IncludesDatabase() bool {
+	return b.DB == nil || !database.IsPostgres(b.DB)
+}
+
+// CreateBackup creates a backup of the database and files. On postgres it
+// holds the files and a notice that the database is not included.
 func (b *Backup) CreateBackup(
 	ctx context.Context,
 	session *model.Session,
@@ -142,12 +162,26 @@ func (b *Backup) performBackup(ctx context.Context) error {
 		return errs.Wrap(err)
 	}
 
-	currentBackupStatus.Progress = "backing up database"
-	b.Logger.Debugw("starting database backup")
+	if b.IncludesDatabase() {
+		currentBackupStatus.DatabaseIncluded = true
+		currentBackupStatus.Progress = "backing up database"
+		b.Logger.Debugw("starting database backup")
 
-	// backup database directly to backup root
-	if err := b.backupDatabase(ctx, backupDir); err != nil {
-		return errs.Wrap(err)
+		// backup database directly to backup root
+		if err := b.backupDatabase(ctx, backupDir); err != nil {
+			return errs.Wrap(err)
+		}
+	} else {
+		// no PRAGMA and no sqlite file: a db.sqlite3 left from an earlier
+		// sqlite install would hold old data, not the postgres database
+		b.Logger.Infow("backup holds the files only, " + BackupDatabaseNotice)
+		if err := os.WriteFile(
+			filepath.Join(backupDir, backupDatabaseNoticeFile),
+			[]byte(BackupDatabaseNotice+"\n"),
+			0o600,
+		); err != nil {
+			return errs.Wrap(err)
+		}
 	}
 
 	currentBackupStatus.Progress = "backing up files"

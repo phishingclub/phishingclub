@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/database/dbengine"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/vo"
@@ -330,6 +331,11 @@ func (rg *RecipientGroup) countStaticRecipients(
 	return count, nil
 }
 
+// recipientColumnIsNull matches a recipient whose column is null
+func recipientColumnIsNull(column string) clause.Expression {
+	return clause.Eq{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: column}, Value: nil}
+}
+
 // countDynamicRecipients counts recipients that match a dynamic group's filter
 func (rg *RecipientGroup) countDynamicRecipients(
 	ctx context.Context,
@@ -339,9 +345,9 @@ func (rg *RecipientGroup) countDynamicRecipients(
 		return 0, fmt.Errorf("invalid filter field: %s", group.FilterField)
 	}
 	db := rg.DB.Model(&database.Recipient{}).
-		Where(fmt.Sprintf("`%s`.`deleted_at` IS NULL", database.RECIPIENT_TABLE)).
-		Where(fmt.Sprintf("`%s`.`scim_soft_deleted_at` IS NULL", database.RECIPIENT_TABLE)).
-		Where(fmt.Sprintf("`%s`.`%s` = ?", database.RECIPIENT_TABLE, group.FilterField), group.FilterValue)
+		Where(recipientColumnIsNull("deleted_at")).
+		Where(recipientColumnIsNull("scim_soft_deleted_at")).
+		Where(clause.Eq{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: group.FilterField}, Value: group.FilterValue})
 	db = whereCompany(db, database.RECIPIENT_TABLE, group.CompanyID)
 	var count int64
 	if err := db.Count(&count).Error; err != nil {
@@ -464,7 +470,7 @@ func (rg *RecipientGroup) GetRecipientsByGroupID(
 		return result, errs.Wrap(err)
 	}
 	if options.ExcludeSoftDeleted {
-		db = db.Where(fmt.Sprintf("`%s`.`scim_soft_deleted_at` IS NULL", database.RECIPIENT_TABLE))
+		db = db.Where(recipientColumnIsNull("scim_soft_deleted_at"))
 	}
 	dbRes := withPeek(db.
 		Model(&database.Recipient{}).
@@ -551,10 +557,10 @@ func (rg *RecipientGroup) getDynamicRecipientsByGroup(
 		return result, errs.Wrap(err)
 	}
 	db = db.Model(&database.Recipient{}).
-		Where(fmt.Sprintf("`%s`.`deleted_at` IS NULL", database.RECIPIENT_TABLE)).
-		Where(fmt.Sprintf("`%s`.`%s` = ?", database.RECIPIENT_TABLE, group.FilterField), group.FilterValue)
+		Where(recipientColumnIsNull("deleted_at")).
+		Where(clause.Eq{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: group.FilterField}, Value: group.FilterValue})
 	if options.ExcludeSoftDeleted {
-		db = db.Where(fmt.Sprintf("`%s`.`scim_soft_deleted_at` IS NULL", database.RECIPIENT_TABLE))
+		db = db.Where(recipientColumnIsNull("scim_soft_deleted_at"))
 	}
 	db = whereCompany(db, database.RECIPIENT_TABLE, group.CompanyID)
 
@@ -629,9 +635,15 @@ func (rg *RecipientGroup) RemoveRecipients(
 	groupID *uuid.UUID,
 	recipientIDs []*uuid.UUID,
 ) error {
-	result := rg.DB.
-		Where("recipient_group_id = ? AND recipient_id IN ?", groupID, recipientIDs).
-		Delete(&database.RecipientGroupRecipient{})
+	db := rg.DB.Where("recipient_group_id = ? AND recipient_id IN ?", groupID, recipientIDs)
+	// on postgres the ids are bound as one array, so a group of any size
+	// fits in one statement. An empty list removes nothing on both engines.
+	if dialectOf(rg.DB).IsPostgres() {
+		db = rg.DB.
+			Where("recipient_group_id = ?", groupID).
+			Where(dbengine.AnyOf(clause.Column{Name: "recipient_id"}, uuidValuesOrNull(recipientIDs)))
+	}
+	result := db.Delete(&database.RecipientGroupRecipient{})
 
 	if result.Error != nil {
 		return result.Error

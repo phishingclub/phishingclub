@@ -22,11 +22,10 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // fakeGraph serves the Graph and login endpoints the report inbox uses
@@ -246,11 +245,11 @@ type reportInboxFixture struct {
 func newReportInboxFixture(t *testing.T) *reportInboxFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "reportinbox.db") + "?_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+	if err := testdb.SetForeignKeys(db, false); err != nil {
 		t.Fatalf("pragma: %v", err)
 	}
 	if err := db.AutoMigrate(
@@ -907,6 +906,16 @@ func blockingGraph(t *testing.T, release chan struct{}, listed chan struct{}) *h
 		_ = json.NewEncoder(w).Encode(map[string]any{"internetMessageId": "<x@y>", "body": map[string]any{"content": ""}})
 	}))
 	t.Cleanup(srv.Close)
+	// a test that fails before it releases the list would leave the handler
+	// waiting and srv.Close with it. Cleanups run last added first, so this
+	// releases the handler before the server closes.
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
 	return srv
 }
 

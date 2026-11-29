@@ -228,7 +228,8 @@ func TestAdvanceAtEndMakesNoCampaign(t *testing.T) {
 	p := newProgramServiceTest(t)
 	programID := p.program(model.ProgramLoopComplete)
 	p.step(programID, 0, true)
-	end := time.Now().UTC().Add(-time.Minute)
+	// whole microseconds, the precision postgres stores
+	end := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 	p.setProgram(programID, map[string]any{"end_at": end})
 	e := p.enroll(programID, p.recipient("alice@example.com"), 0)
 	if err := p.svc.advanceEnrollment(p.ctx, nil, p.loadProgram(programID), e, time.Now(), nil, nil); err != nil {

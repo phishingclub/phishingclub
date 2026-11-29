@@ -41,7 +41,7 @@ func (r *Program) GetReportEnabledIDs(ctx context.Context) ([]*uuid.UUID, error)
 		Where(clause.Or(
 			clause.Eq{Column: closedAt, Value: nil},
 			clause.Eq{Column: lastEnd, Value: nil},
-			clause.Expr{SQL: "julianday(?) < julianday(?)", Vars: []any{lastEnd, closedAt}},
+			timeBefore(lastEnd, closedAt),
 		)), "id")
 }
 

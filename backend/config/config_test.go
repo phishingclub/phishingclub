@@ -75,6 +75,8 @@ func newTestConfig() *Config {
 }
 
 func TestNewConfig(t *testing.T) {
+	// a DSN in the environment of the developer must not change the result
+	t.Setenv(EnvDatabaseDSN, "")
 	t.Run("happy path", testNewConfigHappyPath)
 	t.Run("invalid administration address and port split", testNewConfigInvalidAdministrationAddress)
 	t.Run("invalid administration ip", testNewConfigInvalidAdministrationIP)
@@ -259,8 +261,8 @@ func testNewConfigInvalidAdministrationPortString(t *testing.T) {
 }
 
 func testNewConfigInvalidDatabase(t *testing.T) {
-	// postgres is not supported, only sqlite3
-	for _, engine := range []string{"foobar", "postgres"} {
+	// sqlite3 and postgres are the supported engines, names are exact
+	for _, engine := range []string{"foobar", "postgresql", "sqlite", "Postgres"} {
 		testNewConfigWithDatabaseEngine(t, engine)
 	}
 }
@@ -325,7 +327,7 @@ func TestWriteToFile(t *testing.T) {
 		return
 	}
 	m.
-		On("Write", filepath, conf, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, os.FileMode(0644)).
+		On("Write", filepath, conf, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, os.FileMode(0600)).
 		Return(0, nil)
 	err = c.SetFileWriter(&m)
 	if err != nil {
@@ -340,6 +342,7 @@ func TestWriteToFile(t *testing.T) {
 }
 
 func TestToDTO(t *testing.T) {
+	t.Setenv(EnvDatabaseDSN, "")
 	addr := "127.0.0.1:1234"
 	c, err := NewConfig(
 		DEFAULT_ACME_EMAIL,

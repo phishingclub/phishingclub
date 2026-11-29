@@ -13,11 +13,10 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 type companyScopeFixture struct {
@@ -33,12 +32,12 @@ type companyScopeFixture struct {
 func newCompanyScopeFixture(t *testing.T) *companyScopeFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "scope.db") + "?_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	// rows reference each other only by id here, the scope check is what is tested
-	if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+	if err := testdb.SetForeignKeys(db, false); err != nil {
 		t.Fatalf("pragma: %v", err)
 	}
 	if err := db.AutoMigrate(

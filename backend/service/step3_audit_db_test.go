@@ -18,12 +18,10 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestOAuthExchangeAudit(t *testing.T) {
@@ -125,7 +123,7 @@ func TestManualCampaignStatsAudit(t *testing.T) {
 
 func TestCampaignTemplateRemoveDomainAudit(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tpl.db") + "?_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,11 +156,11 @@ func TestCampaignTemplateRemoveDomainAudit(t *testing.T) {
 // only the campaigns the removal actually closed are named in the event
 func TestCampaignTemplateRemoveDomainNamesClosedCampaigns(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "tplc.db") + "?_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+	if err := testdb.SetForeignKeys(db, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&database.CampaignTemplate{}, &database.CampaignTemplateLanguage{}, &database.Campaign{}, &database.CampaignTemplatePool{}, &database.CampaignLanguageRoute{}); err != nil {

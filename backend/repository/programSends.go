@@ -336,8 +336,9 @@ const programIdentityBatch = 500
 // releases both. Only rows that carry a pseudonym are changed, so the
 // results stay countable by it, and rows not yet sent are never touched. It
 // writes in batches with a pause between them, see PauseAfterWrite, so no
-// single write holds the database for long and other writers get a turn. The
-// caller holds no lock.
+// single write holds the database for long and other writers get a turn. It
+// ends when no such row is left, see batchWritesDone. The caller holds no
+// lock.
 func (r *Program) RemoveIdentityOfSendsBefore(
 	ctx context.Context,
 	programID *uuid.UUID,
@@ -351,6 +352,8 @@ func (r *Program) RemoveIdentityOfSendsBefore(
 		// sent_at. It holds only the sent rows that still name a person, so
 		// a batch does not walk the rows changed before. Through the campaign
 		// and recipient index it would walk every row of the program again.
+		// sent_at is stored as RFC3339 UTC text, so it is compared as such
+		sentBefore := clause.Lt{Column: clause.Column{Name: "sent_at"}, Value: utils.RFC3339UTC(before)}
 		batch := r.DB.
 			Model(&database.CampaignRecipient{}).
 			Select("id").
@@ -358,8 +361,7 @@ func (r *Program) RemoveIdentityOfSendsBefore(
 			Where(clause.Neq{Column: clause.Column{Name: "recipient_id"}, Value: nil}).
 			Where(clause.Neq{Column: clause.Column{Name: "anonymized_id"}, Value: nil}).
 			Where(clause.Neq{Column: clause.Column{Name: "sent_at"}, Value: nil}).
-			// sent_at is stored as RFC3339 UTC text, so it is compared as such
-			Where(clause.Lt{Column: clause.Column{Name: "sent_at"}, Value: utils.RFC3339UTC(before)}).
+			Where(sentBefore).
 			Limit(programIdentityBatch)
 		start := time.Now()
 		res := r.DB.WithContext(ctx).
@@ -373,10 +375,21 @@ func (r *Program) RemoveIdentityOfSendsBefore(
 			return total, errs.Wrap(res.Error)
 		}
 		total += res.RowsAffected
-		if res.RowsAffected < programIdentityBatch {
+		took := time.Since(start)
+		done, err := batchWritesDone(ctx, r.DB, &database.CampaignRecipient{}, clause.And(
+			r.inProgramCampaigns(programID, false),
+			clause.Neq{Column: clause.Column{Name: "recipient_id"}, Value: nil},
+			clause.Neq{Column: clause.Column{Name: "anonymized_id"}, Value: nil},
+			clause.Neq{Column: clause.Column{Name: "sent_at"}, Value: nil},
+			sentBefore,
+		), res.RowsAffected, programIdentityBatch)
+		if err != nil {
+			return total, errs.Wrap(err)
+		}
+		if done {
 			return total, nil
 		}
-		if err := PauseAfterWrite(ctx, time.Since(start)); err != nil {
+		if err := PauseAfterWrite(ctx, took); err != nil {
 			return total, err
 		}
 	}
@@ -387,7 +400,8 @@ func (r *Program) RemoveIdentityOfSendsBefore(
 // after RemoveIdentityOfSendsBefore. Such an entry would keep the person and
 // what was captured linked to the campaign. An entry of a send that still
 // names the person is kept. The entries are deleted in chunks with a pause
-// between them, see PauseAfterWrite. The caller holds no lock.
+// between them, see PauseAfterWrite, until no such entry is left, see
+// batchWritesDone. The caller holds no lock.
 func (r *Program) DeleteUnlinkedDeviceCodes(ctx context.Context, programID *uuid.UUID) error {
 	codeCampaign := clause.Column{Table: database.MICROSOFT_DEVICE_CODE_TABLE, Name: "campaign_id"}
 	codeRecipient := clause.Column{Table: database.MICROSOFT_DEVICE_CODE_TABLE, Name: "recipient_id"}
@@ -397,11 +411,14 @@ func (r *Program) DeleteUnlinkedDeviceCodes(ctx context.Context, programID *uuid
 		Select("id").
 		Where(clause.Expr{SQL: "? = ?", Vars: []any{clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "campaign_id"}, codeCampaign}}).
 		Where(clause.Expr{SQL: "? = ?", Vars: []any{clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "recipient_id"}, codeRecipient}})
+	inProgram := func() clause.Expression {
+		return clause.Expr{SQL: "? IN (?)", Vars: []any{codeCampaign, r.programCampaignIDs(programID)}}
+	}
 	for {
 		batch := r.DB.Session(&gorm.Session{NewDB: true}).
 			Model(&database.MicrosoftDeviceCode{}).
 			Select("id").
-			Where(clause.Expr{SQL: "? IN (?)", Vars: []any{codeCampaign, r.programCampaignIDs(programID)}}).
+			Where(inProgram()).
 			Where(clause.Neq{Column: codeRecipient, Value: nil}).
 			Where(clause.Expr{SQL: "NOT EXISTS (?)", Vars: []any{send}}).
 			Limit(programIdentityBatch)
@@ -412,10 +429,19 @@ func (r *Program) DeleteUnlinkedDeviceCodes(ctx context.Context, programID *uuid
 		if res.Error != nil {
 			return errs.Wrap(res.Error)
 		}
-		if res.RowsAffected < programIdentityBatch {
+		took := time.Since(start)
+		done, err := batchWritesDone(ctx, r.DB, &database.MicrosoftDeviceCode{}, clause.And(
+			inProgram(),
+			clause.Neq{Column: codeRecipient, Value: nil},
+			clause.Expr{SQL: "NOT EXISTS (?)", Vars: []any{send}},
+		), res.RowsAffected, programIdentityBatch)
+		if err != nil {
+			return errs.Wrap(err)
+		}
+		if done {
 			return nil
 		}
-		if err := PauseAfterWrite(ctx, time.Since(start)); err != nil {
+		if err := PauseAfterWrite(ctx, took); err != nil {
 			return err
 		}
 	}

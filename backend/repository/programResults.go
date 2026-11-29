@@ -3,15 +3,20 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/database/dbengine"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -60,7 +65,8 @@ type ProgramSendRow struct {
 
 // ProgramEventRow is one event on a program campaign
 type ProgramEventRow struct {
-	// RowID is the row id of the event, see LatestCampaignEventRowID
+	// RowID is the row id of the event, its seq on postgres, see
+	// LatestCampaignEventRowID
 	RowID        int64
 	CampaignID   uuid.UUID
 	RecipientID  *uuid.UUID
@@ -82,13 +88,6 @@ func (r *Program) GetCampaignInfos(ctx context.Context, programID *uuid.UUID) ([
 		return nil, errs.Wrap(res.Error)
 	}
 	return rows, nil
-}
-
-// notIndexed wraps a column in a unary plus, which keeps the value as it is
-// but stops SQLite from reading the predicate through an index on the column.
-// It steers the planner to a better index when the statistics are missing.
-func notIndexed(column clause.Column) clause.Expr {
-	return clause.Expr{SQL: "+?", Vars: []any{column}}
 }
 
 // inProgramCampaigns limits rows to the hidden campaigns of a program. With
@@ -580,7 +579,7 @@ func (r *Program) EachEventRowAfter(
 		return nil
 	}
 	rows, err := selectEventRow(r.DB.WithContext(ctx).Model(&database.CampaignEvent{})).
-		Where(clause.Gt{Column: clause.Column{Name: "rowid"}, Value: rowID}).
+		Where(clause.Gt{Column: dialectOf(r.DB).rowOrderColumn(""), Value: rowID}).
 		Where(r.inProgramCampaigns(programID, false)).
 		Where(clause.IN{Column: clause.Column{Name: "event_id"}, Values: values}).
 		Rows()
@@ -591,10 +590,10 @@ func (r *Program) EachEventRowAfter(
 }
 
 // selectEventRow selects the columns scanEventRows reads, the time as text
-// as in selectSentRow
+// as in selectSentRow, and the row id, the seq column on postgres
 func selectEventRow(db *gorm.DB) *gorm.DB {
 	return db.Select("?, ?, ?, ?, ?, ?",
-		clause.Column{Name: "rowid"},
+		dialectOf(db).rowOrderColumn(""),
 		clause.Column{Name: "campaign_id"},
 		clause.Column{Name: "recipient_id"},
 		clause.Column{Name: "anonymized_id"},
@@ -766,11 +765,11 @@ func (r *Program) GetEnrollmentPage(
 		if q != nil && strings.TrimSpace(q.Search) != "" {
 			search := strings.ReplaceAll(strings.TrimSpace(q.Search), "%", " ")
 			search = strings.ReplaceAll(search, "_", " ")
-			like := "%" + search + "%"
+			pattern := "%" + search + "%"
 			db = db.Where(clause.Or(
-				clause.Like{Column: clause.Column{Table: ProgramEnrollmentRecipientAlias, Name: "email"}, Value: like},
-				clause.Like{Column: clause.Column{Table: ProgramEnrollmentRecipientAlias, Name: "first_name"}, Value: like},
-				clause.Like{Column: clause.Column{Table: ProgramEnrollmentRecipientAlias, Name: "last_name"}, Value: like},
+				like(clause.Column{Table: ProgramEnrollmentRecipientAlias, Name: "email"}, pattern),
+				like(clause.Column{Table: ProgramEnrollmentRecipientAlias, Name: "first_name"}, pattern),
+				like(clause.Column{Table: ProgramEnrollmentRecipientAlias, Name: "last_name"}, pattern),
 			))
 		}
 		return db
@@ -867,7 +866,13 @@ func (r *Program) GetTemplateInfos(ctx context.Context, ids []*uuid.UUID) (map[u
 // event has a higher id, but the table has no integer key: once the newest
 // rows are deleted their ids are given out again, and a new event can have an
 // id at or below one read before. CountProgramEventsUpTo finds such an event.
+//
+// On postgres it is the highest seq below which every event is committed,
+// see latestCampaignEventSeq.
 func (r *Program) LatestCampaignEventRowID(ctx context.Context) (int64, error) {
+	if dialectOf(r.DB).IsPostgres() {
+		return r.latestCampaignEventSeq(ctx)
+	}
 	var latest sql.NullInt64
 	err := r.DB.WithContext(ctx).
 		Model(&database.CampaignEvent{}).
@@ -879,6 +884,128 @@ func (r *Program) LatestCampaignEventRowID(ctx context.Context) (int64, error) {
 	return latest.Int64, nil
 }
 
+// latestCampaignEventSeq returns the highest seq of a campaign event that no
+// insert still in flight is below. postgres gives out a seq when a row is
+// inserted, not when it commits, so the highest committed seq can be above
+// one that is still open and commits later. Every insert of a campaign event
+// holds dbengine.EventInsertLockKey shared until it commits, see
+// dbengine.RegisterEventInsertLock. Taking it exclusive waits for those
+// inserts to end and keeps new ones from starting, so once it is held every
+// seq up to the highest is committed and seen by the next statement, and a
+// later insert gets a higher seq. The lock is held only for the read.
+//
+// While the read waits for the lock every new event insert waits behind it,
+// so the wait is bounded by eventMarkLockTimeoutSQL. A read that runs out of
+// time returns the mark read last, which is still true: nothing at or below
+// it can commit later. The facts then read the newer events on the next
+// refresh. At most one read runs at a time per database, a call that comes
+// while one runs gets its mark. It must be called on the db of the process,
+// not one bound to a transaction, which would hold the lock until that
+// transaction ends; such a db is refused.
+func (r *Program) latestCampaignEventSeq(ctx context.Context) (int64, error) {
+	reader, err := eventMarkReaderOf(r.DB)
+	if err != nil {
+		return 0, errs.Wrap(err)
+	}
+	v, err, _ := reader.flight.Do("", func() (any, error) {
+		// shared by every caller that joins, so one caller that goes away
+		// does not end the read of the others; the lock timeout bounds it
+		return reader.read(context.WithoutCancel(ctx), r.DB)
+	})
+	if err != nil {
+		return 0, errs.Wrap(err)
+	}
+	return v.(int64), nil
+}
+
+// eventMarkLockTimeoutSQL bounds how long a mark read waits for the event
+// insert lock. A constant statement.
+const eventMarkLockTimeoutSQL = "SET LOCAL lock_timeout = '2s'"
+
+// eventMarkReader runs the mark reads of one database, see
+// latestCampaignEventSeq
+type eventMarkReader struct {
+	flight singleflight.Group
+	// last is the highest mark read, the answer when a read runs out of time
+	last atomic.Int64
+}
+
+// eventMarkReaders holds an eventMarkReader per connection pool, so each
+// database has its own and a mark of one is never given for another
+var eventMarkReaders sync.Map
+
+// eventMarkReaderOf returns the reader of the pool of db. A db bound to a
+// transaction has no pool of its own and is refused.
+func eventMarkReaderOf(db *gorm.DB) (*eventMarkReader, error) {
+	pool, ok := db.Statement.ConnPool.(*sql.DB)
+	if !ok {
+		return nil, errEventMarkInTransaction
+	}
+	v, _ := eventMarkReaders.LoadOrStore(pool, &eventMarkReader{})
+	return v.(*eventMarkReader), nil
+}
+
+// errEventMarkInTransaction is returned for a mark read through a db bound to
+// a transaction
+var errEventMarkInTransaction = errors.New("the campaign event mark must not be read inside a transaction")
+
+func (m *eventMarkReader) read(ctx context.Context, db *gorm.DB) (int64, error) {
+	var latest sql.NullInt64
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(eventMarkLockTimeoutSQL).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", dbengine.EventInsertLockKey).Error; err != nil {
+			return err
+		}
+		// a statement of its own, which reads after the lock is held
+		return tx.Model(&database.CampaignEvent{}).
+			Select("MAX(?)", dialectOf(tx).rowOrderColumn("")).
+			Scan(&latest).Error
+	})
+	if err != nil {
+		if isLockNotAvailable(err) {
+			return m.last.Load(), nil
+		}
+		return 0, err
+	}
+	for {
+		last := m.last.Load()
+		if latest.Int64 <= last || m.last.CompareAndSwap(last, latest.Int64) {
+			break
+		}
+	}
+	return latest.Int64, nil
+}
+
+// waitForEventInserts waits on postgres until every campaign event insert
+// that is in flight when it is called has ended, so each row such an insert
+// added is committed and seen by the next statement. It takes
+// dbengine.EventInsertLockKey exclusive in a short transaction of its own, as
+// the mark read does, and lets it go at once. The wait is bounded by
+// eventMarkLockTimeoutSQL; a wait that runs out of time returns nil, the
+// late event sweep (Campaign.RescrubLateEvents) then writes what is left.
+// sqlite has one writer, nothing is in flight and nothing runs. It must not
+// be called on a db bound to a transaction.
+func waitForEventInserts(ctx context.Context, db *gorm.DB) error {
+	if !dialectOf(db).IsPostgres() {
+		return nil
+	}
+	if inTransaction(db) {
+		return errEventMarkInTransaction
+	}
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(eventMarkLockTimeoutSQL).Error; err != nil {
+			return err
+		}
+		return tx.Exec("SELECT pg_advisory_xact_lock(?)", dbengine.EventInsertLockKey).Error
+	})
+	if isLockNotAvailable(err) {
+		return nil
+	}
+	return err
+}
+
 // HasProgramEventsAfter reports whether a program has an event added after
 // the event with the given row id. Only the newer rows are read, through the
 // row id, so the check stays cheap however many events the program has.
@@ -887,7 +1014,7 @@ func (r *Program) HasProgramEventsAfter(ctx context.Context, programID *uuid.UUI
 	err := r.DB.WithContext(ctx).
 		Model(&database.CampaignEvent{}).
 		Select("1").
-		Where(clause.Gt{Column: clause.Column{Name: "rowid"}, Value: rowID}).
+		Where(clause.Gt{Column: dialectOf(r.DB).rowOrderColumn(""), Value: rowID}).
 		Where(r.inProgramCampaigns(programID, false)).
 		Limit(1).
 		Scan(&found).Error
@@ -917,7 +1044,7 @@ func (r *Program) CountProgramEventsUpTo(
 		Model(&database.CampaignEvent{}).
 		Where(r.inProgramCampaigns(programID, true)).
 		Where(clause.IN{Column: clause.Column{Name: "event_id"}, Values: values}).
-		Where(clause.Lte{Column: clause.Column{Name: "rowid"}, Value: rowID}).
+		Where(clause.Lte{Column: dialectOf(r.DB).rowOrderColumn(""), Value: rowID}).
 		Count(&count).Error
 	if err != nil {
 		return 0, errs.Wrap(err)

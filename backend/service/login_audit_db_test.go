@@ -19,13 +19,12 @@ import (
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/password"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 type loginAuditFixture struct {
@@ -50,11 +49,11 @@ const (
 func newLoginAuditFixture(t *testing.T) *loginAuditFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "login.db") + "?_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+	if err := testdb.SetForeignKeys(db, false); err != nil {
 		t.Fatalf("pragma: %v", err)
 	}
 	if err := db.AutoMigrate(

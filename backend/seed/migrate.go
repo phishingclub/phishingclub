@@ -88,31 +88,37 @@ func initialInstallAndSeed(
 		&database.ProgramLanguageRoute{},
 	}
 
-	// disable foreign key constraints temporarily for sqlite to allow table recreation
-	logger.Debug("disabling foreign key constraints for migration")
-	err := db.Exec("PRAGMA foreign_keys = OFF").Error
-	if err != nil {
-		return errs.Wrap(errors.Errorf("failed to disable foreign keys: %w", err))
+	// disable foreign key constraints temporarily for sqlite to allow table
+	// recreation. postgres alters tables in place and needs no such step.
+	isSQLite := database.IsSQLite(db)
+	if isSQLite {
+		logger.Debug("disabling foreign key constraints for migration")
+		if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+			return errs.Wrap(errors.Errorf("failed to disable foreign keys: %w", err))
+		}
 	}
 
 	// create tables
 	logger.Debug("migrating tables")
-	err = db.AutoMigrate(
+	err := db.AutoMigrate(
 		tables...,
 	)
 	if err != nil {
 		// re-enable foreign keys before returning error
-		db.Exec("PRAGMA foreign_keys = ON")
+		if isSQLite {
+			db.Exec("PRAGMA foreign_keys = ON")
+		}
 		return errs.Wrap(
 			errors.Errorf("failed to migrate database: %w", err),
 		)
 	}
 
 	// re-enable foreign key constraints
-	logger.Debug("re-enabling foreign key constraints after migration")
-	err = db.Exec("PRAGMA foreign_keys = ON").Error
-	if err != nil {
-		return errs.Wrap(errors.Errorf("failed to re-enable foreign keys: %w", err))
+	if isSQLite {
+		logger.Debug("re-enabling foreign key constraints after migration")
+		if err := db.Exec("PRAGMA foreign_keys = ON").Error; err != nil {
+			return errs.Wrap(errors.Errorf("failed to re-enable foreign keys: %w", err))
+		}
 	}
 	for _, table := range tables {
 		t, ok := table.(database.Migrater)
@@ -504,16 +510,40 @@ func SeedSettings(
 	return nil
 }
 
+// columnAddition adds a column the schema structs may already have made, as
+// one whole statement per engine
+type columnAddition struct {
+	sqlite   string
+	postgres string
+}
+
+// addColumn runs the statement of the engine. sqlite has no ADD COLUMN IF
+// NOT EXISTS, so the error of a column that is there already is ignored;
+// postgres skips such a column itself, so no failed statement is logged on
+// every start.
+func addColumn(db *gorm.DB, c columnAddition) error {
+	if database.IsPostgres(db) {
+		return db.Exec(c.postgres).Error
+	}
+	if err := db.Exec(c.sqlite).Error; err != nil {
+		// column might already exist, ignore error
+		errMsg := strings.ToLower(err.Error())
+		if !strings.Contains(errMsg, "duplicate") && !strings.Contains(errMsg, "already exists") {
+			return err
+		}
+	}
+	return nil
+}
+
 // Migration migrates db
 func migrate(db *gorm.DB) error {
 	// migration for attachments.embedded_content
 	// first add column as nullable
-	if err := db.Exec(`ALTER TABLE attachments ADD COLUMN embedded_content BOOLEAN`).Error; err != nil {
-		// column might already exist, ignore error
-		errMsg := strings.ToLower(err.Error())
-		if !strings.Contains(errMsg, "duplicate") && !strings.Contains(errMsg, "already exists") {
-			return errs.Wrap(err)
-		}
+	if err := addColumn(db, columnAddition{
+		sqlite:   `ALTER TABLE attachments ADD COLUMN embedded_content BOOLEAN`,
+		postgres: `ALTER TABLE attachments ADD COLUMN IF NOT EXISTS embedded_content BOOLEAN`,
+	}); err != nil {
+		return errs.Wrap(err)
 	}
 
 	// update existing rows
@@ -523,12 +553,11 @@ func migrate(db *gorm.DB) error {
 
 	// migration for email_attachments.is_inline
 	// first add column as nullable
-	if err := db.Exec(`ALTER TABLE email_attachments ADD COLUMN is_inline BOOLEAN`).Error; err != nil {
-		// column might already exist, ignore error
-		errMsg := strings.ToLower(err.Error())
-		if !strings.Contains(errMsg, "duplicate") && !strings.Contains(errMsg, "already exists") {
-			return errs.Wrap(err)
-		}
+	if err := addColumn(db, columnAddition{
+		sqlite:   `ALTER TABLE email_attachments ADD COLUMN is_inline BOOLEAN`,
+		postgres: `ALTER TABLE email_attachments ADD COLUMN IF NOT EXISTS is_inline BOOLEAN`,
+	}); err != nil {
+		return errs.Wrap(err)
 	}
 
 	// update existing rows - default to false (regular attachments)
@@ -538,12 +567,11 @@ func migrate(db *gorm.DB) error {
 
 	// migration for allow_denies.headers
 	// first add column as nullable
-	if err := db.Exec(`ALTER TABLE allow_denies ADD COLUMN headers TEXT`).Error; err != nil {
-		// column might already exist, ignore error
-		errMsg := strings.ToLower(err.Error())
-		if !strings.Contains(errMsg, "duplicate") && !strings.Contains(errMsg, "already exists") {
-			return errs.Wrap(err)
-		}
+	if err := addColumn(db, columnAddition{
+		sqlite:   `ALTER TABLE allow_denies ADD COLUMN headers TEXT`,
+		postgres: `ALTER TABLE allow_denies ADD COLUMN IF NOT EXISTS headers TEXT`,
+	}); err != nil {
+		return errs.Wrap(err)
 	}
 
 	// update existing rows to have empty string default

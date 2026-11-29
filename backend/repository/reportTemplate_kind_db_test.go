@@ -8,14 +8,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/phishingclub/phishingclub/testdb"
 )
 
 func TestReportTemplateKinds(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "report.db") + "?_foreign_keys=OFF&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

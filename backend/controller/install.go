@@ -148,7 +148,25 @@ type Install struct {
 
 // Install completes the installation by setting the initial administrators and options
 func (in *Install) Install(g *gin.Context) {
-	tx := in.DB.Begin()
+	session := sessionFromContext(g)
+	// the session, the body and the new values are checked and the password
+	// hashed before the transaction begins, so a slow body or the hashing
+	// never holds a pooled connection or the install option lock
+	denied := false
+	input, ok := in.prepareInstall(g, &denied)
+	if !ok {
+		if !denied && session != nil {
+			in.InstallService.AuditInstall(session, errs.NewCustomError(errors.New("install not completed")))
+		}
+		return
+	}
+	tx := in.DB.WithContext(g.Request.Context()).Begin()
+	if tx.Error != nil {
+		in.Logger.Errorw("failed to install - could not begin transaction", "error", tx.Error)
+		in.InstallService.AuditInstall(session, tx.Error)
+		in.Response.ServerError(g)
+		return
+	}
 	var committed bool
 	defer func() {
 		if r := recover(); r != nil {
@@ -157,16 +175,14 @@ func (in *Install) Install(g *gin.Context) {
 			}
 		}
 	}()
-	session := sessionFromContext(g)
-	denied := false
-	ok := in.install(g, tx, &denied)
+	ok = in.install(g, tx, input)
 	if !ok {
 		if err := tx.Rollback().Error; err != nil {
 			in.Logger.Errorw("failed to install - could not rollback transaction",
 				"error", err,
 			)
 		}
-		if !denied && session != nil {
+		if session != nil {
 			in.InstallService.AuditInstall(session, errs.NewCustomError(errors.New("install not completed")))
 		}
 		return
@@ -188,41 +204,105 @@ func (in *Install) Install(g *gin.Context) {
 	in.Response.OK(g, gin.H{})
 }
 
-// Install completes the installation by setting the initial administrators
-// username, password, email, name and company name
-func (in *Install) install(g *gin.Context, tx *gorm.DB, denied *bool) bool {
+// installInput is what prepareInstall checked and install writes
+type installInput struct {
+	userID       uuid.UUID
+	username     *vo.Username
+	userFullname *vo.UserFullname
+	passwordHash string
+}
+
+// prepareInstall checks the session is a super administrator, reads and
+// checks the request and hashes the new password. On failure it writes the
+// response and returns false; denied is set when the session may not install.
+func (in *Install) prepareInstall(g *gin.Context, denied *bool) (*installInput, bool) {
 	// handle session
 	session, user, ok := in.handleSession(g)
 	if !ok {
-		return false
+		return nil, false
 	}
 	role := user.Role
 	if role == nil {
 		in.Logger.Error("failed to install - session contain no role")
 		in.Response.ServerError(g)
-		return false
+		return nil, false
 	}
 	if !role.IsSuperAdministrator() {
 		in.Logger.Info("failed to install - not super admin")
 		*denied = true
 		in.InstallService.AuditInstall(session, errs.ErrAuthorizationFailed)
 		in.Response.Forbidden(g)
-		return false
+		return nil, false
 	}
-	// defer rollback or commit tx
 	var request SetupAdminRequest
 	if err := g.ShouldBindJSON(&request); err != nil {
 		in.Logger.Debugw("failed to parse request",
 			"error", err,
 		)
 		in.Response.BadRequest(g)
-		return false
+		return nil, false
 	}
+	newUsername, err := vo.NewUsername(request.Username)
+	if err != nil {
+		in.Logger.Infow("failed to install - invalid username",
+			"username", request.Username,
+			"error", err,
+		)
+		in.Response.ValidationFailed(g, "Username", err)
+		return nil, false
+	}
+	if newUsername.String() == user.Username.MustGet().String() {
+		in.Logger.Infow("failed to install - new username is the same as the current",
+			"username", newUsername.String(),
+		)
+		in.Response.BadRequestMessage(
+			g,
+			"Username may not be the same as the current",
+		)
+		return nil, false
+	}
+	newPassword, err := vo.NewReasonableLengthPassword(request.NewPassword)
+	if err != nil {
+		in.Logger.Infow("failed to install - invalid password",
+			"error", err,
+		)
+		in.Response.ValidationFailed(g, "Password", err)
+		return nil, false
+	}
+	newName, err := vo.NewUserFullname(request.UserFullname)
+	if err != nil {
+		in.Logger.Infow("failed to install - invalid name",
+			"error", err,
+		)
+		in.Response.ValidationFailed(g, "Name", err)
+		return nil, false
+	}
+	hash, err := in.PasswordHasher.Hash(newPassword.String())
+	if err != nil {
+		in.Logger.Errorw("failed to install - could not hash password",
+			"error", err,
+		)
+		in.Response.ServerError(g)
+		return nil, false
+	}
+	return &installInput{
+		userID:       user.ID.MustGet(),
+		username:     newUsername,
+		userFullname: newName,
+		passwordHash: hash,
+	}, true
+}
+
+// install writes the checked values of prepareInstall in tx: the initial
+// administrators username, password and name, and the installed option
+func (in *Install) install(g *gin.Context, tx *gorm.DB, input *installInput) bool {
 	ctx := g.Request.Context()
 	// check if already installed. read through the transaction because it
-	// already holds a pooled connection and the main handle may have none free
+	// already holds a pooled connection and the main handle may have none free.
+	// On postgres the row stays locked to the commit, so a second install that
+	// runs at the same time waits and then reads installed.
 	txOptions := &repository.Option{DB: tx}
-	isInstalled, err := txOptions.GetByKey(ctx, data.OptionKeyIsInstalled)
+	isInstalled, err := txOptions.GetByKeyForUpdate(ctx, data.OptionKeyIsInstalled)
 	if err != nil {
 		in.Logger.Errorw("failed to install - could not get option",
 			"optionKey", data.OptionKeyIsInstalled,
@@ -239,54 +319,16 @@ func (in *Install) install(g *gin.Context, tx *gorm.DB, denied *bool) bool {
 		)
 		return false
 	}
-	// update the username
-	newUsername, err := vo.NewUsername(request.Username)
-	if err != nil {
-		in.Logger.Infow("failed to install - invalid username",
-			"username", request.Username,
-			"error", err,
-		)
-		in.Response.ValidationFailed(g, "Username", err)
-		return false
-	}
-	if newUsername.String() == user.Username.MustGet().String() {
-		in.Logger.Infow("failed to install - new username is the same as the current",
-			"username", newUsername.String(),
-			"error", err,
-		)
-		in.Response.BadRequestMessage(
-			g,
-			"Username may not be the same as the current",
-		)
-		return false
-	}
-	userID := user.ID.MustGet()
+	userID := input.userID
 	err = in.UserRepository.UpdateUsernameByIDWithTransaction(
 		ctx,
 		tx,
 		&userID,
-		newUsername,
+		input.username,
 	)
 	if err != nil {
 		in.Logger.Infow("failed to install - could not update username",
-			"username", newUsername.String(),
-			"error", err,
-		)
-		in.Response.ServerError(g)
-		return false
-	}
-	// update the password
-	newPassword, err := vo.NewReasonableLengthPassword(request.NewPassword)
-	if err != nil {
-		in.Logger.Infow("failed to install - invalid password",
-			"error", err,
-		)
-		in.Response.ValidationFailed(g, "Password", err)
-		return false
-	}
-	hash, err := in.PasswordHasher.Hash(newPassword.String())
-	if err != nil {
-		in.Logger.Errorw("failed to install - could not hash password",
+			"username", input.username.String(),
 			"error", err,
 		)
 		in.Response.ServerError(g)
@@ -296,7 +338,7 @@ func (in *Install) install(g *gin.Context, tx *gorm.DB, denied *bool) bool {
 		ctx,
 		tx,
 		&userID,
-		hash,
+		input.passwordHash,
 	)
 	if err != nil {
 		in.Logger.Errorw("failed to install - could not update password",
@@ -305,20 +347,11 @@ func (in *Install) install(g *gin.Context, tx *gorm.DB, denied *bool) bool {
 		in.Response.ServerError(g)
 		return false
 	}
-	// update the name
-	newName, err := vo.NewUserFullname(request.UserFullname)
-	if err != nil {
-		in.Logger.Infow("failed to install - invalid name",
-			"error", err,
-		)
-		in.Response.ValidationFailed(g, "Name", err)
-		return false
-	}
 	err = in.UserRepository.UpdateFullNameByIDWithTransaction(
 		ctx,
 		tx,
 		&userID,
-		newName,
+		input.userFullname,
 	)
 	if err != nil {
 		in.Logger.Infow("failed to install - could not update name",

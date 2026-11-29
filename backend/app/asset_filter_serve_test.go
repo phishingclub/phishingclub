@@ -14,6 +14,7 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/ipdata"
 	"github.com/phishingclub/phishingclub/middleware"
+	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
 )
 
@@ -396,7 +397,7 @@ func TestServeFilteredAssetFailsClosed(t *testing.T) {
 		id := f.asset(&domainID, nil, "x.txt", "")
 		f.asset(&domainID, nil, "plain.txt", "")
 		f.link(id, f.list("deny office", false, nil, filterList{cidrs: "10.0.0.0/8"}))
-		if err := f.db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+		if err := testdb.SetForeignKeys(f.db, false); err != nil {
 			t.Fatalf("pragma: %v", err)
 		}
 		if err := f.db.Migrator().DropTable(&database.AllowDeny{}); err != nil {

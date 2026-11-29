@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/phishingclub/phishingclub/cache"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/database/dbengine"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/utils"
@@ -112,7 +114,7 @@ func (r *CampaignRecipient) cancelBatch(ctx context.Context, ids []*uuid.UUID) e
 		Where(clause.Expr{SQL: "? IS NOT NULL", Vars: []any{notIndexed(clause.Column{Name: "cancelled_at"})}}).
 		Where(clause.Or(
 			clause.Expr{SQL: "? IS NULL", Vars: []any{notableColumn}},
-			clause.Expr{SQL: "? IS ?", Vars: []any{notableColumn, cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_SCHEDULED]}},
+			nullSafeEqual(notableColumn, cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_SCHEDULED]),
 		)).
 		Updates(row)
 	return result.Error
@@ -205,10 +207,10 @@ func (c *CampaignRecipient) SetSendAtBatch(
 			AddUpdatedAt(row)
 			res := tx.
 				Model(&database.CampaignRecipient{}).
-				Where(
-					fmt.Sprintf("%s = ?", TableColumnID(database.CAMPAIGN_RECIPIENT_TABLE_NAME)),
-					it.ID.String(),
-				).
+				Where(clause.Eq{
+					Column: clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "id"},
+					Value:  it.ID.String(),
+				}).
 				Updates(row)
 			if res.Error != nil {
 				return res.Error
@@ -219,27 +221,60 @@ func (c *CampaignRecipient) SetSendAtBatch(
 }
 
 // DeleteRecipientsNotIn deletes recipients in campaign that are
-// not in the slice recipient ids supplied
+// not in the slice recipient ids supplied. On postgres the ids are bound as
+// one array, so a campaign of any size fits in one statement. An empty list,
+// or one with a nil id, deletes nothing on both engines: NOT IN (NULL) and
+// NOT IN (a, NULL) match no row, see dbengine.NotAll.
 func (r *CampaignRecipient) DeleteRecipientsNotIn(
 	ctx context.Context,
 	campaignID *uuid.UUID,
 	recipientIDs []*uuid.UUID,
 ) error {
+	column := clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "recipient_id"}
+	var notIn clause.Expression = clause.Expr{
+		SQL:  "? NOT IN ?",
+		Vars: []any{column, uuidStringsOrNull(recipientIDs)},
+	}
+	if dialectOf(r.DB).IsPostgres() {
+		notIn = dbengine.NotAll(column, uuidValuesOrNull(recipientIDs))
+	}
 	res := r.DB.
-		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id")),
-			campaignID,
-		).
-		Where(
-			fmt.Sprintf("%s NOT IN ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "recipient_id")),
-			UUIDsToStrings(recipientIDs),
-		).
+		// an Expr, not clause.Eq, which would give IS NULL for a nil id
+		Where(clause.Expr{
+			SQL:  "? = ?",
+			Vars: []any{clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "campaign_id"}, campaignID},
+		}).
+		Where(notIn).
 		Delete(&database.CampaignRecipient{})
 
 	if res.Error != nil {
 		return res.Error
 	}
 	return nil
+}
+
+// uuidStringsOrNull returns the ids as text, a nil id as nil so it binds as
+// NULL
+func uuidStringsOrNull(ids []*uuid.UUID) []any {
+	out := make([]any, len(ids))
+	for i, id := range ids {
+		if id != nil {
+			out[i] = id.String()
+		}
+	}
+	return out
+}
+
+// uuidValuesOrNull returns the ids as values, a nil id as nil so it binds as
+// NULL
+func uuidValuesOrNull(ids []*uuid.UUID) []any {
+	out := make([]any, len(ids))
+	for i, id := range ids {
+		if id != nil {
+			out[i] = *id
+		}
+	}
+	return out
 }
 
 // GetRecipiensByCampaignID gets all campaignrecipients by campaign id
@@ -593,7 +628,8 @@ func (r *CampaignRecipient) HasCustomLureCodesByCampaignID(
 	campaignID *uuid.UUID,
 ) (bool, error) {
 	// the flag is a literal because sqlite chooses the partial index at prepare
-	// time, where a bound value is unknown. keep it in step with the predicate
+	// time, where a bound value is unknown. The literal is per engine, see
+	// isTrue. keep it in step with the predicate
 	// in database.CampaignRecipient.Migrate. campaign_id is plucked so the
 	// answer comes from the index without reading the row.
 	ids := []string{}
@@ -603,9 +639,7 @@ func (r *CampaignRecipient) HasCustomLureCodesByCampaignID(
 			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id")),
 			campaignID,
 		).
-		Where(
-			fmt.Sprintf("%s = 1", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code_custom")),
-		).
+		Where(isTrue(clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "lure_code_custom"})).
 		Limit(1).
 		Pluck("campaign_id", &ids)
 
@@ -810,11 +844,20 @@ func (r *CampaignRecipient) campaignOfDeletingCompany(ctx context.Context) *gorm
 // be disabled by SCIM. Only a claimed row may be sent. The
 // last attempt time also keeps the row out of the next batches, so a crash in
 // the middle of a send does not send it twice.
+//
+// The claim is one statement on the row. Two claims, or a claim and a cancel,
+// of the same row are ordered by the row: on sqlite by the one writer, on
+// postgres by the row lock, after which the second statement checks the row
+// as the first one left it. A pause of the campaign or a delete mark of its
+// company is a write to another row, see claimGuardsPostgres for postgres.
 func (r *CampaignRecipient) ClaimForSending(
 	ctx context.Context,
 	id *uuid.UUID,
 	at time.Time,
 ) (bool, error) {
+	if dialectOf(r.DB).IsPostgres() {
+		return r.claimForSendingPostgres(ctx, id, at)
+	}
 	row := map[string]any{
 		"last_attempt_at": utils.RFC3339UTC(at),
 	}
@@ -830,17 +873,6 @@ func (r *CampaignRecipient) ClaimForSending(
 			},
 		}).
 		Where(clause.Expr{SQL: "? IS NOT NULL", Vars: []any{clause.Column{Table: database.CAMPAIGN_TABLE, Name: "paused_at"}}})
-	disabled := r.DB.WithContext(ctx).
-		Model(&database.Recipient{}).
-		Select("1").
-		Where(clause.Expr{
-			SQL: "? = ?",
-			Vars: []any{
-				clause.Column{Table: database.RECIPIENT_TABLE, Name: "id"},
-				clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "recipient_id"},
-			},
-		}).
-		Where(clause.Expr{SQL: "? IS NOT NULL", Vars: []any{clause.Column{Table: database.RECIPIENT_TABLE, Name: "scim_soft_deleted_at"}}})
 	res := r.DB.WithContext(ctx).
 		Model(&database.CampaignRecipient{}).
 		Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: id.String()}).
@@ -853,7 +885,7 @@ func (r *CampaignRecipient) ClaimForSending(
 		// that spread the sends again, waits for its new time
 		Where(clause.Lte{Column: clause.Column{Name: "send_at"}, Value: utils.RFC3339UTC(at)}).
 		// a person disabled by SCIM after the batch was read gets nothing
-		Where(clause.Expr{SQL: "NOT EXISTS (?)", Vars: []any{disabled}}).
+		Where(clause.Expr{SQL: "NOT EXISTS (?)", Vars: []any{r.disabledRecipientOfRow(ctx)}}).
 		// a company marked as being deleted after the batch was read sends
 		// nothing more
 		Where(clause.Expr{SQL: "NOT EXISTS (?)", Vars: []any{r.campaignOfDeletingCompany(ctx)}}).
@@ -862,6 +894,147 @@ func (r *CampaignRecipient) ClaimForSending(
 		return false, res.Error
 	}
 	return res.RowsAffected == 1, nil
+}
+
+// disabledRecipientOfRow selects the recipient of a campaign recipient row
+// when SCIM disabled it, for a NOT EXISTS guard of the sender
+func (r *CampaignRecipient) disabledRecipientOfRow(ctx context.Context) *gorm.DB {
+	return r.DB.WithContext(ctx).
+		Model(&database.Recipient{}).
+		Select("1").
+		Where(clause.Expr{
+			SQL: "? = ?",
+			Vars: []any{
+				clause.Column{Table: database.RECIPIENT_TABLE, Name: "id"},
+				clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "recipient_id"},
+			},
+		}).
+		Where(clause.Expr{SQL: "? IS NOT NULL", Vars: []any{clause.Column{Table: database.RECIPIENT_TABLE, Name: "scim_soft_deleted_at"}}})
+}
+
+// claimTries is how often a postgres claim runs when it fails only because
+// of a deadlock or a serialization failure, see claimGuardsPostgres
+const claimTries = 3
+
+// claimRetryWait is the wait before a postgres claim runs again, times the
+// number of the try, so the other side of a deadlock can go on first
+const claimRetryWait = 50 * time.Millisecond
+
+// claimLockTimeoutSQL bounds how long a postgres claim waits for a row lock:
+// the campaign or company row it reads FOR SHARE, or the row it claims. One
+// long transaction on a campaign row would otherwise stop the sender, which
+// sends campaign after campaign. A constant statement.
+const claimLockTimeoutSQL = "SET LOCAL lock_timeout = '2s'"
+
+// ErrClaimLocked is a claim that gave up waiting for a lock another writer
+// holds. The row is not claimed and stays due for the next batch.
+var ErrClaimLocked = errors.New("send not claimed, a row it checks is locked by another writer")
+
+// claimForSendingPostgres is ClaimForSending on postgres, see
+// claimGuardsPostgres. The claim is one statement in its own short
+// transaction, which only sets the lock timeout, so a retryable failure runs
+// the whole claim again. A lock timeout is not retried, it returns
+// ErrClaimLocked.
+func (r *CampaignRecipient) claimForSendingPostgres(ctx context.Context, id *uuid.UUID, at time.Time) (bool, error) {
+	for try := 1; ; try++ {
+		claimed := false
+		err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(claimLockTimeoutSQL).Error; err != nil {
+				return err
+			}
+			row := map[string]any{
+				"last_attempt_at": utils.RFC3339UTC(at),
+			}
+			AddUpdatedAt(row)
+			res := tx.
+				Model(&database.CampaignRecipient{}).
+				Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: id.String()}).
+				Where(clause.Eq{Column: clause.Column{Name: "cancelled_at"}, Value: nil}).
+				Where(clause.Eq{Column: clause.Column{Name: "sent_at"}, Value: nil}).
+				Where(clause.Eq{Column: clause.Column{Name: "last_attempt_at"}, Value: nil}).
+				Where(clause.Neq{Column: clause.Column{Name: "recipient_id"}, Value: nil}).
+				// a send moved later after the batch was read waits for its new time
+				Where(clause.Lte{Column: clause.Column{Name: "send_at"}, Value: utils.RFC3339UTC(at)}).
+				Where(clause.Expr{SQL: "EXISTS (?)", Vars: []any{r.claimGuardsPostgres(ctx)}}).
+				// a person disabled by SCIM after the batch was read gets nothing
+				Where(clause.Expr{SQL: "NOT EXISTS (?)", Vars: []any{r.disabledRecipientOfRow(ctx)}}).
+				Updates(row)
+			if res.Error != nil {
+				return res.Error
+			}
+			claimed = res.RowsAffected == 1
+			return nil
+		})
+		if err == nil {
+			return claimed, nil
+		}
+		if isLockNotAvailable(err) {
+			return false, fmt.Errorf("%w: %w", ErrClaimLocked, err)
+		}
+		if try >= claimTries || !IsRetryable(err) || ctx.Err() != nil {
+			return false, err
+		}
+		select {
+		case <-ctx.Done():
+			return false, err
+		case <-time.After(time.Duration(try) * claimRetryWait):
+		}
+	}
+}
+
+// claimGuardsPostgres selects the campaign of a campaign recipient row when
+// it is not paused and its company, if any, is not marked as being deleted,
+// and locks the campaign and company rows FOR SHARE for the claim.
+//
+// Lock order rule: a claim locks the company row, then the campaign row,
+// then the campaign recipient row. Any transaction that writes more than one
+// of them takes them in the same order: company, then campaign, then
+// recipient rows. It never writes a campaign or company row after it wrote
+// recipient rows of that campaign, or locks the campaign first (SELECT FOR
+// NO KEY UPDATE at the start). The other order forms a cycle with a claim.
+// Postgres then ends the side whose deadlock_timeout runs out first: that is
+// the claim when the cycle forms within deadlock_timeout of its wait (the
+// claim runs again, see claimTries), but the other transaction when its
+// campaign write comes later, and that transaction gets no retry. A read
+// of another row in a postgres statement sees the rows as they were when the
+// statement began, so without the lock a claim could pass a pause or delete
+// mark that committed while it ran and commit after it. FOR SHARE waits for
+// a pause or mark that is not committed yet and then checks the row as it
+// left it, and a pause or mark that comes later waits for the claim, as the
+// one sqlite writer orders them. It does not block the KEY SHARE lock the
+// foreign key check of an event insert takes. A recipient disabled by SCIM
+// is read without a lock: its row is written by imports and edits, and a
+// claim that passed just before the disable committed is the same as a claim
+// made just before it.
+func (r *CampaignRecipient) claimGuardsPostgres(ctx context.Context) *gorm.DB {
+	company := r.DB.WithContext(ctx).
+		Model(&database.Company{}).
+		Select("1").
+		Where(clause.Expr{
+			SQL: "? = ?",
+			Vars: []any{
+				clause.Column{Table: database.COMPANY_TABLE, Name: "id"},
+				clause.Column{Table: database.CAMPAIGN_TABLE, Name: "company_id"},
+			},
+		}).
+		Where(clause.Expr{SQL: "? IS NULL", Vars: []any{clause.Column{Table: database.COMPANY_TABLE, Name: "deleting_at"}}}).
+		Clauses(clause.Locking{Strength: clause.LockingStrengthShare})
+	return r.DB.WithContext(ctx).
+		Model(&database.Campaign{}).
+		Select("1").
+		Where(clause.Expr{
+			SQL: "? = ?",
+			Vars: []any{
+				clause.Column{Table: database.CAMPAIGN_TABLE, Name: "id"},
+				clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "campaign_id"},
+			},
+		}).
+		Where(clause.Expr{SQL: "? IS NULL", Vars: []any{clause.Column{Table: database.CAMPAIGN_TABLE, Name: "paused_at"}}}).
+		Where(clause.Or(
+			clause.Expr{SQL: "? IS NULL", Vars: []any{clause.Column{Table: database.CAMPAIGN_TABLE, Name: "company_id"}}},
+			clause.Expr{SQL: "EXISTS (?)", Vars: []any{company}},
+		)).
+		Clauses(clause.Locking{Strength: clause.LockingStrengthShare})
 }
 
 // SetLastAttemptAtByID sets only the last attempt time of a campaign recipient
@@ -968,19 +1141,19 @@ func (r *CampaignRecipient) Anonymize(
 // updateCampaignRecipientsPaced sets fields on the campaign recipients that
 // match find, at most ProgramWriteChunk rows per write with PauseAfterWrite
 // between two writes. The rowids of a chunk are read first and the update
-// then writes those rows by rowid, so the write holds the database only for
-// the update and not for the search. The update repeats guard, so a row
-// another writer changed between the read and the write is left as it is.
-// guard must not read an index, see notIndexedEq, so the update finds the
-// rows by rowid.
+// then writes those rows by rowid, the ids on postgres, see batchKeys, so the
+// write holds the database only for the update and not for the search. The
+// update repeats guard, so a row another writer changed between the read and
+// the write is left as it is. guard must not read an index, see
+// notIndexedEq, so the update finds the rows by rowid.
 //
 // Without keyset each read starts from the beginning of the matching rows, so
 // the fields must make a row stop matching find, or the loop would find the
-// same rows again. With keyset each read continues in rowid order after the
-// last row of the chunk before, for fields that leave a row in the index range
-// find reads, where a read from the beginning would pass every written row
-// again. It must not be called inside a transaction or while the program
-// lifecycle lock is held.
+// same rows again. With keyset each read continues in rowid order (id order
+// on postgres) after the last row of the chunk before, for fields that leave
+// a row in the index range find reads, where a read from the beginning would
+// pass every written row again. It must not be called inside a transaction
+// or while the program lifecycle lock is held.
 func (r *CampaignRecipient) updateCampaignRecipientsPaced(
 	ctx context.Context,
 	find clause.Expression,
@@ -988,35 +1161,41 @@ func (r *CampaignRecipient) updateCampaignRecipientsPaced(
 	fields map[string]any,
 	keyset bool,
 ) error {
-	rowidColumn := clause.Column{Name: "rowid"}
-	var last int64
+	keys := newBatchKeys(r.DB)
+	// sqlite starts after rowid 0, below every rowid. postgres has no uuid
+	// below every id, its first read has no lower bound.
+	var last any = int64(0)
+	if keys.postgres {
+		last = nil
+	}
 	for {
 		q := r.DB.WithContext(ctx).
 			Model(&database.CampaignRecipient{}).
 			Where(find).
 			Limit(ProgramWriteChunk)
 		if keyset {
-			q = q.Where(clause.Gt{Column: rowidColumn, Value: last}).
-				Order(clause.OrderByColumn{Column: rowidColumn})
+			if last != nil {
+				q = q.Where(clause.Gt{Column: keys.column(), Value: last})
+			}
+			q = q.Order(clause.OrderByColumn{Column: keys.column()})
 		}
-		var rowids []int64
-		if err := q.Pluck("rowid", &rowids).Error; err != nil {
+		if err := keys.pluck(q); err != nil {
 			return errs.Wrap(err)
 		}
-		if len(rowids) == 0 {
+		if keys.len() == 0 {
 			return nil
 		}
-		last = rowids[len(rowids)-1]
+		last = keys.last()
 		start := time.Now()
 		res := r.DB.WithContext(ctx).
 			Model(&database.CampaignRecipient{}).
-			Where(clause.IN{Column: rowidColumn, Values: int64Values(rowids)}).
+			Where(keys.in()).
 			Where(guard).
 			Updates(fields)
 		if res.Error != nil {
 			return errs.Wrap(res.Error)
 		}
-		if len(rowids) < ProgramWriteChunk {
+		if keys.len() < ProgramWriteChunk {
 			return nil
 		}
 		if err := PauseAfterWrite(ctx, time.Since(start)); err != nil {
@@ -1066,9 +1245,17 @@ func int64Values(values []int64) []any {
 // Each pass writes at most ProgramWriteChunk rows per write with a pause
 // between writes. It must not be called inside a transaction or while the
 // program lifecycle lock is held. Running it again finds nothing to do.
+//
+// The campaign is closed before, so a tracking event of it is no longer
+// saved (see Campaign.SaveEventIfOpen). On postgres an event insert that
+// checked the campaign before the close can still be in flight, so pass 1
+// first waits for the inserts in flight to end, see waitForEventInserts.
 func (r *CampaignRecipient) AnonymizeRowsOfCampaign(ctx context.Context, campaignID *uuid.UUID) error {
 	byCampaign := clause.Eq{Column: clause.Column{Name: "campaign_id"}, Value: campaignID}
 	linked := clause.Neq{Column: clause.Column{Name: "recipient_id"}, Value: nil}
+	if err := waitForEventInserts(ctx, r.DB); err != nil {
+		return errs.Wrap(err)
+	}
 	if err := r.assignMissingPseudonyms(ctx, campaignID); err != nil {
 		return err
 	}
@@ -1088,7 +1275,8 @@ func (r *CampaignRecipient) AnonymizeRowsOfCampaign(ctx context.Context, campaig
 	}
 	// a written row stays among the unlinked rows of the campaign, which the
 	// campaign and recipient index holds in rowid order, so the reads walk
-	// that range once by rowid
+	// that range once by rowid. postgres walks by id through
+	// idx_campaign_recipients_unlinked_code.
 	unlinkedWithCode := clause.And(
 		clause.Eq{Column: clause.Column{Name: "recipient_id"}, Value: nil},
 		clause.Or(
@@ -1096,14 +1284,27 @@ func (r *CampaignRecipient) AnonymizeRowsOfCampaign(ctx context.Context, campaig
 			clause.Neq{Column: clause.Column{Name: "message_id"}, Value: nil},
 		),
 	)
-	return r.updateCampaignRecipientsPaced(ctx, clause.And(byCampaign, unlinkedWithCode), clause.And(
+	unlinkedGuard := clause.And(
 		notIndexedEq("recipient_id"),
 		clause.Or(notIndexedNeq("lure_code"), notIndexedNeq("message_id")),
-	), map[string]any{
+	)
+	released := map[string]any{
 		"lure_code":  nil,
 		"message_id": nil,
 		"updated_at": now,
-	}, true)
+	}
+	if err := r.updateCampaignRecipientsPaced(ctx, clause.And(byCampaign, unlinkedWithCode), unlinkedGuard, released, true); err != nil {
+		return err
+	}
+	if !dialectOf(r.DB).IsPostgres() {
+		return nil
+	}
+	// postgres walks by the random uuid id, so a row whose link was cleared
+	// during the walk lies below the cursor about half the time and was
+	// passed. A written row leaves idx_campaign_recipients_unlinked_code, so a
+	// read from the beginning finds only the rows still left, and usually
+	// none.
+	return r.updateCampaignRecipientsPaced(ctx, clause.And(byCampaign, unlinkedWithCode), unlinkedGuard, released, false)
 }
 
 // pseudonymChunk is how many rows one transaction of assignMissingPseudonyms
@@ -1554,13 +1755,13 @@ func (r *CampaignRecipient) GetTemplateAssignments(
 			cr.language AS language,
 			CASE WHEN cr.sent_at IS NOT NULL OR cr.recipient_id IN (
 				SELECT e.recipient_id FROM campaign_events e
-				WHERE e.campaign_id = ? AND e.event_id <> ? AND e.recipient_id IS NOT NULL
+				WHERE e.campaign_id = ? AND ? AND e.recipient_id IS NOT NULL
 			) THEN 1 ELSE 0 END AS sent,
 			CASE WHEN cr.sent_at IS NULL AND cr.cancelled_at IS NULL AND cr.last_attempt_at IS NULL
 				AND (cr.recipient_id IS NULL OR cr.recipient_id NOT IN (
 					SELECT e.recipient_id FROM campaign_events e
 					WHERE e.campaign_id = ? AND e.recipient_id IS NOT NULL
-				)) THEN 1 ELSE 0 END AS restampable`, campaignID.String(), failedSendEventID(), campaignID.String()).
+				)) THEN 1 ELSE 0 END AS restampable`, campaignID.String(), notFailedSendEvent(), campaignID.String()).
 		Joins("LEFT JOIN recipients r ON r.id = cr.recipient_id").
 		Where("cr.campaign_id = ?", campaignID.String()).
 		Order("cr.id ASC").
@@ -1601,6 +1802,9 @@ func setTemplateForIDsTx(
 	if err != nil {
 		return err
 	}
+	if dialectOf(tx).IsPostgres() {
+		return setTemplateForIDsPostgres(tx, campaignID, string(payload), onlyUnsent)
+	}
 	// the unary plus keeps sqlite on the primary key for each listed id
 	// instead of walking every row of the campaign or every unsent row
 	if onlyUnsent {
@@ -1624,6 +1828,34 @@ func setTemplateForIDsTx(
 		WHERE campaign_recipients.id = j.value->>'i'
 		AND +campaign_recipients.campaign_id = ?`,
 		utils.NowRFC3339UTC(), string(payload), campaignID.String(),
+	).Error
+}
+
+// setTemplateForIDsPostgres is setTemplateForIDsTx on postgres. The json list
+// is read as typed rows, so ids compare as uuid. When the failed send event
+// id is not known every event counts, as with the empty text on sqlite.
+func setTemplateForIDsPostgres(tx *gorm.DB, campaignID *uuid.UUID, payload string, onlyUnsent bool) error {
+	if onlyUnsent {
+		return tx.Exec(`UPDATE campaign_recipients
+			SET campaign_template_id = j.t, updated_at = ?
+			FROM json_to_recordset(CAST(? AS JSON)) AS j(i UUID, t UUID)
+			WHERE campaign_recipients.id = j.i
+			AND campaign_recipients.campaign_id = ?
+			AND campaign_recipients.sent_at IS NULL
+			AND (campaign_recipients.recipient_id IS NULL OR campaign_recipients.recipient_id NOT IN (
+				SELECT e.recipient_id FROM campaign_events e
+				WHERE e.campaign_id = ? AND e.event_id IS DISTINCT FROM ? AND e.recipient_id IS NOT NULL
+			))`,
+			utils.NowRFC3339UTC(), payload, campaignID.String(),
+			campaignID.String(), failedSendEventIDOrNil(),
+		).Error
+	}
+	return tx.Exec(`UPDATE campaign_recipients
+		SET campaign_template_id = j.t, updated_at = ?
+		FROM json_to_recordset(CAST(? AS JSON)) AS j(i UUID, t UUID)
+		WHERE campaign_recipients.id = j.i
+		AND campaign_recipients.campaign_id = ?`,
+		utils.NowRFC3339UTC(), payload, campaignID.String(),
 	).Error
 }
 
@@ -1652,6 +1884,17 @@ func restampMovedLanguagesTx(
 	if err != nil {
 		return err
 	}
+	if dialectOf(tx).IsPostgres() {
+		return tx.Exec(`UPDATE campaign_recipients
+			SET language = NULLIF((SELECT t.language FROM campaign_templates t WHERE t.id = j.t), ''),
+				updated_at = ?
+			FROM json_to_recordset(CAST(? AS JSON)) AS j(i UUID, t UUID)
+			WHERE campaign_recipients.id = j.i
+			AND campaign_recipients.campaign_id = ?
+			AND campaign_recipients.campaign_template_id = j.t`,
+			utils.NowRFC3339UTC(), string(payload), campaignID.String(),
+		).Error
+	}
 	return tx.Exec(`UPDATE campaign_recipients
 		SET language = NULLIF((SELECT t.language FROM campaign_templates t WHERE t.id = j.value->>'t'), ''),
 			updated_at = ?
@@ -1670,6 +1913,27 @@ func failedSendEventID() string {
 		return id.String()
 	}
 	return ""
+}
+
+// notFailedSendEvent matches an event of the alias e that is not a failed
+// send. When the failed send event id is not known every event matches, on
+// sqlite as no id is the empty text.
+func notFailedSendEvent() clause.Expression {
+	return dialectExpr{pick: func(d Dialect) clause.Expression {
+		if d.IsPostgres() {
+			return clause.Expr{SQL: "e.event_id IS DISTINCT FROM ?", Vars: []any{failedSendEventIDOrNil()}}
+		}
+		return clause.Expr{SQL: "e.event_id <> ?", Vars: []any{failedSendEventID()}}
+	}}
+}
+
+// failedSendEventIDOrNil is failedSendEventID with nil for an unknown id, for
+// a uuid column on postgres that can not be compared with empty text
+func failedSendEventIDOrNil() any {
+	if id := failedSendEventID(); id != "" {
+		return id
+	}
+	return nil
 }
 
 // languageStamp is one recipient row and its new language, sent to sqlite as
@@ -1703,6 +1967,26 @@ func (r *CampaignRecipient) RestampUnsentLanguages(
 	payload, err := json.Marshal(list)
 	if err != nil {
 		return 0, err
+	}
+	if dialectOf(r.DB).IsPostgres() {
+		res := r.DB.WithContext(ctx).Exec(`UPDATE campaign_recipients
+			SET language = NULLIF(j.l, ''), updated_at = ?
+			FROM json_to_recordset(CAST(? AS JSON)) AS j(i UUID, l TEXT)
+			WHERE campaign_recipients.id = j.i
+			AND campaign_recipients.campaign_id = ?
+			AND campaign_recipients.sent_at IS NULL
+			AND campaign_recipients.cancelled_at IS NULL
+			AND campaign_recipients.last_attempt_at IS NULL
+			AND (campaign_recipients.recipient_id IS NULL OR campaign_recipients.recipient_id NOT IN (
+				SELECT e.recipient_id FROM campaign_events e
+				WHERE e.campaign_id = ? AND e.recipient_id IS NOT NULL
+			))`,
+			utils.NowRFC3339UTC(), string(payload), campaignID.String(), campaignID.String(),
+		)
+		if res.Error != nil {
+			return 0, res.Error
+		}
+		return res.RowsAffected, nil
 	}
 	// the unary plus keeps sqlite on the primary key for each listed id
 	res := r.DB.WithContext(ctx).Exec(`UPDATE campaign_recipients

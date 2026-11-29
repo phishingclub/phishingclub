@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/database/dbengine"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/utils"
@@ -73,11 +74,11 @@ var enrollmentSendTimeFields = []string{
 // ClearEnrollmentPseudonyms removes the pseudonym from every enrollment of a
 // program. With sendTimes the send times and round state of every enrollment
 // are removed too, see enrollmentSendTimeFields. Each write changes at most
-// ProgramWriteChunk rows, found by rowid, with PauseAfterWrite between two
-// writes, so a large program does not hold the database for long. A cleared
-// row no longer matches, so a call that stops half way can run again and
-// clears the rest. It must not be called while the lifecycle lock or a
-// transaction is held.
+// ProgramWriteChunk rows, see inBatch, with PauseAfterWrite between two
+// writes, so a large program does not hold the database for long. It returns
+// only once no row matches, see batchWritesDone. A cleared row no longer
+// matches, so a call that fails half way can run again and clears the rest.
+// It must not be called while the lifecycle lock or a transaction is held.
 func (r *Program) ClearEnrollmentPseudonyms(
 	ctx context.Context,
 	programID *uuid.UUID,
@@ -180,7 +181,7 @@ func unlinkedEnrollmentFields() map[string]any {
 		"recipient_id":     nil,
 		"anonymized_id":    nil,
 		"status":           model.ProgramEnrollmentExited,
-		"created_at":       clause.Expr{SQL: "strftime('%Y-%m-01 00:00:00', ?)", Vars: []any{clause.Column{Name: "created_at"}}},
+		"created_at":       monthStart(clause.Column{Name: "created_at"}),
 		"round_start_at":   nil,
 		"next_due_at":      nil,
 		"exited_at":        nil,
@@ -221,11 +222,23 @@ const ProgramWriteChunk = 500
 // millisecond. A short pause lets it take its turn.
 var WriteChunkPause = 30 * time.Millisecond
 
+// writePacing reports whether chunked writes pause between two writes. The
+// pauses give other sqlite writers, which wait in the busy handler for the
+// one database lock, a gap to take it. Postgres locks rows, other writers do
+// not wait for a chunk unless they write its rows, so it writes the chunks
+// back to back. The chunks stay as they are on both engines.
+func writePacing() bool {
+	return !dbengine.IsPostgres()
+}
+
 // PauseBetweenWrites waits WriteChunkPause, or returns the context error when
-// the context ends first. It must not be called while a transaction or the
-// program lifecycle lock is held, as the pause would only make that hold
-// longer.
+// the context ends first. It does not wait on postgres, see writePacing. It
+// must not be called while a transaction or the program lifecycle lock is
+// held, as the pause would only make that hold longer.
 func PauseBetweenWrites(ctx context.Context) error {
+	if !writePacing() {
+		return errs.Wrap(ctx.Err())
+	}
 	timer := time.NewTimer(WriteChunkPause)
 	defer timer.Stop()
 	select {
@@ -245,13 +258,22 @@ const MaxBusyWait = 100 * time.Millisecond
 // tries again up to MaxBusyWait apart, so a gap shorter than that is often
 // missed and the writer waits out many writes. The gap is as long as the
 // write took, up to MaxBusyWait, and never shorter than WriteChunkPause. With
-// WriteChunkPause zero, as in tests, there is no wait. It returns the context
-// error when the context ends first. It must not be called while a
-// transaction or the program lifecycle lock is held.
+// WriteChunkPause zero, as in tests, and on postgres, see writePacing, there
+// is no wait. It returns the context error when the context ends first. It
+// must not be called while a transaction or the program lifecycle lock is
+// held.
 func PauseAfterWrite(ctx context.Context, took time.Duration) error {
 	if WriteChunkPause <= 0 {
 		return nil
 	}
+	if !writePacing() {
+		return errs.Wrap(ctx.Err())
+	}
+	return waitAfterWrite(ctx, took)
+}
+
+// waitAfterWrite waits as PauseAfterWrite does on sqlite
+func waitAfterWrite(ctx context.Context, took time.Duration) error {
 	wait := max(WriteChunkPause, min(took, MaxBusyWait))
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -276,13 +298,16 @@ type WritePacer struct {
 }
 
 // Pause waits when the writes since the last pause ran long enough, see
-// WritePacer. It returns the context error when the context ends first. It
-// must not be called while a transaction or the program lifecycle lock is
-// held.
+// WritePacer, never on postgres, see writePacing. It returns the context
+// error when the context ends first. It must not be called while a
+// transaction or the program lifecycle lock is held.
 func (p *WritePacer) Pause(ctx context.Context) error {
 	if p.since.IsZero() {
 		p.since = time.Now()
 		return nil
+	}
+	if !writePacing() {
+		return errs.Wrap(ctx.Err())
 	}
 	if time.Since(p.since) < MaxBusyWait/2 {
 		return nil
@@ -319,27 +344,32 @@ const deleteBatchMax = 20000
 // later writes remove more while a write takes well under deleteWriteTarget
 // and fewer when one takes longer, so a delete of many cheap rows does not
 // take many times longer than one write would. Each batch is found by where
-// and deleted by rowid. It must not be called inside a transaction or while
-// the program lifecycle lock is held.
+// and deleted in the same statement by its rowid, or by its key on postgres,
+// see inBatch. It ends when no row matches where, see batchWritesDone. It
+// must not be called inside a transaction or while the program lifecycle lock
+// is held.
 func deleteInBatches(ctx context.Context, db *gorm.DB, table any, where clause.Expression, batch int) error {
 	least := batch
 	for {
-		rowids := db.Session(&gorm.Session{NewDB: true}).
-			Model(table).
-			Select("rowid").
-			Where(where).
-			Limit(batch)
+		rows, err := inBatch(db, table, where, batch)
+		if err != nil {
+			return errs.Wrap(err)
+		}
 		start := time.Now()
 		res := db.WithContext(ctx).
-			Where(clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "rowid"}, rowids}}).
+			Where(rows).
 			Delete(table)
 		if res.Error != nil {
 			return errs.Wrap(res.Error)
 		}
-		if res.RowsAffected < int64(batch) {
+		took := time.Since(start)
+		done, err := batchWritesDone(ctx, db, table, where, res.RowsAffected, batch)
+		if err != nil {
+			return errs.Wrap(err)
+		}
+		if done {
 			return nil
 		}
-		took := time.Since(start)
 		switch {
 		case took < deleteWriteTarget/2:
 			batch = min(batch*2, deleteBatchMax)
@@ -752,11 +782,11 @@ func (r *Program) GetAudiencePage(
 		if q != nil && strings.TrimSpace(q.Search) != "" {
 			search := strings.ReplaceAll(strings.TrimSpace(q.Search), "%", " ")
 			search = strings.ReplaceAll(search, "_", " ")
-			like := "%" + search + "%"
+			pattern := "%" + search + "%"
 			db = db.Where(clause.Or(
-				clause.Like{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: "email"}, Value: like},
-				clause.Like{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: "first_name"}, Value: like},
-				clause.Like{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: "last_name"}, Value: like},
+				like(clause.Column{Table: database.RECIPIENT_TABLE, Name: "email"}, pattern),
+				like(clause.Column{Table: database.RECIPIENT_TABLE, Name: "first_name"}, pattern),
+				like(clause.Column{Table: database.RECIPIENT_TABLE, Name: "last_name"}, pattern),
 			))
 		}
 		return db

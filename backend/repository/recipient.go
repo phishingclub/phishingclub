@@ -83,7 +83,20 @@ func (r *Recipient) load(db *gorm.DB, options *RecipientOption) *gorm.DB {
 	}
 	if options.WithGroups {
 		db = db.Preload("Groups", func(db *gorm.DB) *gorm.DB {
-			return db.Select("id", "name").Order("name")
+			db = db.Select("id", "name")
+			// postgres sorts the names in byte order as sqlite does
+			if d := dialectOf(db); d.IsPostgres() {
+				term, err := orderTerm(db, clause.Expr{
+					SQL:  d.orderByStoredSQL(columnText, false),
+					Vars: []any{clause.Column{Name: "name"}},
+				})
+				if err != nil {
+					_ = db.AddError(err)
+					return db
+				}
+				return db.Order(term)
+			}
+			return db.Order("name")
 		})
 	}
 	return db
@@ -137,6 +150,13 @@ func (r *Recipient) repeatOffenderIDs(since time.Time) *gorm.DB {
 	eventCol := func(name string) clause.Column {
 		return clause.Column{Table: database.CAMPAIGN_EVENT_TABLE, Name: name}
 	}
+	// grouped on the value with a unary plus on sqlite, so SQLite does not
+	// walk the whole recipient index to get the groups in order and reads
+	// only the events of the window. postgres groups on the column.
+	groupColumn := clause.Column{Name: "+campaign_events.recipient_id", Raw: true}
+	if dialectOf(r.DB).IsPostgres() {
+		groupColumn = eventCol("recipient_id")
+	}
 	return r.DB.Session(&gorm.Session{NewDB: true}).
 		Table(database.CAMPAIGN_EVENT_TABLE).
 		Clauses(clause.Select{Columns: []clause.Column{eventCol("recipient_id")}}).
@@ -144,14 +164,11 @@ func (r *Recipient) repeatOffenderIDs(since time.Time) *gorm.DB {
 		// through the campaign and event index. The unary plus keeps the time
 		// window, which holds every kind of event, off the created_at index.
 		// created_at is stored as RFC3339 UTC text, so the time is compared as such
-		Where(clause.Expr{SQL: "+? >= ?", Vars: []interface{}{eventCol("created_at"), utils.RFC3339UTC(since)}}).
+		Where(clause.Expr{SQL: "? >= ?", Vars: []interface{}{notIndexed(eventCol("created_at")), utils.RFC3339UTC(since)}}).
 		Where(clause.IN{Column: eventCol("event_id"), Values: repeatOffenderEventIDs()}).
 		Where(r.repeatOffenderCampaigns()).
-		// grouped on the value with a unary plus, so SQLite does not walk the
-		// whole recipient index to get the groups in order and reads only the
-		// events of the window
 		Clauses(clause.GroupBy{
-			Columns: []clause.Column{{Name: "+campaign_events.recipient_id", Raw: true}},
+			Columns: []clause.Column{groupColumn},
 			Having: []clause.Expression{clause.Expr{
 				SQL:  "COUNT(DISTINCT ?) > 1",
 				Vars: []interface{}{eventCol("campaign_id")},
@@ -511,14 +528,16 @@ func (r *Recipient) GetOrphaned(
 	if options.QueryArgs != nil {
 		if options.QueryArgs.OrderBy != "" {
 			// validate orderBy against allowlist
-			if !slices.Contains(allowdRecipientColumns, options.QueryArgs.OrderBy) {
+			if !slices.ContainsFunc(allowdRecipientColumns, func(a string) bool { return sameColumnToken(dialectOf(r.DB), a, options.QueryArgs.OrderBy) }) {
 				return result, fmt.Errorf("invalid order by column: %s", options.QueryArgs.OrderBy)
 			}
-			direction := "ASC"
-			if options.QueryArgs.Desc {
-				direction = "DESC"
+			term, err := orderByColumnTerm(dialectOf(r.DB), options.QueryArgs.OrderBy, options.QueryArgs.Desc)
+			if err != nil {
+				return result, errs.Wrap(err)
 			}
-			query += fmt.Sprintf(" ORDER BY %s %s", options.QueryArgs.OrderBy, direction)
+			// the term is built into the query by gorm, it adds no bound value
+			query += " ORDER BY ?"
+			args = append(args, term)
 		}
 		if options.QueryArgs.Limit > 0 {
 			query += fmt.Sprintf(" LIMIT %d OFFSET %d", options.QueryArgs.Limit, options.QueryArgs.Offset)
@@ -812,7 +831,8 @@ func (r *Recipient) EachExportPageByCompanyID(
 	if pageSize <= 0 {
 		pageSize = recipientExportPageSize
 	}
-	rowID := clause.Column{Table: database.RECIPIENT_TABLE, Name: "rowid"}
+	// the rowid, the seq column on postgres, see Dialect.rowOrderColumn
+	rowID := dialectOf(r.DB).rowOrderColumn(database.RECIPIENT_TABLE)
 	var after *int64
 	for {
 		keys := []recipientPageKey{}
@@ -820,7 +840,7 @@ func (r *Recipient) EachExportPageByCompanyID(
 			Session(&gorm.Session{NewDB: true}).
 			Model(&database.Recipient{}).
 			Clauses(clause.Select{Columns: []clause.Column{
-				{Table: database.RECIPIENT_TABLE, Name: "rowid", Alias: "row_id"},
+				{Table: rowID.Table, Name: rowID.Name, Alias: "row_id"},
 				{Table: database.RECIPIENT_TABLE, Name: "id"},
 			}})
 		q = whereCompany(q, database.RECIPIENT_TABLE, companyID)
@@ -933,6 +953,10 @@ func (r *Recipient) GetRandomByCompanyID(
 		return q
 	}
 
+	if dialectOf(r.DB).IsPostgres() {
+		return r.getRandomPostgres(companyID, filtered)
+	}
+
 	// pick a random rowid threshold and take the first matching row at or after it.
 	// this rides the rowid index; ORDER BY RANDOM instead sorts the whole table on
 	// every call, which gets slower as the recipients table grows. if the threshold
@@ -972,6 +996,31 @@ func (r *Recipient) GetRandomByCompanyID(
 	return ToRecipient(&dbRecipient)
 }
 
+// getRandomPostgres is GetRandomByCompanyID on postgres: the same pick with
+// the seq column in place of the rowid. The threshold is a subquery that does
+// not depend on the row, so postgres computes it once, and it is cast to the
+// column type so the pick walks the company and seq index.
+func (r *Recipient) getRandomPostgres(companyID *uuid.UUID, filtered func() *gorm.DB) (*model.Recipient, error) {
+	seq := dialectOf(r.DB).rowOrderColumn(database.RECIPIENT_TABLE)
+	threshold := whereCompany(r.DB.Session(&gorm.Session{NewDB: true}).
+		Table(database.RECIPIENT_TABLE).
+		Select("CAST(MIN(?) + FLOOR(RANDOM() * (MAX(?) - MIN(?) + 1)) AS BIGINT)", seq, seq, seq),
+		database.RECIPIENT_TABLE, companyID)
+	var dbRecipient database.Recipient
+	res := filtered().
+		Where(clause.Expr{SQL: "? >= (?)", Vars: []any{seq, threshold}}).
+		Order(clause.OrderByColumn{Column: seq}).
+		Limit(1).
+		First(&dbRecipient)
+	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
+		res = filtered().Order(clause.OrderByColumn{Column: seq}).Limit(1).First(&dbRecipient)
+	}
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	return ToRecipient(&dbRecipient)
+}
+
 func (r *Recipient) GetByEmail(
 	ctx context.Context,
 	email *vo.Email,
@@ -992,11 +1041,11 @@ func (r *Recipient) GetByEmail(
 }
 
 // GetByEmailLower looks up a recipient by a case insensitive email match.
-// the supplied email is compared with LOWER() on both sides so that the same
-// address in a different casing (e.g. Foo@bar.tld vs foo@bar.tld) is treated as
-// the same recipient. used to reject a new recipient that duplicates an
-// existing one apart from casing. for resolving a specific recipient use the
-// exact match GetByEmail instead.
+// the supplied email is compared with the ASCII letters lowered on both sides
+// (see lowerASCII) so that the same address in a different casing (e.g.
+// Foo@bar.tld vs foo@bar.tld) is treated as the same recipient. used to
+// reject a new recipient that duplicates an existing one apart from casing.
+// for resolving a specific recipient use the exact match GetByEmail instead.
 func (r *Recipient) GetByEmailLower(
 	ctx context.Context,
 	email *vo.Email,
@@ -1005,10 +1054,10 @@ func (r *Recipient) GetByEmailLower(
 	var dbRecipient database.Recipient
 	fields = assignTableToColumns(database.RECIPIENT_TABLE, fields)
 	res := useSelect(r.DB, fields).
-		Where(
-			fmt.Sprintf("LOWER(%s) = LOWER(?)", TableColumn(database.RECIPIENT_TABLE, "email")),
+		Where(equalIgnoringASCIICase(
+			clause.Column{Table: database.RECIPIENT_TABLE, Name: "email"},
 			email.String(),
-		).
+		)).
 		First(&dbRecipient)
 	if res.Error != nil {
 		return nil, res.Error
@@ -1016,10 +1065,11 @@ func (r *Recipient) GetByEmailLower(
 	return ToRecipient(&dbRecipient)
 }
 
-// GetByEmailLowerAndCompanyID looks up a recipient by a case-insensitive email
-// match within a company. the supplied email is compared with LOWER() on both
-// sides so that differently cased addresses (e.g. John@X.com vs john@x.com) are
-// treated as the same recipient. used by SCIM provisioning to dedupe.
+// GetByEmailLowerAndCompanyID looks up a recipient by a case insensitive email
+// match within a company. the supplied email is compared with the ASCII
+// letters lowered on both sides (see lowerASCII) so that differently cased
+// addresses (e.g. John@X.com vs john@x.com) are treated as the same recipient.
+// used by SCIM provisioning to dedupe.
 func (r *Recipient) GetByEmailLowerAndCompanyID(
 	ctx context.Context,
 	email *vo.Email,
@@ -1027,13 +1077,12 @@ func (r *Recipient) GetByEmailLowerAndCompanyID(
 	fields ...string,
 ) (*model.Recipient, error) {
 	var dbRecipient database.Recipient
-	emailCol := TableColumn(database.RECIPIENT_TABLE, "email")
-	companyCol := TableColumn(database.RECIPIENT_TABLE, "company_id")
-	q := r.DB.Where(
-		fmt.Sprintf("LOWER(%s) = LOWER(?) AND %s = ?", emailCol, companyCol),
-		email.String(),
-		companyID,
-	)
+	q := r.DB.
+		Where(equalIgnoringASCIICase(
+			clause.Column{Table: database.RECIPIENT_TABLE, Name: "email"},
+			email.String(),
+		)).
+		Where(clause.Eq{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: "company_id"}, Value: companyID})
 	fields = assignTableToColumns(database.RECIPIENT_TABLE, fields)
 	q = useSelect(q, fields)
 	res := q.First(&dbRecipient)

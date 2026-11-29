@@ -80,9 +80,12 @@ func (ProgramEnrollment) TableName() string {
 // Migrate adds the composite index the scheduler due scan reads every tick, so
 // it can seek the active rows and range over next_due_at already ordered.
 func (ProgramEnrollment) Migrate(db *gorm.DB) error {
-	if err := ensureIndex(db, "idx_program_enrollments_status_due",
-		`CREATE INDEX idx_program_enrollments_status_due
-			ON program_enrollments (status, next_due_at)`); err != nil {
+	if err := ensureIndex(db, indexDefinition{
+		name: "idx_program_enrollments_status_due",
+		create: `CREATE INDEX idx_program_enrollments_status_due
+			ON program_enrollments (status, next_due_at)`,
+		drop: `DROP INDEX IF EXISTS idx_program_enrollments_status_due`,
+	}); err != nil {
 		return err
 	}
 	if err := migrateProgramEnrollmentReadIndex(db); err != nil {
@@ -95,16 +98,22 @@ func (ProgramEnrollment) Migrate(db *gorm.DB) error {
 // unlinked anonymous program send reads: the enrollment of a program that
 // carries a pseudonym is found without reading the other enrollments.
 func migrateProgramEnrollmentPseudonymIndex(db *gorm.DB) error {
-	return ensureIndex(db, "idx_program_enrollments_program_pseudonym",
-		`CREATE INDEX idx_program_enrollments_program_pseudonym
-			ON program_enrollments (program_id, anonymized_id)`)
+	return ensureIndex(db, indexDefinition{
+		name: "idx_program_enrollments_program_pseudonym",
+		create: `CREATE INDEX idx_program_enrollments_program_pseudonym
+			ON program_enrollments (program_id, anonymized_id)`,
+		drop: `DROP INDEX IF EXISTS idx_program_enrollments_program_pseudonym`,
+	})
 }
 
 // migrateProgramEnrollmentReadIndex adds the index the program page counts and
 // the program list read: the enrollments of a program by status and the
 // earliest next send are answered from the index alone, without the table.
 func migrateProgramEnrollmentReadIndex(db *gorm.DB) error {
-	return ensureIndex(db, "idx_program_enrollments_program_status_due",
-		`CREATE INDEX idx_program_enrollments_program_status_due
-			ON program_enrollments (program_id, status, next_due_at)`)
+	return ensureIndex(db, indexDefinition{
+		name: "idx_program_enrollments_program_status_due",
+		create: `CREATE INDEX idx_program_enrollments_program_status_due
+			ON program_enrollments (program_id, status, next_due_at)`,
+		drop: `DROP INDEX IF EXISTS idx_program_enrollments_program_status_due`,
+	})
 }

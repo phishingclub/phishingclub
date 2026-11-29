@@ -9,17 +9,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // TestPagingPeek checks that a list read with one extra row gives the right
 // page and the right next page flag on a real database
 func TestPagingPeek(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "peek.db") + "?_foreign_keys=OFF&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

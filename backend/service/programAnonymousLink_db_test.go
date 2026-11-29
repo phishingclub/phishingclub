@@ -12,6 +12,7 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"gorm.io/gorm"
 )
 
@@ -193,6 +194,7 @@ func TestUnlinkedAnonymousProgramSendNeedsLivePerson(t *testing.T) {
 // TestLiveEnrollmentLookupUsesIndex checks the enrollment lookup of an
 // unlinked send reads the program and pseudonym index
 func TestLiveEnrollmentLookupUsesIndex(t *testing.T) {
+	testdb.SkipUnlessSQLite(t, "reads the sqlite query plan")
 	p := newProgramServiceTest(t)
 	if err := (database.ProgramEnrollment{}).Migrate(p.db); err != nil {
 		t.Fatalf("migrate index: %v", err)

@@ -40,6 +40,9 @@ type User struct {
 	PasswordVerifier  *password.Argon2Verifier
 	PasswordHasher    *password.Argon2Hasher
 	TOTPReplayCache   *TOTPReplayCache
+	// SessionRepository ends the other sessions of a user whose password
+	// changed
+	SessionRepository *repository.Session
 }
 
 // Create creates a new user
@@ -529,10 +532,15 @@ func (u *User) Delete(
 
 // SetupTOTP sets up TOTP for a user
 // returns secret, url and error
+//
+// When MFA is already enabled the current code from the authenticator app
+// is needed, currentCode, else errs.ErrMFAEnabled: the setup turns MFA off
+// until the new secret is verified, which the password alone must not do.
 func (u *User) SetupTOTP(
 	ctx context.Context,
 	session *model.Session,
 	password *vo.ReasonableLengthPassword,
+	currentCode *vo.String64,
 ) (_ *TOTPValues, err error) {
 	ae := NewAuditEvent("User.SetupTOTP", session)
 	defer u.auditDone(ae, &err)
@@ -552,15 +560,35 @@ func (u *User) SetupTOTP(
 		u.Logger.Error("user is not loaded in session")
 		return nil, errors.New("user is not loaded in session")
 	}
-	// check password
-	username := user.Username.MustGet()
-	hasValidPassword, err := u.CheckPassword(
-		ctx,
-		&username,
-		password,
-	)
+	// check password, read by the id of the session user
+	userID := user.ID.MustGet()
+	passwordHash, err := u.UserRepository.GetPasswordHashByID(ctx, &userID)
+	if err != nil {
+		return nil, errs.ErrAuthenticationFailed
+	}
+	hasValidPassword, err := u.PasswordVerifier.Verify(password.String(), passwordHash)
 	if err != nil || !hasValidPassword {
 		return nil, errs.ErrAuthenticationFailed
+	}
+	// an enabled MFA is replaced only with a valid current code
+	enabled, err := u.UserRepository.IsTOTPEnabled(ctx, &userID)
+	if err != nil {
+		u.Logger.Errorw("failed to setup TOTP - failed to read MFA state", "error", err)
+		return nil, errs.Wrap(err)
+	}
+	if enabled {
+		if currentCode == nil || currentCode.String() == "" {
+			ae.Details["reason"] = "mfaEnabled"
+			u.AuditLogNotAuthorized(ae)
+			return nil, errs.ErrMFAEnabled
+		}
+		if err := u.CheckTOTP(ctx, &userID, currentCode); err != nil {
+			if errors.Is(err, errs.ErrUserWrongTOTP) {
+				ae.Details["reason"] = "wrongCode"
+				u.AuditLogNotAuthorized(ae)
+			}
+			return nil, err
+		}
 	}
 	// generate OTP
 	email := user.Email.MustGet()
@@ -578,15 +606,21 @@ func (u *User) SetupTOTP(
 		u.Logger.Errorw("failed to setup TOTP - failed to generate recovery code", "error", err)
 		return nil, errs.Wrap(err)
 	}
-	// update user
-	userID := user.ID.MustGet()
+	// update user. Without a checked current code only a user whose MFA is
+	// still off is written, an enable that came after the check is kept
 	err = u.UserRepository.SetupTOTP(
 		ctx,
 		&userID,
 		key.Secret(),
 		rc,
 		key.URL(),
+		enabled,
 	)
+	if errors.Is(err, errs.ErrMFAEnabled) {
+		ae.Details["reason"] = "mfaEnabled"
+		u.AuditLogNotAuthorized(ae)
+		return nil, err
+	}
 	if err != nil {
 		u.Logger.Errorw("failed to setup TOTP - failed to update user", "error", err)
 		return nil, errs.Wrap(err)
@@ -638,16 +672,15 @@ func (u *User) SetupCheckTOTP(
 	}
 	// verify the token
 	u.Logger.Debug("verifying TOTP")
-	if u.TOTPReplayCache.isUsed(userID.String(), token.String()) {
-		u.Logger.Debug("failed to verify TOTP - token already used")
-		return errs.ErrUserWrongTOTP
-	}
 	valid := totp.Validate(token.String(), secret)
 	if !valid {
 		u.Logger.Debug("failed to verify TOTP - invalid token")
 		return errs.ErrUserWrongTOTP
 	}
-	u.TOTPReplayCache.markUsed(userID.String(), token.String())
+	if !u.TOTPReplayCache.tryUse(userID.String(), token.String()) {
+		u.Logger.Debug("failed to verify TOTP - token already used")
+		return errs.ErrUserWrongTOTP
+	}
 	u.Logger.Debugw("Enabling MFA TOTP for user", "userID", userID)
 	// enable TOTP
 	err = u.UserRepository.EnableTOTP(
@@ -749,6 +782,38 @@ func (u *User) DisableTOTP(
 	return nil
 }
 
+// DisableTOTPWithRecoveryCode turns off TOTP at login with a recovery code
+// that CheckLoginMFARecoveryCode accepted. The code is used up in one
+// conditional write, so when two logins send the same code only one turns
+// MFA off and goes on; the other gets errs.ErrUserWrongRecoveryCode, as does
+// a login whose code changed since the check.
+func (u *User) DisableTOTPWithRecoveryCode(
+	ctx context.Context,
+	userID *uuid.UUID,
+	recoveryCode *vo.String64,
+	ip string,
+) (err error) {
+	ae := NewAuditEvent("User.DisableTOTP", nil)
+	defer u.auditDone(ae, &err)
+	ae.Details["userId"] = userID.String()
+	// a recovery code was used at login, there is no session yet
+	ae.UserID = userID.String()
+	ae.IP = ip
+	ae.Details["reason"] = "recoveryCodeUsed"
+	removed, err := u.UserRepository.RemoveTOTPWithRecoveryCode(ctx, userID, recoveryCode.String())
+	if err != nil {
+		u.Logger.Errorw("failed to disable TOTP", "error", err)
+		return err
+	}
+	if !removed {
+		ae.Details["reason"] = "recoveryCodeTaken"
+		u.AuditLogNotAuthorized(ae)
+		return errs.ErrUserWrongRecoveryCode
+	}
+	u.AuditLogAuthorized(ae)
+	return nil
+}
+
 // CheckTOTPToDisable checks the code a user gives to turn off their own MFA.
 // A wrong code is audited as a denied User.DisableTOTP.
 func (u *User) CheckTOTPToDisable(
@@ -773,10 +838,6 @@ func (u *User) CheckTOTP(
 	userID *uuid.UUID,
 	token *vo.String64,
 ) error {
-	if u.TOTPReplayCache.isUsed(userID.String(), token.String()) {
-		u.Logger.Debug("failed to verify TOTP - token already used")
-		return errs.ErrUserWrongTOTP
-	}
 	// get the secret
 	secret, _, err := u.UserRepository.GetTOTP(
 		ctx,
@@ -786,13 +847,17 @@ func (u *User) CheckTOTP(
 		u.Logger.Errorw("failed to verify TOTP - failed to get TOTP", "error", err)
 		return err
 	}
-	// verify the token
+	// verify the token, then use it up: of two requests with the same valid
+	// token only one passes
 	valid := totp.Validate(token.String(), secret)
 	if !valid {
 		u.Logger.Debug("failed to verify TOTP - invalid token")
 		return errs.ErrUserWrongTOTP
 	}
-	u.TOTPReplayCache.markUsed(userID.String(), token.String())
+	if !u.TOTPReplayCache.tryUse(userID.String(), token.String()) {
+		u.Logger.Debug("failed to verify TOTP - token already used")
+		return errs.ErrUserWrongTOTP
+	}
 	return nil
 }
 
@@ -922,11 +987,14 @@ func (u *User) ChangePassword(
 		return errors.New("user is not loaded in session")
 	}
 	username := user.Username.MustGet()
-	ae.Details["id"] = user.ID.MustGet().String()
+	userID := user.ID.MustGet()
+	ae.Details["id"] = userID.String()
 	ae.Details["username"] = username.String()
-	passwordHash, err := u.UserRepository.GetPasswordHashByUsername(
+	// read and written by the id of the session user, a rename at the same
+	// time can not make the change land on another user or on none
+	passwordHash, err := u.UserRepository.GetPasswordHashByID(
 		ctx,
-		&username,
+		&userID,
 	)
 	if err != nil {
 		u.Logger.Errorw("failed to change password - failed to get password hash", "error", err)
@@ -947,14 +1015,28 @@ func (u *User) ChangePassword(
 		u.Logger.Errorw("failed to change password - failed to hash new password", "error", err)
 		return err
 	}
-	err = u.UserRepository.UpdatePasswordHashByUsername(
+	changed, err := u.UserRepository.ChangePasswordHashByID(
 		ctx,
-		&username,
+		&userID,
 		passwordHash,
 	)
 	if err != nil {
 		u.Logger.Errorw("failed to change password - failed to update password hash", "error", err)
 		return err
+	}
+	if !changed {
+		// the user was deleted while the new hash was made
+		return errs.Wrap(gorm.ErrRecordNotFound)
+	}
+	// every other session of the user ends, so a session taken with the old
+	// password does not stay. The session of this request stays.
+	if u.SessionRepository != nil {
+		expired, err := u.SessionRepository.ExpireAllByUserID(ctx, &userID, session.ID)
+		if err != nil {
+			u.Logger.Errorw("failed to change password - failed to end the other sessions", "error", err)
+			return err
+		}
+		ae.Details["expiredSessions"] = expired
 	}
 	u.AuditLogAuthorized(ae)
 

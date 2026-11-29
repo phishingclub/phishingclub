@@ -57,7 +57,9 @@ func (CampaignEvent) Migrate(db *gorm.DB) error {
 	// remove unused company_id index (column is never populated)
 	db.Exec(`DROP INDEX IF EXISTS idx_campaign_events_company_id`)
 
-	return nil
+	// postgres numbers the events in the order they were added, see
+	// ROW_ORDER_COLUMN
+	return ensureRowOrderColumn(db, CAMPAIGN_EVENT_TABLE)
 }
 
 // RecipientCampaignEvent is a aggregated read-only model

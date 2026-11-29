@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,13 +22,26 @@ type ProgramTimelineSpan struct {
 	Offset int
 }
 
-// modifier is the SQLite date modifier that moves a UTC time to the program
-// zone, such as "+3600 seconds"
-func (s ProgramTimelineSpan) modifier() string {
-	if s.Offset < 0 {
-		return "-" + strconv.Itoa(-s.Offset) + " seconds"
-	}
-	return "+" + strconv.Itoa(s.Offset) + " seconds"
+// modifier is the bound value that moves a UTC time to the program zone, on
+// sqlite a date modifier such as "+3600 seconds", see Dialect.timelineOffset
+func (s ProgramTimelineSpan) modifier() timelineOffset {
+	return func(d Dialect) any { return d.timelineOffset(s.Offset) }
+}
+
+// timelineOffset gives the value that moves a UTC time to the program zone in
+// the SQL of an engine
+type timelineOffset func(d Dialect) any
+
+// timelineDay is the YYYY-MM-DD date in the program zone of a UTC time
+// column, or the date of the Monday of its week when week is set
+func timelineDay(column clause.Column, offset timelineOffset, week bool) clause.Expression {
+	return dialectExpr{pick: func(d Dialect) clause.Expression {
+		text := d.timelineDaySQL()
+		if week {
+			text = d.timelineWeekSQL()
+		}
+		return clause.Expr{SQL: text, Vars: []any{column, offset(d)}}
+	}}
 }
 
 // ProgramTimelineEventKinds are the event ids the timeline counts per kind.
@@ -70,17 +82,13 @@ type ProgramTimelineCount struct {
 	Count int
 }
 
-// the select lists of the timeline counts. strftime reads the local date of a
-// stored UTC time, the column and the modifier are bound and the text is
-// fixed. The week of a time is its Monday: six days back, then forward to the
-// next Monday, which is the same day when it is one.
+// the select lists of the timeline counts. The first value is the local date
+// of a stored UTC time, see timelineDay, and the text is fixed.
 const (
-	programTimelineDayCount     = "strftime('%Y-%m-%d', ?, ?) AS day, COUNT(*) AS count"
-	programTimelineDaySentKind  = "strftime('%Y-%m-%d', ?, ?) AS day, CASE WHEN ? IN (?) THEN 1 ELSE 0 END AS kind, COUNT(*) AS count"
-	programTimelineDayPeople    = "strftime('%Y-%m-%d', ?, ?) AS day, COUNT(DISTINCT COALESCE(recipient_id, anonymized_id, id)) AS count"
-	programTimelineWeekPeople   = "strftime('%Y-%m-%d', ?, ?, '-6 days', 'weekday 1') AS day, COUNT(DISTINCT COALESCE(recipient_id, anonymized_id, id)) AS count"
-	programTimelineDayOutcomes  = "strftime('%Y-%m-%d', ?, ?) AS day, CASE WHEN event_id = ? THEN 1 WHEN event_id IN ? THEN 2 WHEN event_id = ? THEN 3 ELSE 4 END AS kind, COUNT(DISTINCT COALESCE(recipient_id, anonymized_id, id)) AS count"
-	programTimelineWeekOutcomes = "strftime('%Y-%m-%d', ?, ?, '-6 days', 'weekday 1') AS day, CASE WHEN event_id = ? THEN 1 WHEN event_id IN ? THEN 2 WHEN event_id = ? THEN 3 ELSE 4 END AS kind, COUNT(DISTINCT COALESCE(recipient_id, anonymized_id, id)) AS count"
+	programTimelineDayCount    = "? AS day, COUNT(*) AS count"
+	programTimelineDaySentKind = "? AS day, CASE WHEN ? IN (?) THEN 1 ELSE 0 END AS kind, COUNT(*) AS count"
+	programTimelinePeople      = "? AS day, COUNT(DISTINCT COALESCE(recipient_id, anonymized_id, id)) AS count"
+	programTimelineOutcomes    = "? AS day, CASE WHEN event_id = ? THEN 1 WHEN event_id IN ? THEN 2 WHEN event_id = ? THEN 3 ELSE 4 END AS kind, COUNT(DISTINCT COALESCE(recipient_id, anonymized_id, id)) AS count"
 )
 
 // programTimelinePlanLimit caps the two counts that pick how the rows of a
@@ -139,7 +147,7 @@ func (r *Program) GetTimelineSent(
 		rows := []ProgramTimelineCount{}
 		err := r.DB.WithContext(ctx).
 			Model(&database.CampaignRecipient{}).
-			Select(programTimelineDaySentKind, sentAt, span.modifier(), clause.Column{Name: "campaign_id"}, r.programTrainingCampaignIDs(programID)).
+			Select(programTimelineDaySentKind, timelineDay(sentAt, span.modifier(), false), clause.Column{Name: "campaign_id"}, r.programTrainingCampaignIDs(programID)).
 			Where(clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "campaign_id"}, r.programCampaignIDs(programID)}}).
 			Where(clause.Neq{Column: sentAt, Value: nil}).
 			Where(clause.Or(
@@ -180,7 +188,7 @@ func (r *Program) GetTimelinePlanned(
 		// the row and not through its index of every row
 		err := r.DB.WithContext(ctx).
 			Model(&database.CampaignRecipient{}).
-			Select(programTimelineDayCount, sendAt, span.modifier()).
+			Select(programTimelineDayCount, timelineDay(sendAt, span.modifier(), false)).
 			Where(unsentSends()).
 			Where(clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "campaign_id"}, openCampaigns}}).
 			Where(clause.Expr{SQL: "? >= ?", Vars: []any{notIndexed(sendAt), utils.RFC3339UTC(span.From)}}).
@@ -222,7 +230,7 @@ func (r *Program) GetTimelineDue(
 		// the time, so only the rows in the range are read for missing_since
 		err := r.DB.WithContext(ctx).
 			Model(&database.ProgramEnrollment{}).
-			Select(programTimelineDayCount, nextDueAt, span.modifier()).
+			Select(programTimelineDayCount, timelineDay(nextDueAt, span.modifier(), false)).
 			Where(programIDEq(clause.Column{Name: "program_id"}, programID)).
 			Where(clause.Eq{Column: clause.Column{Name: "status"}, Value: model.ProgramEnrollmentActive}).
 			Where(clause.Gte{Column: nextDueAt, Value: span.From.UTC()}).
@@ -357,7 +365,7 @@ func (r *Program) GetTimelineOutcomes(
 	start, end := timelineSpanBounds(spans)
 	db := r.DB.WithContext(ctx).
 		Model(&database.CampaignEvent{}).
-		Select(programTimelineDayOutcomes, createdAt, timelineModifier(createdAt, spans), q.read, q.clicked, q.submitted)
+		Select(programTimelineOutcomes, timelineDay(createdAt, timelineModifier(createdAt, spans), false), q.read, q.clicked, q.submitted)
 	err = q.where(r, db, programID, start, end).
 		Group("day").
 		Group("kind").
@@ -392,7 +400,7 @@ func (r *Program) GetTimelineOutcomesByWeek(
 	start, end := timelineSpanBounds(spans)
 	db := r.DB.WithContext(ctx).
 		Model(&database.CampaignEvent{}).
-		Select(programTimelineWeekOutcomes, createdAt, timelineModifier(createdAt, spans), q.read, q.clicked, q.submitted)
+		Select(programTimelineOutcomes, timelineDay(createdAt, timelineModifier(createdAt, spans), true), q.read, q.clicked, q.submitted)
 	err = q.where(r, db, programID, start, end).
 		Group("day").
 		Group("kind").
@@ -429,10 +437,6 @@ func (r *Program) GetTimelineTrainingOutcomes(
 		}
 		return out
 	}
-	selectText := programTimelineDayPeople
-	if weekly {
-		selectText = programTimelineWeekPeople
-	}
 	createdAt := clause.Column{Name: "created_at"}
 	start, end := timelineSpanBounds(spans)
 	for _, part := range []struct {
@@ -455,7 +459,7 @@ func (r *Program) GetTimelineTrainingOutcomes(
 		rows := []ProgramTimelineCount{}
 		db := r.DB.WithContext(ctx).
 			Model(&database.CampaignEvent{}).
-			Select(selectText, createdAt, timelineModifier(createdAt, spans))
+			Select(programTimelinePeople, timelineDay(createdAt, timelineModifier(createdAt, spans), weekly))
 		err := q.where(r, db, programID, start, end).
 			Group("day").
 			Scan(&rows).Error
@@ -472,15 +476,17 @@ func (r *Program) GetTimelineTrainingOutcomes(
 
 // timelineModifier picks the modifier of the span a time of column falls in,
 // as nested CASE expressions with every value bound
-func timelineModifier(column clause.Column, spans []ProgramTimelineSpan) clause.Expression {
-	var expr clause.Expression = clause.Expr{SQL: "?", Vars: []any{spans[len(spans)-1].modifier()}}
-	for i := len(spans) - 2; i >= 0; i-- {
-		expr = clause.Expr{
-			SQL:  "CASE WHEN ? < ? THEN ? ELSE ? END",
-			Vars: []any{column, utils.RFC3339UTC(spans[i].To), spans[i].modifier(), expr},
+func timelineModifier(column clause.Column, spans []ProgramTimelineSpan) timelineOffset {
+	return func(d Dialect) any {
+		var expr clause.Expression = clause.Expr{SQL: "?", Vars: []any{spans[len(spans)-1].modifier()(d)}}
+		for i := len(spans) - 2; i >= 0; i-- {
+			expr = clause.Expr{
+				SQL:  "CASE WHEN ? < ? THEN ? ELSE ? END",
+				Vars: []any{column, utils.RFC3339UTC(spans[i].To), spans[i].modifier()(d), expr},
+			}
 		}
+		return expr
 	}
-	return expr
 }
 
 // newDB starts a query that shares nothing with r.DB

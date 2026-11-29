@@ -3,16 +3,16 @@ package repository
 import (
 	"context"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 type capturedQuery struct {
@@ -24,7 +24,7 @@ type capturedQuery struct {
 func newBuilderDB(t *testing.T, models ...interface{}) (*gorm.DB, *[]capturedQuery) {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "builder.db")
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -52,12 +52,32 @@ func lastQuery(t *testing.T, captured *[]capturedQuery) capturedQuery {
 	return (*captured)[len(*captured)-1]
 }
 
-// checkPlaceholders fails when the number of ? differs from the bound vars
+// pgPlaceholder is a numbered postgres placeholder
+var pgPlaceholder = regexp.MustCompile(`\$[0-9]+`)
+
+// checkPlaceholders fails when the number of placeholders, ? on sqlite and
+// $n on postgres, differs from the bound vars
 func checkPlaceholders(t *testing.T, q capturedQuery) {
 	t.Helper()
-	if n := strings.Count(q.sql, "?"); n != len(q.vars) {
+	n := strings.Count(q.sql, "?")
+	if testdb.IsPostgres() {
+		n = len(pgPlaceholder.FindAllString(q.sql, -1))
+	}
+	if n != len(q.vars) {
 		t.Fatalf("placeholders %d != vars %d in %q (%v)", n, len(q.vars), q.sql, q.vars)
 	}
+}
+
+// containsSQL reports whether sql holds want, which is written in the sqlite
+// form. On postgres the backticks of want are read as double quotes and each
+// ? as a numbered placeholder.
+func containsSQL(sql, want string) bool {
+	if !testdb.IsPostgres() {
+		return strings.Contains(sql, want)
+	}
+	pattern := regexp.QuoteMeta(strings.ReplaceAll(want, "`", `"`))
+	pattern = strings.ReplaceAll(pattern, `\?`, `\$[0-9]+`)
+	return regexp.MustCompile(pattern).MatchString(sql)
 }
 
 func insertScript(t *testing.T, db *gorm.DB, name, body string, companyID *uuid.UUID) {
@@ -106,7 +126,7 @@ func TestCompanyHelpersSQL(t *testing.T) {
 	}
 	for _, c := range cases {
 		q := build(c.fn)
-		if !strings.Contains(q.sql, c.want) {
+		if !containsSQL(q.sql, c.want) {
 			t.Fatalf("%s: want %q in %q", c.name, c.want, q.sql)
 		}
 		checkPlaceholders(t, q)
@@ -165,7 +185,12 @@ func TestScriptGetByNameScoped(t *testing.T) {
 	}
 	q := lastQuery(t, captured)
 	checkPlaceholders(t, q)
-	if !strings.Contains(q.sql, "ORDER BY `scripts`.`company_id` IS NULL, `scripts`.`id` LIMIT 1") {
+	// postgres binds the limit, sqlite writes it
+	want := "ORDER BY `scripts`.`company_id` IS NULL, `scripts`.`id` LIMIT 1"
+	if testdb.IsPostgres() {
+		want = "ORDER BY `scripts`.`company_id` IS NULL, `scripts`.`id` LIMIT ?"
+	}
+	if !containsSQL(q.sql, want) {
 		t.Fatalf("missing company order in %q", q.sql)
 	}
 
@@ -272,10 +297,10 @@ func TestNameLookupPlaceholders(t *testing.T) {
 			if c == nil {
 				want = l.wantNil
 			}
-			if !strings.Contains(q.sql, want) {
+			if !containsSQL(q.sql, want) {
 				t.Fatalf("%s: want %q in %q", l.name, want, q.sql)
 			}
-			if !strings.Contains(q.sql, ".`name` = ?") {
+			if !containsSQL(q.sql, ".`name` = ?") {
 				t.Fatalf("%s: missing name filter in %q", l.name, q.sql)
 			}
 			if !l.scoped {

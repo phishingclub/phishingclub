@@ -13,5 +13,7 @@ func OutputEnv() {
 	fmt.Println("HTTP_PROXY - sets outgoing http proxy")
 	fmt.Println("HTTPS_PROXY - sets outgoing https proxy")
 	fmt.Println("NO_PROXY - hosts that should not be proxied")
-
+	fmt.Println("PHISHINGCLUB_DATABASE_DSN - postgres only, replaces the database dsn of the config file, never written to it")
+	fmt.Println("PHISHINGCLUB_DATABASE_PASSWORD_FILE - postgres only, a file that holds only the database password, replaces password_file of the config file")
+	fmt.Println("PGPASSWORD, PGPASSFILE - postgres only, read by the database driver when the dsn has no password")
 }

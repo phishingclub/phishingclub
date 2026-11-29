@@ -32,8 +32,8 @@ var AttachmentColumnsMap = map[string]string{
 	"updated_at":       repository.TableColumn(database.ATTACHMENT_TABLE, "updated_at"),
 	"name":             repository.TableColumn(database.ATTACHMENT_TABLE, "name"),
 	"description":      repository.TableColumn(database.ATTACHMENT_TABLE, "description"),
-	"embedded content": repository.TableColumn(database.ATTACHMENT_TABLE, "embeddedContent"),
-	"send as calendar": repository.TableColumn(database.ATTACHMENT_TABLE, "sendAsCalendar"),
+	"embedded content": repository.TableColumn(database.ATTACHMENT_TABLE, "embedded_content"),
+	"send as calendar": repository.TableColumn(database.ATTACHMENT_TABLE, "send_as_calendar"),
 	"filename":         repository.TableColumn(database.ATTACHMENT_TABLE, "filename"),
 }
 

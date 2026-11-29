@@ -2,12 +2,10 @@ package repository
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/mattn/go-sqlite3"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/utils"
@@ -32,29 +30,32 @@ const pseudonymRotateBatch = 50
 // tried when SQLite reports the database as busy
 const closeWriteTries = 5
 
-// isBusy reports whether err is a busy or locked error of SQLite. A
-// transaction that read before its first write gets SQLITE_BUSY_SNAPSHOT at
-// once when another writer committed in between, without waiting out the busy
-// timeout, so such a write is worth trying again.
+// isBusy reports whether err is a busy or locked error of SQLite, or a
+// postgres error after which the write is worth trying again, see
+// IsRetryable. A transaction that read before its first write gets
+// SQLITE_BUSY_SNAPSHOT at once when another writer committed in between,
+// without waiting out the busy timeout, so such a write is worth trying again.
 func isBusy(err error) bool {
-	var e sqlite3.Error
-	if errors.As(err, &e) {
-		return e.Code == sqlite3.ErrBusy || e.Code == sqlite3.ErrLocked
-	}
-	return false
+	return IsRetryable(err)
 }
 
 // retryBusy runs write and runs it again, up to closeWriteTries times in all,
-// while it fails with a busy error, see isBusy. It waits PauseAfterWrite
-// between two tries, so the other writers get their turn. It must not be
-// called while a transaction or the program lifecycle lock is held.
+// while it fails with a busy error, see isBusy. It waits as PauseAfterWrite
+// does on sqlite between two tries, on both engines, so the other writers
+// get their turn. write must run a whole transaction: on postgres the
+// failed transaction is rolled back, so the retry runs it from its start. It
+// must not be called while a transaction or the program lifecycle lock is
+// held.
 func retryBusy(ctx context.Context, write func() error) error {
 	for try := 1; ; try++ {
 		err := write()
 		if err == nil || try >= closeWriteTries || !isBusy(err) {
 			return err
 		}
-		if err := PauseAfterWrite(ctx, MaxBusyWait); err != nil {
+		if WriteChunkPause <= 0 {
+			continue
+		}
+		if err := waitAfterWrite(ctx, MaxBusyWait); err != nil {
 			return err
 		}
 	}
@@ -423,19 +424,22 @@ func (r *Program) BlurEnrollments(ctx context.Context, programID *uuid.UUID, loc
 	if loc == nil {
 		loc = time.UTC
 	}
-	rowidColumn := clause.Column{Name: "rowid"}
+	// the rows are written by rowid, by id on postgres, see batchKeys
+	keys := newBatchKeys(r.DB)
+	keyColumn := keys.column()
 	recipientColumn := clause.Column{Name: "recipient_id"}
 	stamp := utils.RFC3339UTC(at)
 	var after *uuid.UUID
 	for {
 		var rows []struct {
 			RowID       int64      `gorm:"column:rowid"`
+			ID          *uuid.UUID `gorm:"column:id"`
 			RecipientID *uuid.UUID `gorm:"column:recipient_id"`
 			CreatedAt   *time.Time `gorm:"column:created_at"`
 		}
 		db := r.DB.WithContext(ctx).
 			Model(&database.ProgramEnrollment{}).
-			Select("rowid", "recipient_id", "created_at").
+			Select(keyColumn.Name, "recipient_id", "created_at").
 			Where(programIDEq(clause.Column{Name: "program_id"}, programID)).
 			// the enrollment of a deleted recipient is blurred already
 			Where(clause.Neq{Column: recipientColumn, Value: nil})
@@ -459,7 +463,11 @@ func (r *Program) BlurEnrollments(ctx context.Context, programID *uuid.UUID, loc
 				local := row.CreatedAt.In(loc)
 				month = time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, loc).UTC()
 			}
-			byMonth[month] = append(byMonth[month], row.RowID)
+			if keys.postgres {
+				byMonth[month] = append(byMonth[month], row.ID)
+			} else {
+				byMonth[month] = append(byMonth[month], row.RowID)
+			}
 		}
 		start := time.Now()
 		err := retryBusy(ctx, func() error {
@@ -477,7 +485,7 @@ func (r *Program) BlurEnrollments(ctx context.Context, programID *uuid.UUID, loc
 						fields["created_at"] = month
 					}
 					if err := tx.Model(&database.ProgramEnrollment{}).
-						Where(clause.IN{Column: rowidColumn, Values: ids}).
+						Where(clause.IN{Column: keyColumn, Values: ids}).
 						Updates(fields).Error; err != nil {
 						return err
 					}

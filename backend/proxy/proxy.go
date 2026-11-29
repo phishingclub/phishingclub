@@ -3950,7 +3950,13 @@ func (m *ProxyHandler) createCampaignInfoEvent(session *service.ProxySession, ca
 	}
 
 	m.applyEventAnonymization(ctx, campaign, session.CampaignID, session.RecipientID, event)
-	err = m.CampaignRepository.SaveEvent(ctx, event)
+	err = m.CampaignRepository.SaveEventIfOpen(ctx, event)
+	if errors.Is(err, repository.ErrEventCampaignClosed) {
+		// the campaign closed or was anonymized while the session ran, the
+		// capture is dropped and no webhook gets it
+		m.SessionManager.DeleteSession(session.ID)
+		return
+	}
 	if err != nil {
 		m.logger.Errorw("failed to create campaign info event", "error", err)
 	}
@@ -4022,7 +4028,13 @@ func (m *ProxyHandler) createCampaignSubmitEvent(session *service.ProxySession, 
 	}
 
 	m.applyEventAnonymization(ctx, campaign, session.CampaignID, session.RecipientID, event)
-	err = m.CampaignRepository.SaveEvent(ctx, event)
+	err = m.CampaignRepository.SaveEventIfOpen(ctx, event)
+	if errors.Is(err, repository.ErrEventCampaignClosed) {
+		// the campaign closed or was anonymized while the session ran, the
+		// capture is dropped and no webhook gets it
+		m.SessionManager.DeleteSession(session.ID)
+		return
+	}
 	if err != nil {
 		m.logger.Errorw("failed to create campaign submit event", "error", err)
 	}
@@ -4310,10 +4322,38 @@ func (m *ProxyHandler) CleanupExpiredSessions() {
 	// cleanup expired sessions
 	m.SessionManager.CleanupExpiredSessions(time.Duration(PROXY_COOKIE_MAX_AGE) * time.Second)
 
+	// a session of a campaign that closed, was anonymized or is gone is ended.
+	// The close, anonymize and delete clear them already, this catches one
+	// created in the moment of the close.
+	m.clearEndedCampaignSessions()
+
 	// cleanup expired IP allow listed entries
 	ipCleanedCount := m.IPAllowListService.ClearExpired()
 	if ipCleanedCount > 0 {
 		m.logger.Debugw("cleaned up expired IP allow listed entries", "count", ipCleanedCount)
+	}
+}
+
+// clearEndedCampaignSessions ends the sessions whose campaign is closed,
+// anonymized or gone
+func (m *ProxyHandler) clearEndedCampaignSessions() {
+	campaignIDs := m.SessionManager.SessionCampaignIDs()
+	if len(campaignIDs) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(campaignIDs))
+	for id := range campaignIDs {
+		ids = append(ids, id)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ended, err := m.CampaignRepository.EndedCampaignIDs(ctx, ids)
+	if err != nil {
+		m.logger.Errorw("failed to check the campaigns of proxy sessions", "error", err)
+		return
+	}
+	if n := m.SessionManager.ClearSessionsForCampaigns(ended); n > 0 {
+		m.logger.Debugw("ended proxy sessions of closed campaigns", "count", n)
 	}
 }
 
@@ -4720,7 +4760,11 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 
 			// save the synthetic message read event
 			m.applyEventAnonymization(ctx, session.Campaign, session.CampaignID, session.RecipientID, syntheticReadEvent)
-			err = m.CampaignRepository.SaveEvent(ctx, syntheticReadEvent)
+			err = m.CampaignRepository.SaveEventIfOpen(ctx, syntheticReadEvent)
+			if errors.Is(err, repository.ErrEventCampaignClosed) {
+				m.SessionManager.DeleteSession(session.ID)
+				return
+			}
 			if err != nil {
 				m.logger.Errorw("failed to save synthetic message read event",
 					"error", err,
@@ -4785,7 +4829,11 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 
 	// save the visit event
 	m.applyEventAnonymization(ctx, session.Campaign, session.CampaignID, session.RecipientID, visitEvent)
-	err = m.CampaignRepository.SaveEvent(ctx, visitEvent)
+	err = m.CampaignRepository.SaveEventIfOpen(ctx, visitEvent)
+	if errors.Is(err, repository.ErrEventCampaignClosed) {
+		m.SessionManager.DeleteSession(session.ID)
+		return
+	}
 	if err != nil {
 		m.logger.Errorw("failed to save MITM page visit event",
 			"error", err,
@@ -5399,7 +5447,11 @@ func (m *ProxyHandler) registerDenyPageVisitEventDirect(req *http.Request, reqCt
 	}
 
 	m.applyEventAnonymization(req.Context(), campaign, campaignID, recipientID, event)
-	err := m.CampaignRepository.SaveEvent(req.Context(), event)
+	err := m.CampaignRepository.SaveEventIfOpen(req.Context(), event)
+	if errors.Is(err, repository.ErrEventCampaignClosed) {
+		// closed since the request began, no notable event or webhook follows
+		return
+	}
 	if err != nil {
 		m.logger.Errorw("failed to save deny page visit event", "error", err)
 	}
@@ -5459,7 +5511,11 @@ func (m *ProxyHandler) registerEvasionPageVisitEventDirect(req *http.Request, re
 	}
 
 	m.applyEventAnonymization(req.Context(), campaign, campaignID, recipientID, event)
-	err := m.CampaignRepository.SaveEvent(req.Context(), event)
+	err := m.CampaignRepository.SaveEventIfOpen(req.Context(), event)
+	if errors.Is(err, repository.ErrEventCampaignClosed) {
+		// closed since the request began, no webhook follows
+		return
+	}
 	if err != nil {
 		m.logger.Errorw("failed to save evasion page visit event", "error", err)
 	}

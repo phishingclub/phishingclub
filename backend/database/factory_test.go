@@ -3,18 +3,24 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/phishingclub/phishingclub/config"
 	"github.com/phishingclub/phishingclub/file"
+	"github.com/phishingclub/phishingclub/testdb"
 )
 
 // TestSqlitePragmasOnEveryConnection opens the database the way the app does
 // and checks that every pooled connection has the DSN settings and the
 // journal size limit set by the connect hook.
 func TestSqlitePragmasOnEveryConnection(t *testing.T) {
+	// a process uses one engine, a postgres run has opened postgres
+	testdb.SkipUnlessSQLite(t, "opens sqlite through FromConfig")
+	// a DSN in the environment of the developer must not change the result
+	t.Setenv(config.EnvDatabaseDSN, "")
 	dsn := "file:" + filepath.Join(t.TempDir(), "data", "db.sqlite3")
 	conf, err := config.NewConfig(
 		"", "localhost", false, "", "",
@@ -67,5 +73,21 @@ func TestSqlitePragmasOnEveryConnection(t *testing.T) {
 	}
 	for _, conn := range conns {
 		_ = conn.Close()
+	}
+}
+
+// TestOpenPostgresRefusesExecMode checks the postgres open refuses the pgx
+// query modes that can not bind an array parameter before it connects, also
+// for a config that was not validated
+func TestOpenPostgresRefusesExecMode(t *testing.T) {
+	for _, mode := range []string{"simple_protocol", "exec"} {
+		dsn := "postgres://pc:s3cret-pw@127.0.0.1:1/pc?sslmode=disable&default_query_exec_mode=" + mode
+		_, err := openPostgres(config.Database{Engine: config.DatabaseEnginePostgres, DSN: dsn})
+		if !errors.Is(err, config.ErrUnsupportedQueryExecMode) {
+			t.Fatalf("%s: want ErrUnsupportedQueryExecMode, got %v", mode, err)
+		}
+		if strings.Contains(err.Error(), "s3cret-pw") {
+			t.Fatalf("%s: error shows the password: %v", mode, err)
+		}
 	}
 }

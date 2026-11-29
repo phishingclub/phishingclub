@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	golog "log"
 	"net"
 	"os"
 	"strconv"
+	"strings"
+	"syscall"
 
 	"github.com/go-errors/errors"
 
@@ -73,7 +76,11 @@ type (
 		phishingHTTPNetAddress  net.TCPAddr
 		phishingHTTPSNetAddress net.TCPAddr
 		database                Database
-		fileWriter              file.Writer
+		// databaseDSNOverride is the DSN from the environment and or with
+		// the password from the password file, it is used instead of
+		// database.DSN and is not written to the config file
+		databaseDSNOverride string
+		fileWriter          file.Writer
 
 		LogPath    string
 		ErrLogPath string
@@ -130,10 +137,24 @@ type (
 		Https string `json:"https"`
 	}
 
-	//  Database ConfigDTO database
+	// Database is the database part of the config file.
+	// engine is sqlite3 or postgres. The pool settings apply to postgres only,
+	// unset or 0 uses the default: max_open_conns 25, max_idle_conns 25,
+	// conn_max_lifetime "30m" (a Go duration, "0s" is no limit). sqlite
+	// always uses a fixed pool of 8. With postgres the PHISHINGCLUB_DATABASE_DSN
+	// environment variable replaces dsn when set and is never written back
+	// to the file. With sqlite it is ignored, a postgres DSN there or in dsn
+	// is refused. password_file names a file that holds only the postgres
+	// password, which is then added to the DSN in memory, so the config file
+	// and the environment do not hold it. PHISHINGCLUB_DATABASE_PASSWORD_FILE
+	// replaces password_file when set.
 	Database struct {
-		Engine string `json:"engine"`
-		DSN    string `json:"dsn"`
+		Engine          string `json:"engine"`
+		DSN             string `json:"dsn"`
+		PasswordFile    string `json:"password_file,omitempty"`
+		MaxOpenConns    int    `json:"max_open_conns,omitempty"`
+		MaxIdleConns    int    `json:"max_idle_conns,omitempty"`
+		ConnMaxLifetime string `json:"conn_max_lifetime,omitempty"`
 	}
 
 	// ACME ConfigDTO acme
@@ -227,9 +248,45 @@ func NewConfig(
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
-	// sqlite3 is the only supported database engine
-	if database.Engine != DefaultAdministrationUseSqlite {
-		return nil, ErrInvalidDatabase
+	// the DSN from the environment applies to postgres only. With sqlite a
+	// postgres DSN there is refused, so the server does not start on a new
+	// empty sqlite database while the operator expects postgres.
+	dsnOverride := ""
+	effective := database
+	if env := databaseDSNFromEnv(); env != "" {
+		switch database.Engine {
+		case DatabaseEnginePostgres:
+			dsnOverride = env
+			effective.DSN = env
+		case DatabaseEngineSQLite:
+			if LooksLikePostgresDSN(env) {
+				return nil, fmt.Errorf("%w (from %s)", ErrDatabaseEngineMismatch, EnvDatabaseDSN)
+			}
+		}
+	}
+	if effective.Engine == DatabaseEnginePostgres {
+		passwordFile := effective.PasswordFile
+		if env := os.Getenv(EnvDatabasePasswordFile); env != "" {
+			passwordFile = env
+		}
+		if passwordFile != "" {
+			if strings.TrimSpace(effective.DSN) == "" {
+				return nil, ErrMissingDatabaseDSN
+			}
+			password, err := readDatabasePasswordFile(passwordFile)
+			if err != nil {
+				return nil, err
+			}
+			withPassword, err := DSNWithPassword(effective.DSN, password)
+			if err != nil {
+				return nil, err
+			}
+			dsnOverride = withPassword
+			effective.DSN = withPassword
+		}
+	}
+	if err := effective.validate(); err != nil {
+		return nil, err
 	}
 
 	return &Config{
@@ -243,14 +300,12 @@ func NewConfig(
 		adminNetAddress:         *adminNetAddress,
 		phishingHTTPNetAddress:  *phishingHTTPNetAddress,
 		phishingHTTPSNetAddress: *phishingHTTPSNetAddress,
-		database: Database{
-			Engine: database.Engine,
-			DSN:    database.DSN,
-		},
-		fileWriter: &file.FileWriter{},
-		LogPath:    logPath,
-		ErrLogPath: errLogPath,
-		IPSecurity: ipSecurity,
+		database:                database,
+		databaseDSNOverride:     dsnOverride,
+		fileWriter:              &file.FileWriter{},
+		LogPath:                 logPath,
+		ErrLogPath:              errLogPath,
+		IPSecurity:              ipSecurity,
 	}, nil
 }
 
@@ -478,11 +533,45 @@ func (c *Config) WriteToFile(filepath string) error {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
 
-	// Write the content to the writer
-	if _, err := c.fileWriter.Write(filepath, conf, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644); err != nil {
+	if _, ok := c.fileWriter.(*file.FileWriter); ok {
+		return writeConfigFile(filepath, conf)
+	}
+	if _, err := c.fileWriter.Write(filepath, conf, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600); err != nil {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
 
+	return nil
+}
+
+// writeConfigFile writes the config file. It can hold a database password,
+// so only the owner may read it. The file is opened without following a
+// symlink, as the folder can be owned by the service user and the installer
+// writes as root. Its mode is set on the open file before the old content is
+// replaced, an existing file keeps its mode on open. The file is written in
+// place and not renamed over, as docker often mounts it as a single file. A
+// file owned by another user can not be changed, which is warned about.
+func writeConfigFile(path string, content []byte) error {
+	// #nosec G304 the path of the config file the operator gave
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return fmt.Errorf("failed to write config: %s is a symlink, refusing to write through it", path)
+		}
+		return fmt.Errorf("failed to write config: %w", err)
+	}
+	defer f.Close()
+	if err := f.Chmod(0600); err != nil {
+		if !errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("failed to set config file permissions: %w", err)
+		}
+		golog.Printf("warning: can not set the mode of config file %s to 0600, other users may be able to read it", path)
+	}
+	if err := f.Truncate(0); err != nil {
+		return fmt.Errorf("failed to write config: %w", err)
+	}
+	if _, err := f.Write(content); err != nil {
+		return fmt.Errorf("failed to write config: %w", err)
+	}
 	return nil
 }
 
@@ -554,10 +643,8 @@ func (c *Config) ToDTO() *ConfigDTO {
 			Http:  c.phishingHTTPNetAddress.String(),
 			Https: c.phishingHTTPSNetAddress.String(),
 		},
-		Database: Database{
-			Engine: c.database.Engine,
-			DSN:    c.database.DSN,
-		},
+		// the file values, the DSN from the environment is never written
+		Database: c.database,
 		Log: Log{
 			Path:      c.LogPath,
 			ErrorPath: c.ErrLogPath,
@@ -600,9 +687,14 @@ func (c *Config) PhishingHTTPSNetAddressPort() int {
 	return c.phishingHTTPSNetAddress.Port
 }
 
-// Database returns the database
+// Database returns the database settings in use, the DSN from the
+// environment replaces the one from the file when set
 func (c *Config) Database() Database {
-	return c.database
+	d := c.database
+	if c.databaseDSNOverride != "" {
+		d.DSN = c.databaseDSNOverride
+	}
+	return d
 }
 
 // NewDTOFromFile creates a *ConfigDTO from a file

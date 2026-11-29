@@ -12,6 +12,7 @@ type Update struct {
 	Common
 	UpdateService *service.Update
 	OptionService *service.Option
+	BackupService *service.Backup
 }
 
 // CheckForUpdateCached checks if there is a new update from cache
@@ -25,8 +26,9 @@ func (u *Update) CheckForUpdateCached(g *gin.Context) {
 		return
 	}
 	u.Response.OK(g, gin.H{
-		"updateAvailable": updateAvailable,
-		"updateInApp":     usingSystemd,
+		"updateAvailable":        updateAvailable,
+		"updateInApp":            usingSystemd,
+		"backupIncludesDatabase": u.BackupService.IncludesDatabase(),
 	})
 }
 
@@ -64,18 +66,20 @@ func (u *Update) GetUpdateDetails(g *gin.Context) {
 	}
 	if errors.Is(err, errs.ErrNoUpdateAvailable) {
 		u.Response.OK(g, gin.H{
-			"updateAvailable": false,
-			"updateInApp":     u.UpdateService.UpdateInApp(opt.Value.String() == data.OptionValueUsingSystemdYes),
-			"downloadURL":     "",
-			"latestVersion":   "",
+			"updateAvailable":        false,
+			"updateInApp":            u.UpdateService.UpdateInApp(opt.Value.String() == data.OptionValueUsingSystemdYes),
+			"downloadURL":            "",
+			"latestVersion":          "",
+			"backupIncludesDatabase": u.BackupService.IncludesDatabase(),
 		})
 		return
 	}
 	u.Response.OK(g, gin.H{
-		"updateAvailable": true,
-		"updateInApp":     u.UpdateService.UpdateInApp(opt.Value.String() == data.OptionValueUsingSystemdYes),
-		"downloadURL":     details.DownloadURL,
-		"latestVersion":   details.LatestVersion,
+		"updateAvailable":        true,
+		"updateInApp":            u.UpdateService.UpdateInApp(opt.Value.String() == data.OptionValueUsingSystemdYes),
+		"downloadURL":            details.DownloadURL,
+		"latestVersion":          details.LatestVersion,
+		"backupIncludesDatabase": u.BackupService.IncludesDatabase(),
 	})
 }
 

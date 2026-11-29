@@ -45,6 +45,11 @@ func (r *Campaign) ReplaceTemplatePool(
 	restamp bool,
 ) error {
 	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// the campaign row is locked before its recipient rows are written,
+		// the lock order of the send claim on postgres
+		if _, err := lockRowForWrite(tx, &database.Campaign{}, campaignID); err != nil {
+			return err
+		}
 		return ReplaceTemplatePoolTx(tx, campaignID, templateIDs, fillEmpty, stamps, moves, restamp)
 	})
 }

@@ -11,11 +11,10 @@ import (
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"go.uber.org/zap/zapcore"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // closeReportSkipFixture is a Campaign service with only what the report
@@ -34,7 +33,7 @@ type closeReportSkipFixture struct {
 func newCloseReportSkipFixture(t *testing.T) *closeReportSkipFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "reportskip.db") + "?_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

@@ -31,6 +31,23 @@ func (o *Option) GetByKey(
 	return ToOption(&option)
 }
 
+// GetByKeyForUpdate gets an option by key inside a transaction and, on
+// postgres, locks its row until the transaction ends, so a later write in the
+// same transaction that depends on the value is not made from a stale read.
+// The sqlite SQL is the same as GetByKey, its one writer already orders the
+// transactions.
+func (o *Option) GetByKeyForUpdate(
+	ctx context.Context,
+	key string,
+) (*model.Option, error) {
+	var option database.Option
+	result := lockRowsForWrite(o.DB.WithContext(ctx)).Where("key = ?", key).First(&option)
+	if result.Error != nil {
+		return nil, errors.Wrap(result.Error, 0)
+	}
+	return ToOption(&option)
+}
+
 // updateByKey updates an option by key
 func (o *Option) updateByKey(
 	ctx context.Context,

@@ -143,6 +143,7 @@ func NewServices(
 	sessionService := &service.Session{
 		Common:            common,
 		SessionRepository: repositories.Session,
+		UserRepository:    repositories.User,
 	}
 	optionService := &service.Option{
 		Common:           common,
@@ -156,6 +157,7 @@ func NewServices(
 		CompanyRepository: repositories.Company,
 		PasswordHasher:    utilities.PasswordHasher,
 		TOTPReplayCache:   service.NewTOTPReplayCache(),
+		SessionRepository: repositories.Session,
 	}
 	recipient := &service.Recipient{
 		Common:                      common,
@@ -248,6 +250,8 @@ func NewServices(
 		TemplateService:           templateService,
 	}
 	proxySessionManager := service.NewProxySessionManager(common)
+	// a recipient delete ends the proxy sessions of the person
+	recipient.ProxySessionManager = proxySessionManager
 	proxy := &service.Proxy{
 		Common:                  common,
 		ProxyRepository:         repositories.Proxy,
@@ -303,6 +307,7 @@ func NewServices(
 		MicrosoftDeviceCodeRepository: repositories.MicrosoftDeviceCode,
 		AttachmentPath:                attachmentPath,
 		RemoteBrowserService:          remoteBrowser,
+		ProxySessionManager:           proxySessionManager,
 		ReportTemplateRepository:      repositories.ReportTemplate,
 		CompanyReportConfigRepository: repositories.CompanyReportConfig,
 		ReportSendLogRepository:       repositories.ReportSendLog,

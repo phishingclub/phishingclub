@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/testdb"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -85,6 +86,7 @@ func (l planLogger) Trace(_ context.Context, _ time.Time, fc func() (string, int
 // the partial index. Its predicates are implied by the index, so SQLite does
 // not test them and never seeks the table rows.
 func TestCountSentRowsCoveringIndex(t *testing.T) {
+	testdb.SkipUnlessSQLite(t, "reads the sqlite query plan")
 	db := newProgramTestDB(t)
 	if err := (database.CampaignRecipient{}).Migrate(db); err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -122,6 +124,7 @@ func TestCountSentRowsCoveringIndex(t *testing.T) {
 // explainPlan returns the plan details of a statement joined in one line
 func explainPlan(t *testing.T, db *gorm.DB, stmt string) string {
 	t.Helper()
+	testdb.SkipUnlessSQLite(t, "reads the sqlite query plan")
 	var plan []struct {
 		ID, Parent, Notused int
 		Detail              string
@@ -234,8 +237,10 @@ func TestCampaignSentIndexReplaced(t *testing.T) {
 	if err := (database.CampaignRecipient{}).Migrate(db); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	var names []string
-	db.Raw(`SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_campaign_recipients_campaign_sent%'`).Scan(&names)
+	names, err := testdb.IndexNames(db, "idx_campaign_recipients_campaign_sent%")
+	if err != nil {
+		t.Fatalf("indexes: %v", err)
+	}
 	if len(names) != 1 || names[0] != "idx_campaign_recipients_campaign_sent_at" {
 		t.Fatalf("indexes %v, want only idx_campaign_recipients_campaign_sent_at", names)
 	}

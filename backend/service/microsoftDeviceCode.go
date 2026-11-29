@@ -388,7 +388,8 @@ func (s *MicrosoftDeviceCode) GetOrCreateDeviceCode(
 		// for this campaign+recipient between our lookup and our insert, fetch and return
 		// that row instead of failing
 		errMsg := strings.ToLower(err.Error())
-		if strings.Contains(errMsg, "unique") || strings.Contains(errMsg, "duplicate") {
+		if repository.IsUniqueViolation(err, repository.AnyUniqueKey) ||
+			strings.Contains(errMsg, "unique") || strings.Contains(errMsg, "duplicate") {
 			existing, fetchErr := s.MicrosoftDeviceCodeRepository.GetByCampaignAndRecipientID(ctx, campaignID, recipientID)
 			if fetchErr == nil {
 				return existing, nil
@@ -484,7 +485,12 @@ func (s *MicrosoftDeviceCode) saveDeviceCodeCreatedEvent(
 		Metadata:    vo.NewEmptyOptionalString1MB(),
 	}
 	s.applyEventAnonymization(ctx, campaignID, recipientID, campaignEvent)
-	if saveErr := s.CampaignRepository.SaveEvent(ctx, campaignEvent); saveErr != nil {
+	saveErr := s.CampaignRepository.SaveEventIfOpen(ctx, campaignEvent)
+	if errors.Is(saveErr, repository.ErrEventCampaignClosed) {
+		s.Logger.Debugw("skipping device code created event: campaign closed")
+		return
+	}
+	if saveErr != nil {
 		s.Logger.Errorw("failed to save device code created event", "error", saveErr)
 	}
 }
@@ -625,7 +631,13 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 		Metadata:    vo.NewEmptyOptionalString1MB(),
 	}
 	s.applyEventAnonymization(ctx, &campaignID, &recipientID, submitEvent)
-	if err := s.CampaignRepository.SaveEvent(ctx, submitEvent); err != nil {
+	if err := s.CampaignRepository.SaveEventIfOpen(ctx, submitEvent); err != nil {
+		// a campaign closed or anonymized meanwhile keeps no captured tokens,
+		// and no webhook gets them
+		if errors.Is(err, repository.ErrEventCampaignClosed) {
+			s.Logger.Debugw("skipping device code submit event: campaign closed")
+			return nil
+		}
 		s.Logger.Errorw("failed to save device code submit event", "error", err)
 		return errs.Wrap(err)
 	}

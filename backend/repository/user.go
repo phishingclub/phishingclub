@@ -12,6 +12,7 @@ import (
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/vo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var sessionAllowedColumns = assignTableToColumns(database.SESSION_TABLE, []string{
@@ -53,13 +54,17 @@ func (r *User) with(options *UserOption, db *gorm.DB) *gorm.DB {
 }
 
 // SetupTOTP adds TOTP to a user
-// adds the url and secret, but does not enable TOTP
+// adds the url and secret, but does not enable TOTP. Unless replaceEnabled
+// is set, only a user whose TOTP is not enabled is written: it returns
+// errs.ErrMFAEnabled when no row changed, so a setup that raced an enable
+// does not turn MFA off.
 func (r *User) SetupTOTP(
 	ctx context.Context,
 	userID *uuid.UUID,
 	secret string,
 	recoveryCodes string,
 	url string,
+	replaceEnabled bool,
 ) error {
 	row :=
 		map[string]any{
@@ -69,13 +74,18 @@ func (r *User) SetupTOTP(
 			"totp_auth_url":      url,
 		}
 	AddUpdatedAt(row)
-	result := r.DB.
+	q := r.DB.WithContext(ctx).
 		Model(&database.User{}).
-		Where("id = ?", userID.String()).
-		Updates(row)
-
+		Where("id = ?", userID.String())
+	if !replaceEnabled {
+		q = q.Where(clause.Eq{Column: clause.Column{Name: "totp_enabled"}, Value: false})
+	}
+	result := q.Updates(row)
 	if result.Error != nil {
 		return errs.Wrap(result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return errs.ErrMFAEnabled
 	}
 	return nil
 }
@@ -121,6 +131,38 @@ func (r *User) RemoveTOTP(
 		return errs.Wrap(result.Error)
 	}
 	return nil
+}
+
+// RemoveTOTPWithRecoveryCode removes TOTP from a user only while TOTP is
+// enabled and the stored recovery code is the given one, and reports whether
+// it did. Of two logins with the same recovery code only one changes the row
+// and gets true, also on postgres, which checks the WHERE again on the newest
+// row after a lock wait. A code set up again meanwhile no longer matches.
+func (r *User) RemoveTOTPWithRecoveryCode(
+	ctx context.Context,
+	userID *uuid.UUID,
+	recoveryCode string,
+) (bool, error) {
+	if recoveryCode == "" {
+		return false, nil
+	}
+	row := map[string]any{
+		"totp_enabled":       false,
+		"totp_secret":        "",
+		"totp_auth_url":      "",
+		"totp_recovery_code": "",
+	}
+	AddUpdatedAt(row)
+	result := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: userID.String()}).
+		Where(clause.Eq{Column: clause.Column{Name: "totp_enabled"}, Value: true}).
+		Where(clause.Eq{Column: clause.Column{Name: "totp_recovery_code"}, Value: recoveryCode}).
+		Updates(row)
+	if result.Error != nil {
+		return false, errs.Wrap(result.Error)
+	}
+	return result.RowsAffected == 1, nil
 }
 
 // GetTOTP gets TOTP from a user
@@ -415,8 +457,10 @@ func (r *User) GetByUsername(
 }
 
 // GetByEmail gets a user by a case insensitive email match. the address is
-// compared with LOWER() on both sides so differently cased addresses such as
-// Alice@corp.com and alice@corp.com resolve to the same user. this keeps SSO
+// compared with the ASCII letters lowered on both sides (see lowerASCII) so
+// differently cased addresses such as Alice@corp.com and alice@corp.com
+// resolve to the same user, while other letters must match exactly, also on
+// postgres. this keeps SSO
 // login matching and the email uniqueness checks robust to casing.
 func (r *User) GetByEmail(
 	ctx context.Context,
@@ -425,13 +469,10 @@ func (r *User) GetByEmail(
 ) (*model.User, error) {
 	dbUser := &database.User{}
 	result := r.with(options, r.DB).
-		Where(
-			fmt.Sprintf(
-				"LOWER(%s) = LOWER(?)",
-				TableColumn(database.USER_TABLE, "email"),
-			),
+		Where(equalIgnoringASCIICase(
+			clause.Column{Table: database.USER_TABLE, Name: "email"},
 			email.String(),
-		).
+		)).
 		First(&dbUser)
 
 	if result.Error != nil {
@@ -454,6 +495,45 @@ func (r *User) GetPasswordHashByUsername(
 		return "", result.Error
 	}
 	return dbUser.PasswordHash, nil
+}
+
+// GetPasswordHashByID gets the password hash of a user by id
+func (r *User) GetPasswordHashByID(
+	ctx context.Context,
+	id *uuid.UUID,
+) (string, error) {
+	dbUser := &database.User{}
+	result := r.DB.WithContext(ctx).
+		Select("password_hash").
+		Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: id.String()}).
+		First(&dbUser)
+	if result.Error != nil {
+		return "", result.Error
+	}
+	return dbUser.PasswordHash, nil
+}
+
+// ChangePasswordHashByID sets the password hash of the user with the id and
+// clears the password renew flag, and reports whether a user was written. A
+// user that was deleted meanwhile is not.
+func (r *User) ChangePasswordHashByID(
+	ctx context.Context,
+	id *uuid.UUID,
+	passwordHash string,
+) (bool, error) {
+	row := map[string]any{
+		"password_hash":          passwordHash,
+		"require_password_renew": false,
+	}
+	AddUpdatedAt(row)
+	result := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: id.String()}).
+		Updates(row)
+	if result.Error != nil {
+		return false, errs.Wrap(result.Error)
+	}
+	return result.RowsAffected == 1, nil
 }
 
 // GetBySessionID gets a user by session id

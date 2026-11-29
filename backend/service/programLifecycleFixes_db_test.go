@@ -11,6 +11,7 @@ import (
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 	"gorm.io/gorm"
 )
@@ -111,8 +112,7 @@ func TestProgramCloseResumesAfterCancelFailure(t *testing.T) {
 	session := authorizedSession(t)
 	programID := p.program(model.ProgramLoopComplete)
 	campaigns, sends := p.manyCampaigns(programID, 2)
-	if err := p.db.Exec(`CREATE TRIGGER fail_cancel BEFORE UPDATE OF cancelled_at ON campaign_recipients
-		BEGIN SELECT RAISE(ABORT, 'cancel refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(p.db, "fail_cancel", "BEFORE UPDATE OF cancelled_at", "campaign_recipients", "", "cancel refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	// the request marks the close, the background close then fails
@@ -128,7 +128,7 @@ func TestProgramCloseResumesAfterCancelFailure(t *testing.T) {
 			t.Fatalf("the hidden campaigns must stay paused while the close is not done")
 		}
 	}
-	if err := p.db.Exec(`DROP TRIGGER fail_cancel`).Error; err != nil {
+	if err := testdb.DropFailTrigger(p.db, "fail_cancel", "campaign_recipients"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	// the failed close waits programCloseRetryEvery, the wait is skipped here
@@ -241,17 +241,15 @@ func TestTickCancelsSendsOfRemovedSteps(t *testing.T) {
 // mark of a campaign. The returned function removes the refusal.
 func failCampaignPauseWrite(t *testing.T, db *gorm.DB, set bool) func() {
 	t.Helper()
-	trigger := `CREATE TRIGGER fail_pause_write BEFORE UPDATE OF paused_at ON campaigns
-		WHEN NEW.paused_at IS NULL BEGIN SELECT RAISE(ABORT, 'resume refused'); END`
+	when, message := "NEW.paused_at IS NULL", "resume refused"
 	if set {
-		trigger = `CREATE TRIGGER fail_pause_write BEFORE UPDATE OF paused_at ON campaigns
-		WHEN NEW.paused_at IS NOT NULL BEGIN SELECT RAISE(ABORT, 'pause refused'); END`
+		when, message = "NEW.paused_at IS NOT NULL", "pause refused"
 	}
-	if err := db.Exec(trigger).Error; err != nil {
+	if err := testdb.CreateFailTrigger(db, "fail_pause_write", "BEFORE UPDATE OF paused_at", "campaigns", when, message); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	return func() {
-		if err := db.Exec(`DROP TRIGGER fail_pause_write`).Error; err != nil {
+		if err := testdb.DropFailTrigger(db, "fail_pause_write", "campaigns"); err != nil {
 			t.Fatalf("drop trigger: %v", err)
 		}
 	}

@@ -30,7 +30,8 @@ func TestRecipientGroupDeleteBeyondBindLimit(t *testing.T) {
 		ProgramRepository:           &repository.Program{DB: p.db},
 	}
 	session := authorizedSession(t)
-	now := time.Now().UTC()
+	// whole microseconds, the precision postgres stores
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	past := now.Add(-time.Hour)
 	active, closed := uuid.New(), uuid.New()
 	p.create(&database.Campaign{ID: &active, CreatedAt: &now, UpdatedAt: &now, Name: "active", SendStartAt: &past})

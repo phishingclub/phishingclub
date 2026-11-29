@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/testdb"
 )
 
 // coldResults computes the results of the fixture program with an empty
@@ -99,9 +100,14 @@ func TestProgramFactsInvalidateDropsFacts(t *testing.T) {
 // campaign; once it is deleted SQLite gives its row id to the next event, a
 // click on the program at or below the mark the kept facts read up to. The
 // mark can not see it, the recheck counts the events up to the mark and
-// reads the facts again.
+// reads the facts again. postgres never gives a seq out again, there the
+// click is above the mark and the refresh reads it.
 func TestProgramFactsFindEventOnReusedRowID(t *testing.T) {
 	f := newResultsFixture(newProgramServiceTest(t))
+	maxRowID := "SELECT MAX(rowid) FROM campaign_events"
+	if testdb.IsPostgres() {
+		maxRowID = "SELECT MAX(seq) FROM campaign_events"
+	}
 	now := time.Now()
 	rid := f.sentTo(now.Add(-time.Hour))
 	f.sentTo(now.Add(-time.Hour))
@@ -112,7 +118,7 @@ func TestProgramFactsFindEventOnReusedRowID(t *testing.T) {
 		CampaignID: &other, EventID: &visit,
 	})
 	var topRowID int64
-	if err := f.db.Raw("SELECT MAX(rowid) FROM campaign_events").Scan(&topRowID).Error; err != nil {
+	if err := f.db.Raw(maxRowID).Scan(&topRowID).Error; err != nil {
 		t.Fatalf("max rowid: %v", err)
 	}
 	if r := f.results(now); r.Summary.ClickedLink == nil || *r.Summary.ClickedLink != 0 {
@@ -127,10 +133,14 @@ func TestProgramFactsFindEventOnReusedRowID(t *testing.T) {
 	}
 	f.event(rid, data.EVENT_CAMPAIGN_RECIPIENT_PAGE_VISITED)
 	var clickRowID int64
-	if err := f.db.Raw("SELECT MAX(rowid) FROM campaign_events").Scan(&clickRowID).Error; err != nil {
+	if err := f.db.Raw(maxRowID).Scan(&clickRowID).Error; err != nil {
 		t.Fatalf("max rowid: %v", err)
 	}
-	if clickRowID > topRowID {
+	if testdb.IsPostgres() {
+		if clickRowID <= topRowID {
+			t.Fatalf("postgres must not give a seq out again: %d <= %d", clickRowID, topRowID)
+		}
+	} else if clickRowID > topRowID {
 		t.Fatalf("the click must reuse a row id: %d > %d", clickRowID, topRowID)
 	}
 	// the recheck runs once the facts are older than the named max age

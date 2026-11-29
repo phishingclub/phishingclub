@@ -10,9 +10,7 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/registry"
 	"github.com/phishingclub/phishingclub/repository"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/phishingclub/phishingclub/testdb"
 )
 
 // newForeignKeyRegFixture is the reconcile fixture over a database with foreign
@@ -22,7 +20,7 @@ func newForeignKeyRegFixture(t *testing.T) *regFixture {
 	t.Helper()
 	h := newRegFixture(t)
 	dsn := filepath.Join(t.TempDir(), "fk.db") + "?_foreign_keys=ON"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -33,7 +31,7 @@ func newForeignKeyRegFixture(t *testing.T) *regFixture {
 	// one connection, so the pragmas below apply to every query.
 	sqlDB.SetMaxOpenConns(1)
 	// migrate with foreign keys off the way the server does, then turn them on.
-	if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+	if err := testdb.SetForeignKeys(db, false); err != nil {
 		t.Fatalf("pragma off: %v", err)
 	}
 	if err := db.AutoMigrate(
@@ -58,12 +56,11 @@ func newForeignKeyRegFixture(t *testing.T) *regFixture {
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	if err := db.Exec("PRAGMA foreign_keys = ON").Error; err != nil {
+	if err := testdb.SetForeignKeys(db, true); err != nil {
 		t.Fatalf("pragma on: %v", err)
 	}
-	var on int
-	if err := db.Raw("PRAGMA foreign_keys").Scan(&on).Error; err != nil || on != 1 {
-		t.Fatalf("foreign keys not on: %d %v", on, err)
+	if on, err := testdb.ForeignKeysOn(db); err != nil || !on {
+		t.Fatalf("foreign keys not on: %v %v", on, err)
 	}
 
 	common := h.s.Common

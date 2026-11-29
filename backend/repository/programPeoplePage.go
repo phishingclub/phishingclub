@@ -77,13 +77,13 @@ func (r *Program) GetRecipientProgramPage(
 		return nil, false, errs.NewValidationError(errors.New("unknown sort column"))
 	}
 	// the enrollment id is a stable tie break so pages do not overlap
-	order := "? COLLATE NOCASE ASC, ?"
-	if desc {
-		order = "? COLLATE NOCASE DESC, ?"
-	}
 	db = db.Order(clause.OrderBy{Expression: clause.Expr{
-		SQL:  order,
-		Vars: []any{column, clause.Column{Table: database.PROGRAM_ENROLLMENT_TABLE, Name: "id"}},
+		SQL: "?, ?",
+		Vars: []any{
+			// the sort columns hold text, the column is bound
+			clause.Expr{SQL: dialectOf(db).orderBySQL(columnText, desc), Vars: []any{column}},
+			clause.Column{Table: database.PROGRAM_ENROLLMENT_TABLE, Name: "id"},
+		},
 	}})
 	if q != nil && q.Offset > 0 {
 		db = db.Offset(q.Offset)

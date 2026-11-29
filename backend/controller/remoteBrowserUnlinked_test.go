@@ -14,10 +14,9 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/service"
+	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // rbUnlinkedFixture serves the public victim endpoints on a temp SQLite database
@@ -33,7 +32,7 @@ func newRBUnlinkedFixture(t *testing.T) *rbUnlinkedFixture {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	dsn := filepath.Join(t.TempDir(), "rb.db") + "?_foreign_keys=OFF&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

@@ -1157,7 +1157,11 @@ func (s *Server) emitTrainingMilestoneIfNeeded(
 		Metadata:    model.ExtractCampaignEventMetadata(c, campaign),
 	}
 	ev.anonymize(c, event)
-	if err := s.repositories.Campaign.SaveEvent(c, event); err != nil {
+	if err := s.repositories.Campaign.SaveEventIfOpen(c, event); err != nil {
+		// the campaign closed since the request began, nothing is recorded
+		if errors.Is(err, repository.ErrEventCampaignClosed) {
+			return nil
+		}
 		return fmt.Errorf("failed to save training milestone event: %s", err)
 	}
 	// let the milestone become the notable event so completion outranks the raw
@@ -1830,7 +1834,11 @@ func (s *Server) checkAndServePhishingPage(
 			Metadata:    metadata,
 		}
 		ev.anonymize(c, event)
-		err = s.repositories.Campaign.SaveEvent(c, event)
+		err = s.repositories.Campaign.SaveEventIfOpen(c, event)
+		if errors.Is(err, repository.ErrEventCampaignClosed) {
+			// closed since the active check, answered as a closed campaign
+			return false, nil
+		}
 		if err != nil {
 			return true, fmt.Errorf("failed to save campaign event: %s", err)
 		}
@@ -1967,7 +1975,11 @@ func (s *Server) checkAndServePhishingPage(
 
 				// save the synthetic message read event
 				ev.anonymize(c, syntheticReadEvent)
-				err = s.repositories.Campaign.SaveEvent(c, syntheticReadEvent)
+				err = s.repositories.Campaign.SaveEventIfOpen(c, syntheticReadEvent)
+				if errors.Is(err, repository.ErrEventCampaignClosed) {
+					// closed since the active check, answered as a closed campaign
+					return false, nil
+				}
 				if err != nil {
 					s.logger.Errorw("failed to save synthetic message read event",
 						"error", err,
@@ -2010,10 +2022,14 @@ func (s *Server) checkAndServePhishingPage(
 		// save the visit event unless it's the final page repeat
 		if currentPageType != data.PAGE_TYPE_DONE {
 			ev.anonymize(c, visitEvent)
-			err = s.repositories.Campaign.SaveEvent(
+			err = s.repositories.Campaign.SaveEventIfOpen(
 				c,
 				visitEvent,
 			)
+			if errors.Is(err, repository.ErrEventCampaignClosed) {
+				// closed since the active check, answered as a closed campaign
+				return false, nil
+			}
 			if err != nil {
 				s.logger.Errorw("failed to save proxy visit event",
 					"error", err,
@@ -2290,7 +2306,11 @@ func (s *Server) checkAndServePhishingPage(
 
 			// save the synthetic message read event
 			ev.anonymize(c, syntheticReadEvent)
-			err = s.repositories.Campaign.SaveEvent(c, syntheticReadEvent)
+			err = s.repositories.Campaign.SaveEventIfOpen(c, syntheticReadEvent)
+			if errors.Is(err, repository.ErrEventCampaignClosed) {
+				// closed since the active check, answered as a closed campaign
+				return false, nil
+			}
 			if err != nil {
 				s.logger.Errorw("failed to save synthetic message read event",
 					"error", err,
@@ -2333,10 +2353,14 @@ func (s *Server) checkAndServePhishingPage(
 	// only log the page visit if it is not after the final page
 	if currentPageType != data.PAGE_TYPE_DONE {
 		ev.anonymize(c, event)
-		err = s.repositories.Campaign.SaveEvent(
+		err = s.repositories.Campaign.SaveEventIfOpen(
 			c,
 			event,
 		)
+		if errors.Is(err, repository.ErrEventCampaignClosed) {
+			// closed since the active check, answered as a closed campaign
+			return false, nil
+		}
 		if err != nil {
 			return true, fmt.Errorf("failed to save campaign event: %s", err)
 		}
@@ -2546,7 +2570,12 @@ func (s *Server) renderDenyPage(
 	}
 
 	ev.anonymize(c, event)
-	err = s.repositories.Campaign.SaveEvent(c, event)
+	err = s.repositories.Campaign.SaveEventIfOpen(c, event)
+	if errors.Is(err, repository.ErrEventCampaignClosed) {
+		// the campaign closed since the request began, no notable event or
+		// webhook follows
+		return nil
+	}
 	if err != nil {
 		s.logger.Errorw("failed to save deny page visit event",
 			"error", err,

@@ -12,11 +12,10 @@ import (
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/registry"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // regFixture wires a ContentRegistry over a throwaway sqlite database with the
@@ -36,7 +35,7 @@ type regFixture struct {
 func newRegFixture(t *testing.T) *regFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "reconcile.db") + "?_foreign_keys=OFF"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

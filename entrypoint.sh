@@ -5,9 +5,26 @@
 APP_UID=$(id -u appuser 2>/dev/null || echo 1000)
 APP_GID=$(id -g appuser 2>/dev/null || echo 1000)
 
+# PHISHINGCLUB_DATABASE_ENGINE is checked on every start and used only when
+# config.json is created, an existing config.json keeps its engine. With
+# postgres the DSN is not written to the file, the server reads it from
+# PHISHINGCLUB_DATABASE_DSN and the password from the file named in
+# PHISHINGCLUB_DATABASE_PASSWORD_FILE on every start.
+DB_ENGINE="${PHISHINGCLUB_DATABASE_ENGINE:-sqlite3}"
+case "$DB_ENGINE" in
+  sqlite3) DB_DSN="file:/app/data/db.sqlite3" ;;
+  postgres) DB_DSN="" ;;
+  *)
+    echo "PHISHINGCLUB_DATABASE_ENGINE must be sqlite3 or postgres" >&2
+    exit 1
+    ;;
+esac
+
 # create default config.json with correct paths if missing
 if [ ! -f /app/config/config.json ]; then
-  cat <<EOF > /app/config/config.json
+  (
+    umask 077
+    cat <<EOF > /app/config/config.json
 {
   "acme": { "email": "" },
   "administration": {
@@ -22,8 +39,8 @@ if [ ! -f /app/config/config.json ]; then
     "https": "0.0.0.0:8443"
   },
   "database": {
-    "engine": "sqlite3",
-    "dsn": "file:/app/data/db.sqlite3"
+    "engine": "$DB_ENGINE",
+    "dsn": "$DB_DSN"
   },
   "log": {
     "path": "",
@@ -36,6 +53,7 @@ if [ ! -f /app/config/config.json ]; then
   }
 }
 EOF
+  )
 fi
 
 # if running as root, fix permissions and switch to appuser

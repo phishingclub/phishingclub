@@ -24,9 +24,16 @@ func (b *Backup) CreateBackup(g *gin.Context) {
 		return
 	}
 
-	b.Response.OK(g, gin.H{
-		"message": "backup started",
-	})
+	// databaseIncluded is false on postgres, the frontend may show the
+	// notice, a client that does not know the fields ignores them
+	response := gin.H{
+		"message":          "backup started",
+		"databaseIncluded": b.BackupService.IncludesDatabase(),
+	}
+	if !b.BackupService.IncludesDatabase() {
+		response["databaseNotice"] = service.BackupDatabaseNotice
+	}
+	b.Response.OK(g, response)
 }
 
 // ListBackups returns a list of available backup files

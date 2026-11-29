@@ -12,10 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 type assetServeFixture struct {
@@ -31,7 +30,7 @@ func newAssetServeFixture(t *testing.T) *assetServeFixture {
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "serve.db") + "?_foreign_keys=ON&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

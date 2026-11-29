@@ -511,6 +511,48 @@ type RemoteBrowserController struct {
 	IPTrust utils.IPTrust
 }
 
+// operatorStreamSessionCheckEvery is how often an operator websocket checks
+// that the session it was opened with still holds, see endWithSession
+const operatorStreamSessionCheckEvery = 15 * time.Second
+
+// endWithSession checks every operatorStreamSessionCheckEvery that the
+// session the operator opened a websocket with still holds (not logged out,
+// expired by an expire all or a password change, past its max age, the user
+// deleted, or for an API key the key changed), and when it does not, calls
+// cancel and closes conn, which ends the stream. A failed check is logged and
+// tried again on the next tick. It returns when ctx ends.
+func (m *RemoteBrowserController) endWithSession(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	conn *websocket.Conn,
+	session *model.Session,
+	apiKey string,
+) {
+	if m.SessionService == nil {
+		return
+	}
+	ticker := time.NewTicker(operatorStreamSessionCheckEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			valid, err := m.SessionService.StillValid(ctx, session, apiKey)
+			if err != nil {
+				m.Logger.Warnw("failed to check the session of an operator stream", "error", err)
+				continue
+			}
+			if !valid {
+				m.Logger.Debugw("operator stream ended, its session ended")
+				cancel()
+				conn.Close()
+				return
+			}
+		}
+	}
+}
+
 func (m *RemoteBrowserController) isEnabled(g *gin.Context) bool {
 	if !m.Enabled {
 		g.AbortWithStatus(http.StatusNotFound)
@@ -708,6 +750,8 @@ func (m *RemoteBrowserController) RunByID(g *gin.Context) {
 
 	ctx, cancel := context.WithCancel(g.Request.Context())
 	defer cancel()
+	// the run ends when the operator session ends
+	go m.endWithSession(ctx, cancel, conn, session, g.Request.Header.Get(data.APIHeaderKey))
 
 	// Register a synthetic activeSession so StreamLiveSession can stream this test run.
 	// Key is the script UUID, which won't collide with victim crIDs (campaign-recipient UUIDs).
@@ -1743,6 +1787,8 @@ func (m *RemoteBrowserController) StreamLiveSession(g *gin.Context) {
 	// Derived from outerCtx so the stream also ends when the victim session ends.
 	streamCtx, streamCancel := context.WithCancel(page.GetContext())
 	defer streamCancel()
+	// the stream also ends when the operator session ends
+	go m.endWithSession(streamCtx, streamCancel, conn, session, g.Request.Header.Get(data.APIHeaderKey))
 
 	type tabEntry struct {
 		page *rod.Page
@@ -2515,7 +2561,8 @@ func (m *RemoteBrowserController) saveCaptureEvent(
 	}
 	event.Data = eventData
 	m.applyEventAnonymization(ctx, campaignID, recipientID, event)
-	if err := m.CampaignRepository.SaveEvent(ctx, event); err != nil {
+	// a campaign closed or anonymized meanwhile takes no event and no webhook
+	if err := m.CampaignRepository.SaveEventIfOpen(ctx, event); err != nil {
 		return
 	}
 
@@ -2559,7 +2606,7 @@ func (m *RemoteBrowserController) saveInfoEvent(
 		UserAgent:   vo.NewOptionalString255Must(userAgent),
 	}
 	m.applyEventAnonymization(ctx, campaignID, recipientID, event)
-	m.CampaignRepository.SaveEvent(ctx, event) //nolint:errcheck
+	m.CampaignRepository.SaveEventIfOpen(ctx, event) //nolint:errcheck
 }
 
 // saveSubmitEvent saves arbitrary script-submitted data as a submitted_data campaign event.
@@ -2613,7 +2660,8 @@ func (m *RemoteBrowserController) saveSubmitEvent(
 		UserAgent:   vo.NewOptionalString255Must(userAgent),
 	}
 	m.applyEventAnonymization(ctx, campaignID, recipientID, event)
-	if err := m.CampaignRepository.SaveEvent(ctx, event); err != nil {
+	// a campaign closed or anonymized meanwhile takes no event and no webhook
+	if err := m.CampaignRepository.SaveEventIfOpen(ctx, event); err != nil {
 		return
 	}
 	if m.CampaignService != nil {

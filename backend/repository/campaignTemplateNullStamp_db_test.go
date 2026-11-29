@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"gorm.io/gorm"
 )
@@ -103,6 +104,10 @@ func TestNullStampByCampaign(t *testing.T) {
 		}
 	}
 
+	// the rest checks the sqlite query plan
+	if testdb.IsPostgres() {
+		return
+	}
 	plan := func(stmt string, args ...any) string {
 		t.Helper()
 		var rows []struct {

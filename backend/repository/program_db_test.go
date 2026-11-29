@@ -11,17 +11,23 @@ import (
 	"github.com/phishingclub/phishingclub/cache"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func newProgramTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
+	return newProgramTestDBExecMode(t, "")
+}
+
+// newProgramTestDBExecMode is newProgramTestDB with the pgx query exec mode
+// on postgres, see testdb.OpenWithExecMode
+func newProgramTestDBExecMode(t *testing.T, execMode string) *gorm.DB {
+	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "program.db") + "?_foreign_keys=OFF&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.OpenWithExecMode(t, dsn, execMode)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

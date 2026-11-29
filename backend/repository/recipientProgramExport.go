@@ -132,7 +132,12 @@ func (r *Recipient) GetProgramEventsForExport(
 		Table(database.CAMPAIGN_EVENT_TABLE).
 		Clauses(programSendJoins(database.CAMPAIGN_EVENT_TABLE, false), clause.Select{Columns: columns}).
 		Where(clause.Eq{Column: eventCol("recipient_id"), Value: recipientID}).
-		Order(clause.OrderByColumn{Column: eventCol("created_at")}).
+		// events of one second come in the order they were added, as in the
+		// other event lists, see eventTimeOrder
+		Order(clause.OrderBy{Columns: []clause.OrderByColumn{
+			{Column: eventCol("created_at")},
+			{Column: dialectOf(r.DB).rowOrderColumn(database.CAMPAIGN_EVENT_TABLE)},
+		}}).
 		Scan(&rows)
 	if res.Error != nil {
 		return nil, errs.Wrap(res.Error)

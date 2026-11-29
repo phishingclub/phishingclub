@@ -200,7 +200,7 @@ func (m ConfigModel) View() string {
 		modeText = "Advanced Mode"
 	}
 	b.WriteString(fmt.Sprintf("Mode: %s  ", modeStyle.Render(modeText)))
-	b.WriteString(helpStyle.Render("(F1: Basic | F2: Advanced)"))
+	b.WriteString(helpStyle.Render("(F1: Basic | F2: Advanced, also database engine and DSN)"))
 	b.WriteString("\n\n")
 
 	// group inputs by section for advanced mode
@@ -236,12 +236,12 @@ func (m ConfigModel) renderAdvancedSections(b *strings.Builder) {
 		start int
 		end   int
 	}{
-		{"Server Configuration", 0, 6},
-		{"Database Configuration", 6, 8},
-		{"TLS Configuration", 8, 10},
-		{"Logging Configuration", 10, 12},
-		{"Security Configuration", 12, 15},
-		{"Remote Browser", 15, len(m.inputs)},
+		{"Server Configuration", 0, advDatabaseEngine},
+		{"Database Configuration", advDatabaseEngine, advTLSCertPath},
+		{"TLS Configuration", advTLSCertPath, advLogPath},
+		{"Logging Configuration", advLogPath, advAdminAllowed},
+		{"Security Configuration", advAdminAllowed, advRemoteBrowser},
+		{"Remote Browser", advRemoteBrowser, len(m.inputs)},
 	}
 
 	currentSection := -1
@@ -310,8 +310,9 @@ func (m *ConfigModel) createAdvancedInputs() []InputWithHelp {
 		{"ACME email", config.DefaultACMEEmail, config.DefaultACMEEmail, "email for Let's Encrypt notifications"},
 
 		// database configuration
-		{"Database engine", config.DefaultDatabase, "sqlite3", "database engine (only sqlite3 is supported)"},
-		{"Database DSN", config.DefaultAdministrationDSN, "file:./db.sqlite3", "database connection string"},
+		{"Database engine", config.DefaultDatabase, "sqlite3 or postgres", "database engine: sqlite3 or postgres"},
+		{"Database DSN", config.DefaultAdministrationDSN, "postgres://phishingclub@localhost:5432/phishingclub?sslmode=verify-full", "sqlite3: a file DSN. postgres: a URL or key value DSN without the password, use sslmode=verify-full for a database on another host"},
+		{"Database password", "", "", "postgres only, added to the DSN, input is hidden"},
 
 		// tls configuration
 		{"TLS cert path", "", "/path/to/cert.pem", "path to TLS certificate file (leave empty for auto TLS)"},
@@ -332,11 +333,36 @@ func (m *ConfigModel) createAdvancedInputs() []InputWithHelp {
 	}
 
 	for i, p := range prompts {
-		inputs = append(inputs, m.createInput(i, p.prompt, p.defaultValue, p.placeholder, p.description))
+		input := m.createInput(i, p.prompt, p.defaultValue, p.placeholder, p.description)
+		if i == advDatabaseDSN {
+			input.CharLimit = 2048
+		}
+		if i == advDatabasePassword {
+			input.EchoMode = textinput.EchoPassword
+			input.EchoCharacter = '*'
+			input.Prompt = fmt.Sprintf("%s: ", p.prompt)
+		}
+		inputs = append(inputs, input)
 	}
 
 	return inputs
 }
+
+// indexes of the advanced mode inputs
+const (
+	advDatabaseEngine   = 6
+	advDatabaseDSN      = 7
+	advDatabasePassword = 8
+	advTLSCertPath      = 9
+	advTLSKeyPath       = 10
+	advLogPath          = 11
+	advErrLogPath       = 12
+	advAdminAllowed     = 13
+	advTrustedProxies   = 14
+	advTrustedIPHeader  = 15
+	advRemoteBrowser    = 16
+	advChromePath       = 17
+)
 
 // createInput creates a single input field
 func (m *ConfigModel) createInput(index int, prompt, defaultValue, placeholder, description string) InputWithHelp {
@@ -414,21 +440,15 @@ func (m *ConfigModel) applyAdvancedConfig() error {
 	}
 
 	// database configuration
-	dbEngine := getValueOrDefault(m.inputs[6].Value(), config.DefaultDatabase)
-	dbDSN := getValueOrDefault(m.inputs[7].Value(), config.DefaultAdministrationDSN)
-
-	// validate database engine
-	if dbEngine != config.DefaultAdministrationUseSqlite {
-		return fmt.Errorf("invalid database engine: %s (only 'sqlite3' is supported)", dbEngine)
+	dbEngine := getValueOrDefault(m.inputs[advDatabaseEngine].Value(), config.DefaultDatabase)
+	dbDSN := getValueOrDefault(m.inputs[advDatabaseDSN].Value(), config.DefaultAdministrationDSN)
+	if err := applyDatabaseConfig(m.config, dbEngine, dbDSN, m.inputs[advDatabasePassword].Value()); err != nil {
+		return err
 	}
 
-	// set database config
-	m.config.SetDatabaseEngine(dbEngine)
-	m.config.SetDatabaseDSN(dbDSN)
-
 	// tls configuration (if not using auto TLS)
-	tlsCertPath := m.inputs[8].Value()
-	tlsKeyPath := m.inputs[9].Value()
+	tlsCertPath := m.inputs[advTLSCertPath].Value()
+	tlsKeyPath := m.inputs[advTLSKeyPath].Value()
 	if tlsCertPath != "" {
 		m.config.SetTLSCertPath(tlsCertPath)
 	}
@@ -437,15 +457,15 @@ func (m *ConfigModel) applyAdvancedConfig() error {
 	}
 
 	// logging configuration
-	logPath := m.inputs[10].Value()
-	errLogPath := m.inputs[11].Value()
+	logPath := m.inputs[advLogPath].Value()
+	errLogPath := m.inputs[advErrLogPath].Value()
 	m.config.SetLogPath(logPath)
 	m.config.SetErrLogPath(errLogPath)
 
 	// security configuration
-	adminAllowed := m.inputs[12].Value()
-	trustedProxies := m.inputs[13].Value()
-	trustedIPHeader := m.inputs[14].Value()
+	adminAllowed := m.inputs[advAdminAllowed].Value()
+	trustedProxies := m.inputs[advTrustedProxies].Value()
+	trustedIPHeader := m.inputs[advTrustedIPHeader].Value()
 
 	// parse comma-separated IP lists
 	adminAllowedList := []string{}
@@ -464,9 +484,9 @@ func (m *ConfigModel) applyAdvancedConfig() error {
 	m.config.IPSecurity.TrustedIPHeader = trustedIPHeader
 
 	// remote browser configuration
-	rbEnabled := strings.ToLower(getValueOrDefault(m.inputs[15].Value(), "false")) == "true"
+	rbEnabled := strings.ToLower(getValueOrDefault(m.inputs[advRemoteBrowser].Value(), "false")) == "true"
 	m.config.SetRemoteBrowserEnabled(rbEnabled)
-	if execPath := m.inputs[16].Value(); execPath != "" {
+	if execPath := m.inputs[advChromePath].Value(); execPath != "" {
 		m.config.SetRemoteBrowserExecPath(execPath)
 	}
 
@@ -574,6 +594,10 @@ func RunInteractiveInstall() error {
 		return fmt.Errorf("installation cancelled")
 	}
 
+	if err := checkDatabase(finalModel.config, true, os.Stdin); err != nil {
+		return err
+	}
+
 	// save the config to the installation directory
 	configPath := filepath.Join(installDir, "config.json")
 	err = finalModel.config.WriteToFile(configPath)
@@ -616,6 +640,10 @@ func RunInteractiveConfigOnly(configPath string) error {
 		return nil
 	}
 
+	if err := checkDatabase(finalModel.config, true, os.Stdin); err != nil {
+		return err
+	}
+
 	// save the config to the specified path
 	err = finalModel.config.WriteToFile(configPath)
 	if err != nil {
@@ -630,22 +658,7 @@ func RunInteractiveConfigOnly(configPath string) error {
 
 // installWithConfig handles the installation using the provided configuration
 func InstallWithConfig(conf *config.Config) error {
-	steps := []struct {
-		name string
-		fn   func() error
-	}{
-		{"check sqlite dependency", checkSQLiteDependency},
-		{"create user and group", createUserAndGroup},
-		{"create directories", createDirectories},
-		{"install binary", installBinary},
-		{"install systemd service", installSystemdService},
-		{"set permissions", setPermissions},
-		{"enable service", enableService},
-		{"start service", startService},
-		{"print info", outputCredentialsAndInfo},
-	}
-
-	for _, step := range steps {
+	for _, step := range installSteps(conf) {
 		fmt.Printf("Step: %s\n", step.name)
 		if err := step.fn(); err != nil {
 			return fmt.Errorf("%s: %w", step.name, err)

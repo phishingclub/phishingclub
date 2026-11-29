@@ -22,7 +22,13 @@ func (h *regFixture) withSMTP() {
 	}
 	repo := &repository.SMTPConfiguration{DB: h.db}
 	h.s.SMTPConfigurationRepository = repo
-	h.s.SMTPConfiguration = &SMTPConfiguration{Common: h.s.Common, SMTPConfigurationRepository: repo}
+	// the campaign template service unlinks a configuration that is deleted
+	// again after a header fails
+	h.s.SMTPConfiguration = &SMTPConfiguration{
+		Common:                      h.s.Common,
+		SMTPConfigurationRepository: repo,
+		CampaignTemplateService:     h.s.Page.CampaignTemplateService,
+	}
 }
 
 // smtpYAML is one smtp configuration named Relay with the given host and headers.

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"embed"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"text/template"
 	"time"
+
+	"github.com/phishingclub/phishingclub/config"
 )
 
 //go:embed systemd.service
@@ -41,22 +44,17 @@ func InstallNonInteractive() error {
 		return fmt.Errorf("installation must be run as root")
 	}
 
-	steps := []struct {
-		name string
-		fn   func() error
-	}{
-		{"check sqlite dependency", checkSQLiteDependency},
-		{"create user and group", createUserAndGroup},
-		{"create directories", createDirectories},
-		{"install binary", installBinary},
-		{"install systemd service", installSystemdService},
-		{"set permissions", setPermissions},
-		{"enable service", enableService},
-		{"start service", startService},
-		{"print info", outputCredentialsAndInfo},
+	// a config file placed in the install directory before the install is
+	// used as is, for example to run on postgres
+	conf, err := installedConfig()
+	if err != nil {
+		return err
+	}
+	if err := checkDatabase(conf, false, os.Stdin); err != nil {
+		return err
 	}
 
-	for _, step := range steps {
+	for _, step := range installSteps(conf) {
 		fmt.Printf("Step: %s\n", step.name)
 		if err := step.fn(); err != nil {
 			return fmt.Errorf("%s: %w", step.name, err)
@@ -198,6 +196,31 @@ func updateBinary() error {
 	return nil
 }
 
+// installSteps returns the install steps for the config, conf may be nil
+// when the service writes its default sqlite config on the first start
+func installSteps(conf *config.Config) []installStep {
+	postgres := usesPostgres(conf)
+	steps := []installStep{}
+	if !postgres {
+		steps = append(steps, installStep{"check sqlite dependency", checkSQLiteDependency})
+	}
+	return append(steps,
+		installStep{"create user and group", createUserAndGroup},
+		installStep{"create directories", createDirectories},
+		installStep{"install binary", installBinary},
+		installStep{"install systemd service", func() error { return installSystemdService(postgres) }},
+		installStep{"set permissions", setPermissions},
+		installStep{"enable service", enableService},
+		installStep{"start service", startService},
+		installStep{"print info", outputCredentialsAndInfo},
+	)
+}
+
+type installStep struct {
+	name string
+	fn   func() error
+}
+
 func checkSQLiteDependency() error {
 	// Check if sqlite3 is installed
 	if _, err := exec.LookPath("sqlite3"); err != nil {
@@ -280,6 +303,9 @@ func Uninstall() error {
 	fmt.Println("  • ALL configuration files")
 	fmt.Println("  • ALL data, including the database")
 	fmt.Println("  • The phishingclub user and group")
+	if conf, err := installedConfig(); err == nil && usesPostgres(conf) {
+		fmt.Println("The PostgreSQL database is not removed, drop it on the database server if needed.")
+	}
 	fmt.Println("\nThis operation CANNOT be undone!")
 
 	reader := bufio.NewReader(os.Stdin)
@@ -427,7 +453,9 @@ func installBinary() error {
 	return nil
 }
 
-func installSystemdService() error {
+// installSystemdService writes the unit. With postgres the service starts
+// after a local postgresql.service, which systemd ignores when there is none.
+func installSystemdService(postgres bool) error {
 	serviceTemplate, err := installFiles.ReadFile("systemd.service")
 	if err != nil {
 		return fmt.Errorf("failed to read service template: %w", err)
@@ -441,6 +469,7 @@ func installSystemdService() error {
 		BinaryPath string
 		ConfigPath string
 		DataDir    string
+		Postgres   bool
 	}{
 		User:       serviceUser,
 		Group:      serviceGroup,
@@ -448,6 +477,7 @@ func installSystemdService() error {
 		BinaryPath: filepath.Join(installDir, binaryName),
 		ConfigPath: filepath.Join(installDir, "config.json"),
 		DataDir:    filepath.Join(installDir, dataDir),
+		Postgres:   postgres,
 	}
 
 	// Parse and execute the template
@@ -475,6 +505,9 @@ func installSystemdService() error {
 }
 
 func setPermissions() error {
+	if err := restrictInstallModes(installDir); err != nil {
+		return err
+	}
 	// #nosec
 	cmd := exec.Command("chown", "-R",
 		fmt.Sprintf("%s:%s", serviceUser, serviceGroup),
@@ -484,6 +517,34 @@ func setPermissions() error {
 		return fmt.Errorf("failed to set ownership: %w", err)
 	}
 
+	return nil
+}
+
+// restrictInstallModes sets the install folder to 0750 and the config file
+// in it to 0600. The config can hold the database password, and a folder or
+// a config placed before the install keeps the mode it was made with. A
+// symlink in place of the config is refused, the installer runs as root.
+func restrictInstallModes(dir string) error {
+	if err := os.Chmod(dir, 0750); err != nil {
+		return fmt.Errorf("failed to set the mode of %s: %w", dir, err)
+	}
+	path := filepath.Join(dir, "config.json")
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		fmt.Printf("Warning: %s could be read by other users, its mode is now 0600\n", path)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return fmt.Errorf("failed to set the mode of %s: %w", path, err)
+	}
 	return nil
 }
 

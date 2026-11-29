@@ -178,6 +178,11 @@ func (d *Runner) Process(
 			session,
 		)
 	})
+	// anonymize events that landed in a campaign after its close or
+	// anonymize, runs every few minutes
+	d.runTask("anonymize late events", func() error {
+		return d.CampaignService.HandleLateEvents(ctx, session)
+	})
 	// advance programs: enroll recipients and schedule their next step into the
 	// hidden campaigns, whose rows the send task below then delivers
 	d.runTask("advance programs", func() error {

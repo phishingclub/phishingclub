@@ -263,3 +263,67 @@ func (m *ProxySessionManager) CleanupExpiredSessions(maxAge time.Duration) int {
 
 	return cleanedCount
 }
+
+// ClearSessionsForCampaign deletes every session of a campaign and returns
+// how many it deleted. A close, an anonymize and a delete of the campaign call
+// it, so a victim that is still in a session writes no more events with
+// identity or captured data into the campaign. A request that read its
+// session before the clear can still try one write, which the conditional
+// event save refuses, see repository.Campaign.SaveEventIfOpen.
+func (m *ProxySessionManager) ClearSessionsForCampaign(campaignID uuid.UUID) int {
+	return m.clearSessionsWhere(func(session *ProxySession) bool {
+		return session.CampaignID != nil && *session.CampaignID == campaignID
+	}, "campaignID", campaignID.String())
+}
+
+// ClearSessionsForRecipient deletes every session of a recipient in any
+// campaign and returns how many it deleted. A recipient delete calls it, so
+// the sessions of the person write no more events under their id.
+func (m *ProxySessionManager) ClearSessionsForRecipient(recipientID uuid.UUID) int {
+	return m.clearSessionsWhere(func(session *ProxySession) bool {
+		return session.RecipientID != nil && *session.RecipientID == recipientID
+	}, "recipientID", recipientID.String())
+}
+
+// ClearSessionsForCampaigns deletes every session of the given campaigns and
+// returns how many it deleted
+func (m *ProxySessionManager) ClearSessionsForCampaigns(campaignIDs map[uuid.UUID]struct{}) int {
+	if len(campaignIDs) == 0 {
+		return 0
+	}
+	return m.clearSessionsWhere(func(session *ProxySession) bool {
+		if session.CampaignID == nil {
+			return false
+		}
+		_, ok := campaignIDs[*session.CampaignID]
+		return ok
+	}, "campaigns", len(campaignIDs))
+}
+
+// SessionCampaignIDs returns the campaign of every session
+func (m *ProxySessionManager) SessionCampaignIDs() map[uuid.UUID]struct{} {
+	out := map[uuid.UUID]struct{}{}
+	m.RangeSessions(func(_ string, session *ProxySession) bool {
+		if session.CampaignID != nil {
+			out[*session.CampaignID] = struct{}{}
+		}
+		return true
+	})
+	return out
+}
+
+// clearSessionsWhere deletes every session for which match returns true
+func (m *ProxySessionManager) clearSessionsWhere(match func(*ProxySession) bool, logKey string, logValue any) int {
+	cleared := 0
+	m.RangeSessions(func(sessionID string, session *ProxySession) bool {
+		if match(session) {
+			m.DeleteSession(sessionID)
+			cleared++
+		}
+		return true
+	})
+	if cleared > 0 {
+		m.Logger.Debugw("cleared proxy sessions", "count", cleared, logKey, logValue)
+	}
+	return cleared
+}

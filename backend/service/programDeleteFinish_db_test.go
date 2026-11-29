@@ -11,6 +11,7 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"gorm.io/gorm"
 )
 
@@ -79,8 +80,7 @@ func TestSchedulerFinishesHalfDelete(t *testing.T) {
 
 	// the second campaign can not be deleted, the pass fails
 	p.db.Model(&database.Campaign{}).Where("id = ?", campaigns[1]).Update("name", "blocked")
-	if err := p.db.Exec(`CREATE TRIGGER fail_delete BEFORE DELETE ON campaigns
-		WHEN OLD.name = 'blocked' BEGIN SELECT RAISE(ABORT, 'delete refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(p.db, "fail_delete", "BEFORE DELETE", "campaigns", "OLD.name = 'blocked'", "delete refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	now := time.Now()
@@ -90,7 +90,7 @@ func TestSchedulerFinishesHalfDelete(t *testing.T) {
 	if p.programGone(programID) || p.svc.isStoppingNow(programID) {
 		t.Fatal("a failed pass keeps the program and releases its claim")
 	}
-	if err := p.db.Exec(`DROP TRIGGER fail_delete`).Error; err != nil {
+	if err := testdb.DropFailTrigger(p.db, "fail_delete", "campaigns"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	// a failed program waits before it is tried again
@@ -150,8 +150,7 @@ func TestCampaignDeleteClosesFirst(t *testing.T) {
 	closed := time.Now().Add(-48 * time.Hour).UTC().Truncate(time.Second)
 	p.db.Model(&database.Campaign{}).Where("id = ?", campaigns[1]).Update("closed_at", closed)
 	p.db.Model(&database.Campaign{}).Where("id IN ?", campaigns).Update("name", "blocked")
-	if err := p.db.Exec(`CREATE TRIGGER fail_delete BEFORE DELETE ON campaigns
-		WHEN OLD.name = 'blocked' BEGIN SELECT RAISE(ABORT, 'delete refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(p.db, "fail_delete", "BEFORE DELETE", "campaigns", "OLD.name = 'blocked'", "delete refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	for _, id := range campaigns {
@@ -170,7 +169,7 @@ func TestCampaignDeleteClosesFirst(t *testing.T) {
 	if sends != 0 {
 		t.Fatalf("expected the rows removed before the campaign, %d left", sends)
 	}
-	if err := p.db.Exec(`DROP TRIGGER fail_delete`).Error; err != nil {
+	if err := testdb.DropFailTrigger(p.db, "fail_delete", "campaigns"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	if err := p.svc.CampaignService.deleteByID(p.ctx, session, &campaigns[0], true); err != nil {

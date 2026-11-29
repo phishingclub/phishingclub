@@ -60,6 +60,21 @@ func LowercaseRecipientEmails(db *gorm.DB, logger *zap.SugaredLogger, dryRun boo
 	return report, nil
 }
 
+// recipientLowercaseGroupsPostgres and recipientLowercaseGroupPostgres are
+// the postgres forms of the two group reads below. postgres lowers under the
+// C collation, where only the ASCII letters change, as sqlite LOWER does, so
+// two addresses sqlite keeps apart are not merged. The id tie break is cast
+// to text, the order sqlite gives the text ids.
+const (
+	recipientLowercaseGroupsPostgres = `SELECT LOWER(email COLLATE "C") AS lower_email FROM recipients
+		WHERE email IS NOT NULL AND email != ''
+		GROUP BY LOWER(email COLLATE "C")
+		HAVING COUNT(*) > 1 OR SUM(CASE WHEN email = LOWER(email COLLATE "C") THEN 1 ELSE 0 END) < COUNT(*)`
+	recipientLowercaseGroupPostgres = `SELECT id, email FROM recipients
+		WHERE email IS NOT NULL AND email != '' AND LOWER(email COLLATE "C") = ?
+		ORDER BY CASE WHEN email = LOWER(email COLLATE "C") THEN 0 ELSE 1 END ASC, created_at ASC, CAST(id AS TEXT) COLLATE "C" ASC`
+)
+
 // lowercaseRecipientEmailsInTx performs the normalisation and merge work on the
 // given transaction, filling in the report as it goes.
 func lowercaseRecipientEmailsInTx(tx *gorm.DB, logger *zap.SugaredLogger, report *RecipientLowercaseReport) error {
@@ -69,12 +84,14 @@ func lowercaseRecipientEmailsInTx(tx *gorm.DB, logger *zap.SugaredLogger, report
 	var keys []struct {
 		LowerEmail string `gorm:"column:lower_email"`
 	}
-	err := tx.Raw(
-		"SELECT LOWER(email) AS lower_email FROM " + database.RECIPIENT_TABLE +
-			" WHERE email IS NOT NULL AND email != ''" +
-			" GROUP BY LOWER(email)" +
-			" HAVING COUNT(*) > 1 OR SUM(CASE WHEN email = LOWER(email) THEN 1 ELSE 0 END) < COUNT(*)",
-	).Scan(&keys).Error
+	groupsSQL := "SELECT LOWER(email) AS lower_email FROM " + database.RECIPIENT_TABLE +
+		" WHERE email IS NOT NULL AND email != ''" +
+		" GROUP BY LOWER(email)" +
+		" HAVING COUNT(*) > 1 OR SUM(CASE WHEN email = LOWER(email) THEN 1 ELSE 0 END) < COUNT(*)"
+	if database.IsPostgres(tx) {
+		groupsSQL = recipientLowercaseGroupsPostgres
+	}
+	err := tx.Raw(groupsSQL).Scan(&keys).Error
 	if err != nil {
 		return errs.Wrap(err)
 	}
@@ -87,12 +104,13 @@ func lowercaseRecipientEmailsInTx(tx *gorm.DB, logger *zap.SugaredLogger, report
 			ID    string `gorm:"column:id"`
 			Email string `gorm:"column:email"`
 		}
-		err := tx.Raw(
-			"SELECT id, email FROM "+database.RECIPIENT_TABLE+
-				" WHERE email IS NOT NULL AND email != '' AND LOWER(email) = ?"+
-				" ORDER BY CASE WHEN email = LOWER(email) THEN 0 ELSE 1 END ASC, created_at ASC, id ASC",
-			k.LowerEmail,
-		).Scan(&rows).Error
+		groupSQL := "SELECT id, email FROM " + database.RECIPIENT_TABLE +
+			" WHERE email IS NOT NULL AND email != '' AND LOWER(email) = ?" +
+			" ORDER BY CASE WHEN email = LOWER(email) THEN 0 ELSE 1 END ASC, created_at ASC, id ASC"
+		if database.IsPostgres(tx) {
+			groupSQL = recipientLowercaseGroupPostgres
+		}
+		err := tx.Raw(groupSQL, k.LowerEmail).Scan(&rows).Error
 		if err != nil {
 			return errs.Wrap(err)
 		}

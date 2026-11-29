@@ -13,6 +13,7 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
 )
@@ -247,8 +248,7 @@ func TestProgramAnonymizeManualRunResumes(t *testing.T) {
 	if err := f.svc.closeWait(f.ctx, session, &f.programID); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	if err := f.db.Exec(`CREATE TRIGGER fail_link BEFORE UPDATE OF anonymized_id ON campaign_recipients
-		BEGIN SELECT RAISE(ABORT, 'link refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(f.db, "fail_link", "BEFORE UPDATE OF anonymized_id", "campaign_recipients", "", "link refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	// the request sets the run going, the background run then fails
@@ -263,7 +263,7 @@ func TestProgramAnonymizeManualRunResumes(t *testing.T) {
 	if failed.ActionFailure == nil || failed.ActionFailure.Action != programActionAnonymize {
 		t.Fatalf("the failure must be shown, got %+v", failed.ActionFailure)
 	}
-	if err := f.db.Exec(`DROP TRIGGER fail_link`).Error; err != nil {
+	if err := testdb.DropFailTrigger(f.db, "fail_link", "campaign_recipients"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	if f.loadProgram(f.programID).AnonymizingAt != nil {

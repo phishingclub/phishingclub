@@ -277,7 +277,13 @@ func (r *Asset) DeleteByID(
 	ctx context.Context,
 	id *uuid.UUID,
 ) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
+	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// on postgres the asset is locked first, so a replace of its headers
+		// or lists that is open finishes before the children are deleted and
+		// none is added between the child deletes and the row delete
+		if _, err := lockRowForDelete(tx, &database.Asset{}, id); err != nil {
+			return err
+		}
 		if err := tx.Where("asset_id = ?", id).Delete(&database.AssetHeader{}).Error; err != nil {
 			return err
 		}
@@ -376,6 +382,11 @@ func (r *Asset) ReplaceAllowDeny(
 	allowDenyIDs []*uuid.UUID,
 ) error {
 	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// on postgres two replaces of one asset run one after the other, so
+		// the second delete sees the rows the first added
+		if _, err := lockRowForWrite(tx, &database.Asset{}, assetID); err != nil {
+			return err
+		}
 		if err := tx.Where("asset_id = ?", assetID).Delete(&database.AssetAllowDeny{}).Error; err != nil {
 			return err
 		}
@@ -487,6 +498,11 @@ func (r *Asset) ReplaceHeaders(
 		rows = append(rows, row)
 	}
 	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// on postgres two replaces of one asset run one after the other, so
+		// the second delete sees the headers the first added
+		if _, err := lockRowForWrite(tx, &database.Asset{}, assetID); err != nil {
+			return err
+		}
 		if err := tx.Where("asset_id = ?", assetID).Delete(&database.AssetHeader{}).Error; err != nil {
 			return err
 		}

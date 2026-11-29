@@ -79,6 +79,9 @@ type Campaign struct {
 	MicrosoftDeviceCodeRepository *repository.MicrosoftDeviceCode
 	AttachmentPath                string
 	RemoteBrowserService          *RemoteBrowser
+	// ProxySessionManager holds the AiTM proxy sessions, the sessions of a
+	// campaign are cleared when it closes, is anonymized or is deleted
+	ProxySessionManager           *ProxySessionManager
 	ReportTemplateRepository      *repository.ReportTemplate
 	CompanyReportConfigRepository *repository.CompanyReportConfig
 	ReportSendLogRepository       *repository.ReportSendLog
@@ -96,6 +99,79 @@ type Campaign struct {
 	closeReports closeReportState
 	// CompanyRepository refuses new data in a company that is being deleted
 	CompanyRepository *repository.Company
+	// lateEventsMu guards lateEventsRanAt, the start of the last late event
+	// sweep, see HandleLateEvents
+	lateEventsMu    sync.Mutex
+	lateEventsRanAt time.Time
+}
+
+// lateEventsEvery is how often HandleLateEvents runs its sweep
+const lateEventsEvery = 5 * time.Minute
+
+// lateEventsWindow is how far back HandleLateEvents looks at the time an
+// event was created. An event takes its created_at just before its insert,
+// so an insert that commits after an anonymize or a close is seen by at
+// least two sweeps.
+const lateEventsWindow = 15 * time.Minute
+
+// HandleLateEvents is the backstop of the conditional event save (see
+// repository.Campaign.SaveEventIfOpen) and of the proxy session clear. An
+// event can still land in a campaign after its close or anonymize: one whose
+// insert checked the campaign before the close and committed after the
+// anonymize writes, or one of the events saved without the check (reported,
+// sent, scripts). The sweep reads the events created in the last
+// lateEventsWindow. In an anonymized campaign an event that names a person
+// is moved off the person and loses its data, in a closed campaign whose
+// data was anonymized at or after the close an event loses its data, the
+// state an Anonymize run would give it. The proxy sessions of those
+// campaigns are cleared. It runs at most once per lateEventsEvery and writes
+// an audit event only when it changed something.
+func (c *Campaign) HandleLateEvents(ctx context.Context, session *model.Session) error {
+	now := time.Now()
+	c.lateEventsMu.Lock()
+	if !c.lateEventsRanAt.IsZero() && now.Sub(c.lateEventsRanAt) < lateEventsEvery {
+		c.lateEventsMu.Unlock()
+		return nil
+	}
+	c.lateEventsRanAt = now
+	c.lateEventsMu.Unlock()
+
+	since := now.Add(-lateEventsWindow)
+	campaigns, err := c.CampaignRepository.GetLateEventCampaigns(ctx, since)
+	if err != nil {
+		return errs.Wrap(err)
+	}
+	var written int64
+	changed := []string{}
+	for _, campaign := range campaigns {
+		var n int64
+		switch {
+		case campaign.AnonymizedAt != nil:
+			n, err = c.CampaignRepository.AnonymizeLateEvents(ctx, campaign.ID, since)
+		case campaign.ClosedAt != nil && campaign.DataAnonymizedAt != nil &&
+			!campaign.DataAnonymizedAt.Before(*campaign.ClosedAt):
+			n, err = c.CampaignRepository.ScrubLateEvents(ctx, campaign.ID, since)
+		default:
+			continue
+		}
+		if err != nil {
+			return errs.Wrap(err)
+		}
+		if n > 0 {
+			written += n
+			changed = append(changed, campaign.ID.String())
+			c.clearProxySessions(campaign.ID)
+		}
+	}
+	if written == 0 {
+		return nil
+	}
+	c.Logger.Warnw("events added after a close or anonymize were anonymized", "events", written, "campaigns", len(changed))
+	ae := NewAuditEvent("Campaign.HandleLateEvents", session)
+	ae.Details["campaignIds"] = changed
+	ae.Details["events"] = written
+	c.AuditLogAuthorized(ae)
+	return nil
 }
 
 // Create creates a new campaign
@@ -495,22 +571,18 @@ func (c *Campaign) newLureCodeAllocator(
 // operator setting a custom code can claim it in between.
 const lureCodeInsertRetries = 3
 
+// lureCodeUniqueKey is the unique index of the lure code, as each engine
+// names it in a violation
+var lureCodeUniqueKey = repository.UniqueKey{
+	SQLite:   "campaign_recipients.lure_code",
+	Postgres: "idx_campaign_recipients_lure_code",
+}
+
 // isLureCodeConflict reports whether an insert failed because the code was taken
-// between allocation and insert.
-//
-// Error translation is off on the gorm session, so a duplicate key does not
-// surface as gorm.ErrDuplicatedKey. Matching the message instead is narrowed to
-// this column so an unrelated constraint is never swallowed and retried.
+// between allocation and insert. Only the lure code index matches, so an
+// unrelated constraint is never swallowed and retried.
 func isLureCodeConflict(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, gorm.ErrDuplicatedKey) {
-		return true
-	}
-	message := err.Error()
-	return strings.Contains(message, "UNIQUE constraint failed") &&
-		strings.Contains(message, "campaign_recipients.lure_code")
+	return repository.IsUniqueViolation(err, lureCodeUniqueKey)
 }
 
 // insertScheduledRecipient inserts one scheduled recipient, redrawing its code if
@@ -2500,7 +2572,11 @@ func (c *Campaign) SaveTrackingPixelLoaded(
 		Metadata:    metadata,
 	}
 	anonymizeEventForRecipient(campaignAnonymous(campaign), campaignRecipient, campaignEvent)
-	err = c.CampaignRepository.SaveEvent(ctx, campaignEvent)
+	err = c.CampaignRepository.SaveEventIfOpen(ctx, campaignEvent)
+	if errors.Is(err, repository.ErrEventCampaignClosed) {
+		c.Logger.Debugw("skipping tracking pixel event: campaign closed")
+		return nil
+	}
 	if err != nil {
 		c.Logger.Errorw("failed to save tracking pixel loaded event", "error", err)
 		return errs.Wrap(err)
@@ -2562,7 +2638,12 @@ func (c *Campaign) saveUnlinkedTrackingPixelLoaded(
 		EventID:    eventID,
 	}
 	campaignEvent.Anonymize(&pseudonym)
-	if err := c.CampaignRepository.SaveEvent(ctx, campaignEvent); err != nil {
+	err = c.CampaignRepository.SaveEventIfOpen(ctx, campaignEvent)
+	if errors.Is(err, repository.ErrEventCampaignClosed) {
+		c.Logger.Debugw("skipping tracking pixel event: campaign closed")
+		return nil
+	}
+	if err != nil {
 		c.Logger.Errorw("failed to save tracking pixel loaded event", "error", err)
 		return errs.Wrap(err)
 	}
@@ -3386,7 +3467,8 @@ func (c *Campaign) deleteByID(
 	// delete that stops half way never leaves it sending or serving pages
 	// without its allow and deny lists
 	if existing.IsActive() {
-		if err := c.CampaignRepository.SetClosedAtByID(ctx, id, time.Now()); err != nil {
+		// closed by another call meanwhile is the same as closed
+		if err := c.CampaignRepository.SetClosedAtByID(ctx, id, time.Now()); err != nil && !errors.Is(err, errs.ErrCampaignAlreadyClosed) {
 			c.Logger.Errorw("failed to close campaign before delete", "error", err)
 			return errs.Wrap(err)
 		}
@@ -3445,6 +3527,7 @@ func (c *Campaign) deleteByID(
 	if c.RemoteBrowserService != nil {
 		c.RemoteBrowserService.TerminateByCampaignID(*id)
 	}
+	c.clearProxySessions(id)
 	c.AuditLogAuthorized(ae)
 	return nil
 }
@@ -3607,15 +3690,30 @@ func (c *Campaign) SendNextBatch(
 	}
 	// iterate each campaign and send the messages
 	for campaignID, campaignRecipients := range campaignMap {
-		err = c.sendCampaignMessages(ctx, session, campaignID, campaignRecipients)
-		if err != nil {
-			c.Logger.Errorw("failed to send campaign messages", "error", err)
-			c.restCampaignSends(uuid.MustParse(campaignID), time.Now())
-			continue
-		}
+		err = c.campaignSendFailed(uuid.MustParse(campaignID), c.sendCampaignMessages(ctx, session, campaignID, campaignRecipients))
 	}
 
 	return errs.Wrap(err)
+}
+
+// campaignSendFailed handles the error of the send of one campaign and
+// returns the error that is left. A row the claim found locked by another
+// writer (repository.ErrClaimLocked) stops only this campaign for this batch,
+// the next batch tries it again, so it is not an error and the campaign does
+// not rest. Any other error is logged and the campaign rests.
+func (c *Campaign) campaignSendFailed(campaignID uuid.UUID, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, repository.ErrClaimLocked) {
+		c.Logger.Debugw("campaign send left for the next batch, a row is locked by another writer",
+			"campaignID", campaignID.String(),
+		)
+		return nil
+	}
+	c.Logger.Errorw("failed to send campaign messages", "error", err)
+	c.restCampaignSends(campaignID, time.Now())
+	return err
 }
 
 // campaignSendRest is how long the sender leaves out a campaign it could not
@@ -4433,7 +4531,7 @@ func (c *Campaign) sendCampaignMessagesWithTemplate(
 	buildErr = errors.Join(holdErr, buildErr)
 	// the messages built before the build stopped are claimed, so they are sent
 	// and their results saved before the error is returned
-	if buildErr != nil {
+	if buildErr != nil && !errors.Is(buildErr, repository.ErrClaimLocked) {
 		c.Logger.Errorw("building messages stopped, the rows not reached stay due", "error", buildErr)
 	}
 	// every row was cancelled, changed after the batch was read or failed to build
@@ -4627,6 +4725,14 @@ func (c *Campaign) claimForSending(
 	}
 	now := time.Now()
 	claimed, err := c.CampaignRecipientRepository.ClaimForSending(ctx, &campaignRecipientID, now)
+	if errors.Is(err, repository.ErrClaimLocked) {
+		// the rest of the campaign is left for the next batch, see
+		// campaignSendFailed
+		c.Logger.Debugw("campaign recipient is locked by another writer, left for the next batch",
+			"campaignRecipientID", campaignRecipientID.String(),
+		)
+		return false, err
+	}
 	if err != nil {
 		c.Logger.Errorw("CRITICAL - failed to update last attempted at - aborting",
 			"error", err,
@@ -5637,10 +5743,17 @@ func (c *Campaign) closeCampaign(
 	// only the close time is written, the campaign may have been loaded before
 	// other changes such as a template delete
 	err = c.CampaignRepository.SetClosedAtByID(ctx, id, campaign.ClosedAt.MustGet())
+	if go_errors.Is(err, errs.ErrCampaignAlreadyClosed) {
+		// another close won, it writes the close event and the stats
+		c.Logger.Debugw("campaign closed by another call", "campaignID", id.String())
+		return errs.Wrap(err)
+	}
 	if err != nil {
 		c.Logger.Errorw("failed to close campaign by id", "error", err)
 		return errs.Wrap(err)
 	}
+	// a victim still in a proxy session writes nothing more into the campaign
+	c.clearProxySessions(id)
 	// the people of a running program whose sends were cancelled are planned
 	// again once the campaign is closed, the next send of the step then goes
 	// to a new campaign, so no template is lost to them
@@ -6987,7 +7100,11 @@ func (c *Campaign) emitScriptEvent(
 		Data:        dataVO,
 	}
 	anonymizeEventForRecipient(campaignAnonymous(campaign), campaignRecipient, campaignEvent)
-	if err := c.CampaignRepository.SaveEvent(ctx, campaignEvent); err != nil {
+	if err := c.CampaignRepository.SaveEventIfOpen(ctx, campaignEvent); err != nil {
+		// a campaign closed since the check above takes no event
+		if errors.Is(err, repository.ErrEventCampaignClosed) {
+			return nil
+		}
 		return errs.Wrap(err)
 	}
 
@@ -7006,6 +7123,9 @@ func (c *Campaign) emitScriptEvent(
 // the program lifecycle lock must not be held. Safe to run more than once: a
 // second run finds nothing left to write.
 func (c *Campaign) anonymizeCampaignRecipients(ctx context.Context, id *uuid.UUID) error {
+	// the close cleared the proxy sessions, a campaign closed before that is
+	// cleared here too
+	c.clearProxySessions(id)
 	if err := c.CampaignRecipientRepository.AnonymizeRowsOfCampaign(ctx, id); err != nil {
 		c.Logger.Errorw("failed to anonymize campaign recipients", "error", err)
 		return errs.Wrap(err)
@@ -7021,6 +7141,14 @@ func (c *Campaign) anonymizeCampaignRecipients(ctx context.Context, id *uuid.UUI
 		return errs.Wrap(err)
 	}
 	return nil
+}
+
+// clearProxySessions ends the AiTM proxy sessions of a campaign
+func (c *Campaign) clearProxySessions(id *uuid.UUID) {
+	if c.ProxySessionManager == nil || id == nil {
+		return
+	}
+	c.ProxySessionManager.ClearSessionsForCampaign(*id)
 }
 
 // AnonymizeByID anonymizes a campaign including the events

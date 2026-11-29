@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 )
 
@@ -78,6 +79,8 @@ func TestGetGoneWithUnsentSends(t *testing.T) {
 // write took, between WriteChunkPause and MaxBusyWait, and that there is no
 // wait when WriteChunkPause is zero
 func TestPauseAfterWrite(t *testing.T) {
+	// sets the engine of the process the pause depends on
+	newProgramTestDB(t)
 	defer func(v time.Duration) { WriteChunkPause = v }(WriteChunkPause)
 	WriteChunkPause = 0
 	start := time.Now()
@@ -85,6 +88,24 @@ func TestPauseAfterWrite(t *testing.T) {
 		t.Fatalf("no wait expected without a pause: %v %s", err, time.Since(start))
 	}
 	WriteChunkPause = 30 * time.Millisecond
+	if testdb.IsPostgres() {
+		// postgres writes the chunks back to back, see writePacing
+		start := time.Now()
+		for _, took := range []time.Duration{0, 60 * time.Millisecond, time.Second} {
+			if err := PauseAfterWrite(context.Background(), took); err != nil {
+				t.Fatalf("pause: %v", err)
+			}
+		}
+		if d := time.Since(start); d > 20*time.Millisecond {
+			t.Fatalf("postgres waited %s between writes", d)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := PauseAfterWrite(ctx, time.Second); err == nil {
+			t.Fatal("expected the context error")
+		}
+		return
+	}
 	for _, c := range []struct {
 		took, min, max time.Duration
 	}{

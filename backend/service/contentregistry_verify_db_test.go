@@ -11,6 +11,7 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/registry"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 )
 
@@ -282,9 +283,7 @@ func TestRemoveBundleRetryAfterMemberFailure(t *testing.T) {
 	install(bundle.ID, "BundlePage")
 	install(member.ID, "MemberPage")
 
-	if err := h.db.Exec(`CREATE TRIGGER block_member_page BEFORE DELETE ON pages
-		WHEN old.name = 'MemberPage'
-		BEGIN SELECT RAISE(ABORT, 'blocked'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(h.db, "block_member_page", "BEFORE DELETE", "pages", "old.name = 'MemberPage'", "blocked"); err != nil {
 		t.Fatalf("trigger: %v", err)
 	}
 	err := h.s.Remove(h.ctx, h.session, bundle.ID)
@@ -310,7 +309,7 @@ func TestRemoveBundleRetryAfterMemberFailure(t *testing.T) {
 		t.Fatalf("member provenance rows = %d, want 1", len(rs))
 	}
 
-	if err := h.db.Exec(`DROP TRIGGER block_member_page`).Error; err != nil {
+	if err := testdb.DropFailTrigger(h.db, "block_member_page", "pages"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	if err := h.s.Remove(h.ctx, h.session, bundle.ID); err != nil {

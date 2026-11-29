@@ -320,8 +320,9 @@ func TestContentRemovalClosesCampaignsNow(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			later := f.now.Add(7 * 24 * time.Hour)
-			past := f.now.Add(-time.Hour)
+			// whole microseconds, the precision postgres stores
+			later := f.now.Add(7 * 24 * time.Hour).Truncate(time.Microsecond)
+			past := f.now.Add(-time.Hour).Truncate(time.Microsecond)
 			withLater := f.openCampaign(templateID, "", nil, "de")
 			noClose := f.openCampaign(templateID, "", nil, "de")
 			alreadyClosed := f.openCampaign(templateID, "", nil, "de")

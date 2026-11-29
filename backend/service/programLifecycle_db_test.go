@@ -13,6 +13,7 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 	"gorm.io/gorm"
 )
@@ -241,12 +242,11 @@ func TestTickClosesDraftPastEnd(t *testing.T) {
 // function removes the refusal.
 func failEnrollmentStop(t *testing.T, db *gorm.DB) func() {
 	t.Helper()
-	if err := db.Exec(`CREATE TRIGGER fail_stop BEFORE UPDATE OF status ON program_enrollments
-		WHEN NEW.status = 'stopped' BEGIN SELECT RAISE(ABORT, 'stop refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(db, "fail_stop", "BEFORE UPDATE OF status", "program_enrollments", "NEW.status = 'stopped'", "stop refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	return func() {
-		if err := db.Exec(`DROP TRIGGER fail_stop`).Error; err != nil {
+		if err := testdb.DropFailTrigger(db, "fail_stop", "program_enrollments"); err != nil {
 			t.Fatalf("drop trigger: %v", err)
 		}
 	}
@@ -359,8 +359,7 @@ func TestProgramDeletePausesCampaignsFirst(t *testing.T) {
 	programID := p.program(model.ProgramLoopComplete)
 	stepID := p.step(programID, 0, true)
 	campaignID := p.stepCampaign(programID, stepID, 0)
-	if err := p.db.Exec(`CREATE TRIGGER fail_delete BEFORE DELETE ON campaigns
-		BEGIN SELECT RAISE(ABORT, 'delete refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(p.db, "fail_delete", "BEFORE DELETE", "campaigns", "", "delete refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	if err := p.svc.DeleteByID(p.ctx, session, &programID); err != nil {
@@ -373,7 +372,7 @@ func TestProgramDeletePausesCampaignsFirst(t *testing.T) {
 	if p.campaignRow(campaignID).PausedAt == nil {
 		t.Fatalf("the hidden campaign must be paused before it is deleted")
 	}
-	if err := p.db.Exec(`DROP TRIGGER fail_delete`).Error; err != nil {
+	if err := testdb.DropFailTrigger(p.db, "fail_delete", "campaigns"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	// a new request tries again at once, even within the retry wait

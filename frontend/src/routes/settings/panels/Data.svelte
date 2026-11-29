@@ -16,6 +16,7 @@
 	import FormFooter from '$lib/components/FormFooter.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import DeleteAlert from '$lib/components/modal/DeleteAlert.svelte';
+	import Note from '$lib/components/Note.svelte';
 
 	let loaded = false;
 
@@ -31,6 +32,9 @@
 	let availableBackups = [];
 	let isLoadingBackups = false;
 	let isClearBackupsAlertVisible = false;
+	// true on sqlite, false on postgres where a backup holds the files only,
+	// null when not known, then only the parts every backup holds are named
+	let backupIncludesDatabase = null;
 
 	// import
 	let importError = '';
@@ -60,7 +64,7 @@
 		showIsLoading();
 		try {
 			await refreshAutoPrune();
-			await refreshBackupList();
+			await Promise.all([refreshBackupList(), refreshBackupIncludesDatabase()]);
 		} finally {
 			loaded = true;
 			hideIsLoading();
@@ -98,6 +102,17 @@
 			console.error('failed to set auto-prune setting', e);
 		} finally {
 			isSavingAutoPrune = false;
+		}
+	}
+
+	async function refreshBackupIncludesDatabase() {
+		try {
+			const res = await api.application.isUpdateAvailableCached();
+			if (res.success && typeof res.data?.backupIncludesDatabase === 'boolean') {
+				backupIncludesDatabase = res.data.backupIncludesDatabase;
+			}
+		} catch (e) {
+			console.error('failed to load backup contents', e);
 		}
 	}
 
@@ -289,7 +304,12 @@
 		</svelte:fragment>
 	</SettingsCard>
 
-	<SettingsCard title="Backup" description="Create a backup of database, assets, attachments and certificates.">
+	<SettingsCard
+		title="Backup"
+		description={backupIncludesDatabase === true
+			? 'Create a backup of database, assets, attachments and certificates.'
+			: 'Create a backup of assets, attachments and certificates.'}
+	>
 		<div class="mt-2 space-y-4">
 			{#if availableBackups.length > 0}
 				<div class="bg-gray-50 dark:bg-gray-900/40 p-3 rounded-md transition-colors duration-200">
@@ -606,17 +626,27 @@
 						<div class="bg-gray-50 dark:bg-gray-900/40 p-4 rounded-md">
 							<h3 class="font-semibold text-gray-900 dark:text-white mb-2">What will be backed up:</h3>
 							<ul class="text-sm text-gray-700 dark:text-gray-300 space-y-1">
-								<li>• SQLite database (including WAL files)</li>
+								{#if backupIncludesDatabase === true}
+									<li>• SQLite database (including WAL files)</li>
+								{/if}
 								<li>• Asset files</li>
 								<li>• Attachment files</li>
 								<li>• Certificate files</li>
 							</ul>
 						</div>
+						{#if backupIncludesDatabase === false}
+							<Note boxed tone="info">
+								The PostgreSQL database is not part of this backup. Back it up with pg_dump or the
+								backups of your database service.
+							</Note>
+						{/if}
 
 						<div class="bg-gray-50 dark:bg-gray-900/40 p-4 rounded-md">
 							<h3 class="font-semibold text-gray-900 dark:text-white mb-2">Important:</h3>
 							<ul class="text-sm text-gray-700 dark:text-gray-300 space-y-1">
-								<li>• Large databases may take significant time to backup</li>
+								{#if backupIncludesDatabase === true}
+									<li>• Large databases may take significant time to backup</li>
+								{/if}
 								<li>• Operations may be affected during the backup process</li>
 								<li>• Ensure you have sufficient disk space</li>
 								<li>

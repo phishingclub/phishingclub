@@ -8,9 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/phishingclub/phishingclub/testdb"
 )
 
 // TestReportSendLogDeleteByCompanyID checks the logs of one company are
@@ -18,7 +16,7 @@ import (
 // foreign keys on
 func TestReportSendLogDeleteByCompanyID(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "logs.db") + "?_foreign_keys=ON&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

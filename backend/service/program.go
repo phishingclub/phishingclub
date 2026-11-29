@@ -636,8 +636,11 @@ func programReplanMark(existing *model.Program, incoming *model.Program, editsSt
 	var mark *time.Time
 	if existing.ReplanPendingAt == nil {
 		mark = &m
-	} else if !m.After(existing.ReplanPendingAt.UTC()) {
-		// the new mark must differ from the earlier one
+	} else if !m.Truncate(time.Microsecond).After(existing.ReplanPendingAt.UTC()) {
+		// the new mark must differ from the earlier one, also where postgres
+		// keeps only microseconds of it. Engine neutral: on both engines a now
+		// in the same microsecond as the stored mark, or before it, becomes
+		// the stored mark plus a millisecond.
 		m = existing.ReplanPendingAt.UTC().Add(time.Millisecond)
 	}
 	fields["replan_pending_at"] = m

@@ -46,7 +46,10 @@ func WithOrderBy(db *gorm.DB, orderBy string, desc bool, allowed ...string) (*go
 			)
 		}
 	} else {
-		if !slices.Contains(allowed, orderBy) {
+		// the allowlists are made when the program starts, so a column
+		// quoted for postgres matches its allowlist entry quoted for sqlite
+		d := dialectOf(db)
+		if !slices.ContainsFunc(allowed, func(a string) bool { return sameColumnToken(d, a, orderBy) }) {
 			return db, fmt.Errorf(
 				"not known or allowed column: %s - allowd: %s",
 				orderBy,
@@ -58,12 +61,34 @@ func WithOrderBy(db *gorm.DB, orderBy string, desc bool, allowed ...string) (*go
 	// to ensure that the order by is case insensitive
 	// the real solution is to use a case insensitive collation
 	// but these differ per database, another option would be LOWER indexes for some columns however this is also not ideal
-	//orderBy = fmt.Sprintf("LOWER(%s)", orderBy)
-
-	if !desc {
-		return db.Order(orderBy + " COLLATE NOCASE ASC"), nil
+	term, err := orderByTerm(db, orderBy, desc)
+	if err != nil {
+		return db, err
 	}
-	return db.Order(orderBy + " COLLATE NOCASE DESC"), nil
+	return db.Order(term), nil
+}
+
+// orderByTerm is the ORDER BY term of an allowlisted column that ignores
+// the case of ASCII letters, see Dialect.orderBySQL. The column is read
+// from the allowlist token and written quoted by gorm.
+func orderByTerm(db *gorm.DB, orderBy string, desc bool) (clause.OrderByColumn, error) {
+	column, ok := parseColumnToken(orderBy)
+	if !ok {
+		return clause.OrderByColumn{}, fmt.Errorf("not a plain column: %s", orderBy)
+	}
+	d := dialectOf(db)
+	return orderTerm(db, clause.Expr{SQL: d.orderBySQL(kindOfColumn(column.Name), desc), Vars: []any{column}})
+}
+
+// orderByColumnTerm is the ORDER BY term of an allowlisted column sorted by
+// its stored value, see Dialect.orderByStoredSQL. It is an expression for a
+// raw query.
+func orderByColumnTerm(d Dialect, orderBy string, desc bool) (clause.Expression, error) {
+	column, ok := parseColumnToken(orderBy)
+	if !ok {
+		return nil, fmt.Errorf("not a plain column: %s", orderBy)
+	}
+	return clause.Expr{SQL: d.orderByStoredSQL(kindOfColumn(column.Name), desc), Vars: []any{column}}, nil
 }
 
 func assignTableToColumn(table, column string) string {
@@ -71,14 +96,17 @@ func assignTableToColumn(table, column string) string {
 	if strings.Contains(column, ".") {
 		return column
 	}
-	return fmt.Sprintf("`%s`.`%s`", table, column)
+	return TableColumn(table, column)
 }
 
+// assignTableToColumns returns a new slice with the table assigned to every
+// column, the given slice is not changed
 func assignTableToColumns(table string, columns []string) []string {
+	out := make([]string, len(columns))
 	for i, column := range columns {
-		columns[i] = assignTableToColumn(table, column)
+		out[i] = assignTableToColumn(table, column)
 	}
-	return columns
+	return out
 }
 
 func useQuery(db *gorm.DB, tableName string, q *vo.QueryArgs, allowdColumns ...string) (*gorm.DB, error) {
@@ -111,20 +139,28 @@ func useQuery(db *gorm.DB, tableName string, q *vo.QueryArgs, allowdColumns ...s
 		// remove search symbols
 		search := strings.ReplaceAll(q.Search, "%", " ")
 		search = strings.ReplaceAll(search, "_", " ")
-		// build the LIKE query
-		var searches []interface{}
-		q := ""
-		for i, column := range searchColumns {
-			if i == 0 {
-				q += fmt.Sprintf("%s LIKE ?", column)
-			} else {
-				q += fmt.Sprintf(" OR %s LIKE ?", column)
-			}
-			searches = append(searches, "%"+search+"%")
-		}
-		db.Where(q, searches...)
+		db.Where(searchCondition(dialectOf(db), searchColumns, "%"+search+"%"))
 	}
 	return db, errs.Wrap(err)
+}
+
+// searchCondition matches a row when any of the allowlisted columns matches
+// the LIKE pattern, see Dialect.search. The columns are read from the
+// allowlist tokens and written quoted by gorm, the pattern is bound.
+func searchCondition(d Dialect, columns []string, pattern string) clause.Expression {
+	matches := make([]clause.Expression, 0, len(columns))
+	for _, token := range columns {
+		column, ok := parseColumnToken(token)
+		if !ok {
+			// an allowlist entry that is no plain column is not searched
+			continue
+		}
+		matches = append(matches, d.search(column, kindOfColumn(column.Name), pattern))
+	}
+	if len(matches) == 0 {
+		return clause.Expr{SQL: "1 = 0"}
+	}
+	return clause.Or(matches...)
 }
 
 // withPeek makes a paged query read one row more than the page holds, so
@@ -189,14 +225,14 @@ func useQueryWithTable(db *gorm.DB, table string, q *vo.QueryArgs, allowdColumns
 */
 
 func SelectTable(tableName string) []string {
-	return []string{fmt.Sprintf("`%s`.*", tableName)}
+	return []string{TableColumnAll(tableName)}
 }
 
 // SelectColumnAs creates a list of columns with aliases column is map[column]alias
 func SelectColumnAs(tableName string, columns map[string]string) []string {
 	var cols []string
 	for key, value := range columns {
-		cols = append(cols, fmt.Sprintf("`%s`.`%s` AS %s", tableName, value, key))
+		cols = append(cols, TableColumn(tableName, value)+" AS "+key)
 	}
 	return cols
 }
@@ -208,12 +244,26 @@ func useSelect(db *gorm.DB, fields []string) *gorm.DB {
 	return db.Select(fields)
 }
 
-func LeftJoinOn(tableLeft, columnLeft, tableRight, columnRight string) string {
-	return fmt.Sprintf("LEFT JOIN `%s` on `%s`.`%s` = `%s`.`%s`", tableRight, tableLeft, columnLeft, tableRight, columnRight)
+// leftJoinSQL is the join LeftJoinOn and LeftJoinOnWithAlias give to gorm
+const leftJoinSQL = "LEFT JOIN ? on ? = ?"
+
+// LeftJoinOn joins tableRight on tableLeft.columnLeft = tableRight.columnRight.
+// The results are the arguments of gorm Joins or InnerJoins, as in
+// db.Joins(LeftJoinOn(...)): a constant join and the table and columns,
+// which gorm quotes for the engine of the statement.
+func LeftJoinOn(tableLeft, columnLeft, tableRight, columnRight string) (string, any, any, any) {
+	return leftJoinSQL,
+		clause.Table{Name: tableRight},
+		clause.Column{Table: tableLeft, Name: columnLeft},
+		clause.Column{Table: tableRight, Name: columnRight}
 }
 
-func LeftJoinOnWithAlias(tableLeft, columnLeft, tableRight, columnRight, alias string) string {
-	return fmt.Sprintf("LEFT JOIN `%s` '%s' on `%s`.`%s` = `%s`.`%s`", tableRight, alias, tableLeft, columnLeft, alias, columnRight)
+// LeftJoinOnWithAlias is LeftJoinOn with the joined table under an alias
+func LeftJoinOnWithAlias(tableLeft, columnLeft, tableRight, columnRight, alias string) (string, any, any, any) {
+	return leftJoinSQL,
+		clause.Table{Name: tableRight, Alias: alias},
+		clause.Column{Table: tableLeft, Name: columnLeft},
+		clause.Column{Table: alias, Name: columnRight}
 }
 
 // companyColumn is the company_id column of a table
@@ -330,16 +380,21 @@ func TableSelect(selects ...string) string {
 	)
 }
 
+// TableColumn is table.column quoted for the engine the process runs on, see
+// dbengine. The names must be code constants or allowlisted.
 func TableColumn(tableName, columnName string) string {
-	return fmt.Sprintf("`%s`.`%s`", tableName, columnName)
+	return activeDialect().QuoteColumn(tableName, columnName)
 }
 
+// TableColumnAlias is TableColumn AS alias, the alias quoted too
 func TableColumnAlias(tableName, columnName, alias string) string {
-	return fmt.Sprintf("`%s`.`%s` AS `%s`", tableName, columnName, alias)
+	d := activeDialect()
+	return d.QuoteColumn(tableName, columnName) + " AS " + d.Quote(alias)
 }
 
+// TableColumnAll is every column of a table, table.*
 func TableColumnAll(tableName string) string {
-	return fmt.Sprintf("`%s`.*", tableName)
+	return activeDialect().Quote(tableName) + ".*"
 }
 
 func TableColumnID(tableName string) string {

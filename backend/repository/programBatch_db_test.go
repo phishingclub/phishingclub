@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"gorm.io/gorm"
 )
@@ -304,8 +305,7 @@ func TestProgramWritesCommitPerChunk(t *testing.T) {
 	programID := createProgram(t, db, "chunks", nil)
 	const n = ProgramWriteChunk + 1
 	// the first row of the second chunk is refused
-	if err := db.Exec(`CREATE TRIGGER refuse_insert BEFORE INSERT ON program_enrollments
-		WHEN NEW.status = 'refused' BEGIN SELECT RAISE(ABORT, 'insert refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(db, "refuse_insert", "BEFORE INSERT", "program_enrollments", "NEW.status = 'refused'", "insert refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	rows := make([]*database.ProgramEnrollment, 0, n)
@@ -323,7 +323,7 @@ func TestProgramWritesCommitPerChunk(t *testing.T) {
 	if err != nil || count != ProgramWriteChunk {
 		t.Fatalf("the first chunk must stay stored: %d %v", count, err)
 	}
-	if err := db.Exec(`DROP TRIGGER refuse_insert`).Error; err != nil {
+	if err := testdb.DropFailTrigger(db, "refuse_insert", "program_enrollments"); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
 	// a retry of the rest stores it
@@ -337,8 +337,7 @@ func TestProgramWritesCommitPerChunk(t *testing.T) {
 
 	// the plan write over the boundary: the last row is refused, the first
 	// chunk keeps its new plan and the last row its old one
-	if err := db.Exec(`CREATE TRIGGER refuse_plan BEFORE UPDATE ON program_enrollments
-		WHEN OLD.position = 7 BEGIN SELECT RAISE(ABORT, 'plan refused'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(db, "refuse_plan", "BEFORE UPDATE", "program_enrollments", "OLD.position = 7", "plan refused"); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 	// the trigger refuses updates of the row only once it holds 7

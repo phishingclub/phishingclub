@@ -2448,6 +2448,11 @@ func isScimUniqueConflict(err error) bool {
 	if err == nil {
 		return false
 	}
+	if repository.IsUniqueViolation(err, repository.AnyUniqueKey) {
+		return true
+	}
+	// an error that only carries a message, such as a uniqueness check of the
+	// application
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate")
 }

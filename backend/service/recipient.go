@@ -29,6 +29,9 @@ type Recipient struct {
 	ProgramService *Program
 	// CompanyRepository refuses new data in a company that is being deleted
 	CompanyRepository *repository.Company
+	// ProxySessionManager holds the AiTM proxy sessions, a deleted person's
+	// sessions are ended
+	ProxySessionManager *ProxySessionManager
 }
 
 // Create creates a new recipient
@@ -791,6 +794,10 @@ func (r *Recipient) deleteRecipientByID(
 		}
 		defer r.ProgramService.lifecycleMu.Unlock()
 	}
+	// a proxy session of the person would keep writing events under the id
+	if r.ProxySessionManager != nil && id != nil {
+		r.ProxySessionManager.ClearSessionsForRecipient(*id)
+	}
 	// remove recipient from all groups
 	err := r.RecipientGroupRepository.RemoveRecipientByIDFromAllGroups(ctx, id)
 	if err != nil {
@@ -871,6 +878,10 @@ func (r *Recipient) deleteRecipientByID(
 	if err != nil {
 		r.Logger.Errorw("failed to delete recipient - failed to delete recipient", "error", err)
 		return err
+	}
+	// a session the person opened while the delete ran ends too
+	if r.ProxySessionManager != nil && id != nil {
+		r.ProxySessionManager.ClearSessionsForRecipient(*id)
 	}
 
 	return nil

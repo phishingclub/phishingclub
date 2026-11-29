@@ -29,12 +29,12 @@ var allowedProgramColumns = assignTableToColumns(database.PROGRAM_TABLE, []strin
 // programSearchColumns are the text columns the program list search matches
 var programSearchColumns = []string{"name"}
 
-// likeEscape is the escape character of the program search LIKE pattern
-const likeEscape = `\`
+// likeEscapeChar is the escape character of the program search LIKE pattern
+const likeEscapeChar = `\`
 
 // likeEscaper escapes the LIKE wildcards and the escape character itself, so
 // a search for Q1_2026 matches that text only
-var likeEscaper = strings.NewReplacer(likeEscape, likeEscape+likeEscape, "%", likeEscape+"%", "_", likeEscape+"_")
+var likeEscaper = strings.NewReplacer(likeEscapeChar, likeEscapeChar+likeEscapeChar, "%", likeEscapeChar+"%", "_", likeEscapeChar+"_")
 
 // programSearch matches the programs whose search columns hold the search
 // text. The LIKE wildcards in the text are matched as they are written.
@@ -42,10 +42,7 @@ func programSearch(search string) clause.Expression {
 	pattern := "%" + likeEscaper.Replace(search) + "%"
 	likes := make([]clause.Expression, 0, len(programSearchColumns))
 	for _, column := range programSearchColumns {
-		likes = append(likes, clause.Expr{
-			SQL:  "? LIKE ? ESCAPE ?",
-			Vars: []any{clause.Column{Table: database.PROGRAM_TABLE, Name: column}, pattern, likeEscape},
-		})
+		likes = append(likes, likeEscape(clause.Column{Table: database.PROGRAM_TABLE, Name: column}, pattern, likeEscapeChar))
 	}
 	return clause.Or(likes...)
 }
@@ -463,13 +460,16 @@ func (r *Program) sendsOfRow() *gorm.DB {
 // are stored in more than one text layout, so they are compared as julian
 // days.
 func columnAfter(name string, after time.Time) clause.Expression {
-	return clause.Expr{
-		SQL: "julianday(?) > julianday(?)",
-		Vars: []any{
-			clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: name},
-			after.UTC().Format(sqliteCompareLayout),
-		},
-	}
+	column := clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: name}
+	return dialectExpr{pick: func(d Dialect) clause.Expression {
+		if d.IsPostgres() {
+			return clause.Expr{SQL: "? > ?", Vars: []any{column, after.UTC()}}
+		}
+		return clause.Expr{
+			SQL:  "julianday(?) > julianday(?)",
+			Vars: []any{column, after.UTC().Format(sqliteCompareLayout)},
+		}
+	}}
 }
 
 // notTried matches a send the sender has not tried yet. A send that failed
@@ -482,13 +482,13 @@ func notTried() clause.Expression {
 // time. The send time is stored in more than one text layout, so it is
 // compared as a julian day.
 func queuedBefore(before time.Time) clause.Expression {
-	return clause.Expr{
-		SQL: "julianday(?) < julianday(?)",
-		Vars: []any{
-			clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "send_at"},
-			before.UTC().Format(sqliteCompareLayout),
-		},
-	}
+	column := clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "send_at"}
+	return dialectExpr{pick: func(d Dialect) clause.Expression {
+		if d.IsPostgres() {
+			return timeBefore(column, before.UTC())
+		}
+		return timeBefore(column, before.UTC().Format(sqliteCompareLayout))
+	}}
 }
 
 // stalled matches the started programs whose sends do not go out: a queued
@@ -1097,8 +1097,8 @@ func (r *Program) GetListSummaries(
 		err = r.DB.WithContext(ctx).
 			Model(&database.CampaignRecipient{}).
 			Select(
-				"campaign_id, COUNT(*) AS queued, MIN(CASE WHEN ? IS NULL THEN julianday(?) END) AS oldest_julian, MAX(julianday(?)) AS failed_julian",
-				clause.Column{Name: "last_attempt_at"}, clause.Column{Name: "send_at"}, clause.Column{Name: "last_attempt_at"},
+				"campaign_id, COUNT(*) AS queued, MIN(CASE WHEN ? IS NULL THEN ? END) AS oldest_julian, MAX(?) AS failed_julian",
+				clause.Column{Name: "last_attempt_at"}, julianDay(clause.Column{Name: "send_at"}), julianDay(clause.Column{Name: "last_attempt_at"}),
 			).
 			Where(unsentSends()).
 			Where(clause.IN{Column: clause.Column{Name: "campaign_id"}, Values: uuidValues(campaignIDs[start:end])}).
@@ -1133,7 +1133,7 @@ func (r *Program) GetListSummaries(
 		}
 		err = r.DB.WithContext(ctx).
 			Model(&database.CampaignRecipient{}).
-			Select("campaign_id, MAX(julianday(?)) AS sent_julian", clause.Column{Name: "sent_at"}).
+			Select("campaign_id, MAX(?) AS sent_julian", julianDay(clause.Column{Name: "sent_at"})).
 			Where(clause.Neq{Column: clause.Column{Name: "sent_at"}, Value: nil}).
 			Where(clause.IN{Column: clause.Column{Name: "campaign_id"}, Values: uuidValues(campaignIDs[start:end])}).
 			Group("campaign_id").

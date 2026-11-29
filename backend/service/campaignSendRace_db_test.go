@@ -11,8 +11,10 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/wneessen/go-mail"
+	"gorm.io/gorm/clause"
 )
 
 // newSendRaceTest is a test with a campaign and due rows, each for a real
@@ -32,6 +34,14 @@ func newSendRaceTest(t *testing.T, rows int) (*programTest, uuid.UUID, []uuid.UU
 		cache.EventNameByID[cache.EventIDByName[name].String()] = name
 	}
 	campaignID := seedCampaign(t, p.db, nil, nil, nil, nil)
+	return p, campaignID, addDueRows(p, campaignID, rows)
+}
+
+// addDueRows adds rows to the campaign that are due, each for a real
+// recipient
+func addDueRows(p *programTest, campaignID uuid.UUID, rows int) []uuid.UUID {
+	t := p.t
+	t.Helper()
 	ids := []uuid.UUID{}
 	for i := 0; i < rows; i++ {
 		recipientID := p.recipient(uuid.New().String() + "@example.com")
@@ -50,7 +60,7 @@ func newSendRaceTest(t *testing.T, rows int) (*programTest, uuid.UUID, []uuid.UU
 		}
 		ids = append(ids, id)
 	}
-	return p, campaignID, ids
+	return ids
 }
 
 // readBatch reads the due rows the way SendNextBatch does
@@ -373,5 +383,70 @@ func TestBuildFailuresInARowStop(t *testing.T) {
 	}
 	if len(due) != len(ids)-1-buildFailureLimit {
 		t.Fatalf("only the rows not reached may stay due, got %d", len(due))
+	}
+}
+
+// TestSendSkipsLockedCampaign checks on postgres a transaction that holds a
+// campaign row does not stop the send of another campaign of the same batch:
+// the claim of the locked campaign gives up after its lock timeout, the
+// campaign is left for the next batch without a rest, and the other
+// campaign's rows are claimed and built
+func TestSendSkipsLockedCampaign(t *testing.T) {
+	testdb.SkipUnlessPostgres(t)
+	p, locked, lockedIDs := newSendRaceTest(t, 2)
+	other := seedCampaign(t, p.db, nil, nil, nil, nil)
+	otherIDs := addDueRows(p, other, 2)
+	c := p.svc.CampaignService
+	batch := readBatch(p)
+	rowsOf := func(ids []uuid.UUID) []*model.CampaignRecipient {
+		rows := []*model.CampaignRecipient{}
+		for _, id := range ids {
+			rows = append(rows, batch[id])
+		}
+		return rows
+	}
+	build := func(cr *model.CampaignRecipient) (*mail.Msg, error) {
+		m := mail.NewMsg()
+		if err := m.To(cr.Recipient.Email.MustGet().String()); err != nil {
+			return nil, err
+		}
+		return m, nil
+	}
+	tx := p.db.Begin()
+	if tx.Error != nil {
+		t.Fatalf("begin: %v", tx.Error)
+	}
+	defer tx.Rollback()
+	var held []database.Campaign
+	if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+		Where("id = ?", locked).Find(&held).Error; err != nil || len(held) != 1 {
+		t.Fatalf("lock campaign: %v", err)
+	}
+	messages, _, err := c.claimAndBuildMessages(p.ctx, rowsOf(lockedIDs), build)
+	if !errors.Is(err, repository.ErrClaimLocked) || len(messages) != 0 {
+		t.Fatalf("locked campaign: %d messages, %v, want ErrClaimLocked", len(messages), err)
+	}
+	if left := c.campaignSendFailed(locked, err); left != nil {
+		t.Fatalf("a locked campaign is not an error of the batch: %v", left)
+	}
+	if resting := c.restingCampaigns(time.Now()); len(resting) != 0 {
+		t.Fatalf("a locked campaign must not rest, got %v", resting)
+	}
+	messages, _, err = c.claimAndBuildMessages(p.ctx, rowsOf(otherIDs), build)
+	if err != nil || len(messages) != len(otherIDs) {
+		t.Fatalf("other campaign: %d messages, %v", len(messages), err)
+	}
+	if err := tx.Rollback().Error; err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	for _, id := range lockedIDs {
+		if row := p.campaignRecipient(id); row.LastAttemptAt != nil {
+			t.Fatalf("a row of the locked campaign must stay due: %+v", row)
+		}
+	}
+	for _, id := range otherIDs {
+		if row := p.campaignRecipient(id); row.LastAttemptAt == nil {
+			t.Fatalf("a row of the other campaign must be claimed: %+v", row)
+		}
 	}
 }

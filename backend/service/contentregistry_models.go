@@ -165,6 +165,9 @@ func (s *ContentRegistry) createReportTemplate(
 
 // isUniqueViolation reports whether err is a database unique constraint error.
 func isUniqueViolation(err error) bool {
+	if repository.IsUniqueViolation(err, repository.AnyUniqueKey) {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique constraint") || strings.Contains(msg, "duplicate key")
 }

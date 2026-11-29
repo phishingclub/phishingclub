@@ -12,6 +12,7 @@ import (
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"gorm.io/gorm"
 )
@@ -390,8 +391,7 @@ func TestSelfManagedRestampFailureKeepsRouting(t *testing.T) {
 		return f.svc.UpdateByID(f.ctx, f.session, &campaignID, incoming)
 	}
 	// a stamp write fails, as a busy database would
-	if err := f.db.Exec(`CREATE TRIGGER fail_restamp BEFORE UPDATE OF language ON campaign_recipients
-		BEGIN SELECT RAISE(ABORT, 'restamp failed'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(f.db, "fail_restamp", "BEFORE UPDATE OF language", "campaign_recipients", "", "restamp failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := update(); err == nil {
@@ -409,7 +409,7 @@ func TestSelfManagedRestampFailureKeepsRouting(t *testing.T) {
 		t.Fatalf("a failed update changed stamps: %v", got)
 	}
 	// saving the same values again restamps the rows
-	if err := f.db.Exec(`DROP TRIGGER fail_restamp`).Error; err != nil {
+	if err := testdb.DropFailTrigger(f.db, "fail_restamp", "campaign_recipients"); err != nil {
 		t.Fatal(err)
 	}
 	if err := update(); err != nil {
@@ -451,8 +451,7 @@ func TestSelfManagedPoolAndRoutingFailureKeepsBoth(t *testing.T) {
 		return ids
 	}
 	// a stamp write fails, as a busy database would
-	if err := f.db.Exec(`CREATE TRIGGER fail_restamp BEFORE UPDATE OF language ON campaign_recipients
-		BEGIN SELECT RAISE(ABORT, 'restamp failed'); END`).Error; err != nil {
+	if err := testdb.CreateFailTrigger(f.db, "fail_restamp", "BEFORE UPDATE OF language", "campaign_recipients", "", "restamp failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := update(); err == nil {
@@ -481,7 +480,7 @@ func TestSelfManagedPoolAndRoutingFailureKeepsBoth(t *testing.T) {
 		t.Fatalf("a failed update changed stamps: %v", got)
 	}
 	// saving the same values again writes the pool, the moves and the stamps
-	if err := f.db.Exec(`DROP TRIGGER fail_restamp`).Error; err != nil {
+	if err := testdb.DropFailTrigger(f.db, "fail_restamp", "campaign_recipients"); err != nil {
 		t.Fatal(err)
 	}
 	if err := update(); err != nil {

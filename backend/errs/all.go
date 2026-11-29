@@ -29,6 +29,10 @@ var (
 	ErrUserWrongTOTP         = goerrors.New("incorrect code")
 	ErrUserWrongRecoveryCode = goerrors.New("incorrect recovery code")
 
+	// ErrMFAEnabled refuses a TOTP setup of a user whose MFA is on and who
+	// gave no valid current code
+	ErrMFAEnabled = goerrors.New("MFA is enabled, give the current code to set it up again")
+
 	// session
 	ErrSessionCookieNotFound = goerrors.New("session cookie not found")
 

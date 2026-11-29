@@ -872,10 +872,16 @@ func (r *CampaignTemplate) UpdateByIDStampingNull(
 	var stamped int64
 	// the template row and its language rows are written together. Given
 	// languages replace the stored rows, otherwise the stored rows are kept in
-	// the shape of the page flow.
-	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// the shape of the page flow. The null stamp writes recipient rows of
+	// every campaign on the template, which a pool edit of one of them writes
+	// in another order, so on postgres the two can deadlock: RunInTx runs the
+	// one postgres ends again.
+	err := RunInTx(ctx, r.DB, func(tx *gorm.DB) error {
+		stamped = 0
+		// on postgres the read locks the row, so a second update of the
+		// template waits and then reads the pages this one stores
 		var stored database.CampaignTemplate
-		if err := tx.
+		if err := lockRowsForWrite(tx).
 			Select("before_landing_page_id", "landing_page_id", "after_landing_page_id").
 			Where(clause.Eq{Column: clause.Column{Table: database.CAMPAIGN_TEMPLATE_TABLE, Name: "id"}, Value: id.String()}).
 			First(&stored).Error; err != nil {
@@ -948,9 +954,13 @@ func stampTemplateNullLanguagesTx(tx *gorm.DB, id *uuid.UUID, code string) (int6
 		for {
 			ids := []string{}
 			q := tx.Model(&database.Campaign{}).
-				Where(clause.Gt{Column: idColumn, Value: last}).
 				Order(clause.OrderByColumn{Column: idColumn}).
 				Limit(nullStampBatch)
+			// every id is after the empty text on sqlite. postgres can not
+			// compare a uuid with it, so its first page has no start.
+			if last != "" || !dialectOf(tx).IsPostgres() {
+				q = q.Where(clause.Gt{Column: idColumn, Value: last})
+			}
 			if onlyTemplate {
 				q = q.Where(clause.Eq{Column: templateColumn, Value: id.String()})
 			}
@@ -1003,6 +1013,12 @@ func (r *CampaignTemplate) DeleteByID(
 ) error {
 	// the language rows go with the template
 	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// on postgres the template is locked first, so a save that is open
+		// finishes before its language rows are deleted and none is left
+		// without its template
+		if _, err := lockRowForDelete(tx, &database.CampaignTemplate{}, id); err != nil {
+			return err
+		}
 		if err := deleteTemplateLanguagesTx(tx, id); err != nil {
 			return err
 		}

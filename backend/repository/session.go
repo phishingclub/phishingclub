@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -11,6 +12,7 @@ import (
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var allowedSessionColumns = assignTableToColumns(database.SESSION_TABLE, []string{
@@ -183,6 +185,67 @@ func (r *Session) Expire(
 		return result.Error
 	}
 	return nil
+}
+
+// ExpireAllByUserID expires every session of a user that is still live in
+// one statement, the same write as Expire, except the session except when it
+// is not nil. A session listed as live has expires_at or max_age_at in the
+// future, see GetAllActiveSessionByUserID. It returns how many it expired.
+func (r *Session) ExpireAllByUserID(
+	ctx context.Context,
+	userID *uuid.UUID,
+	except *uuid.UUID,
+) (int64, error) {
+	if userID == nil {
+		return 0, errs.Wrap(errors.New("user id is nil"))
+	}
+	now := utils.NowRFC3339UTC()
+	row := map[string]any{
+		"expires_at": now,
+		"max_age_at": now,
+	}
+	AddUpdatedAt(row)
+	q := r.DB.WithContext(ctx).
+		Model(&database.Session{}).
+		Where(clause.Eq{Column: clause.Column{Name: "user_id"}, Value: userID.String()}).
+		Where(clause.Or(
+			clause.Gt{Column: clause.Column{Name: "expires_at"}, Value: now},
+			clause.Gt{Column: clause.Column{Name: "max_age_at"}, Value: now},
+		))
+	if except != nil {
+		q = q.Where(clause.Neq{Column: clause.Column{Name: "id"}, Value: except.String()})
+	}
+	result := q.Updates(row)
+	if result.Error != nil {
+		return 0, errs.Wrap(result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
+// IsLiveByID reports whether a session was not logged out or expired, is not
+// past its max age and its user is not deleted. A logout and an expire set
+// max_age_at to now. The idle time (expires_at) is not checked, for a long
+// request such as a websocket stream, which does not renew the session.
+func (r *Session) IsLiveByID(ctx context.Context, id *uuid.UUID) (bool, error) {
+	if id == nil {
+		return false, nil
+	}
+	users := r.DB.Session(&gorm.Session{NewDB: true}).
+		Model(&database.User{}).
+		Select("id")
+	var found []int
+	err := r.DB.WithContext(ctx).
+		Model(&database.Session{}).
+		Select("1").
+		Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: id.String()}).
+		Where(clause.Gt{Column: clause.Column{Name: "max_age_at"}, Value: utils.NowRFC3339UTC()}).
+		Where(clause.Expr{SQL: "? IN (?)", Vars: []any{clause.Column{Name: "user_id"}, users}}).
+		Limit(1).
+		Scan(&found).Error
+	if err != nil {
+		return false, errs.Wrap(err)
+	}
+	return len(found) > 0, nil
 }
 
 func ToSession(row *database.Session) (*model.Session, error) {

@@ -12,11 +12,10 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"go.uber.org/zap"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 // programTest holds a program service on a temp SQLite database
@@ -30,7 +29,7 @@ type programTest struct {
 func newProgramServiceTest(t *testing.T) *programTest {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "program.db") + "?_foreign_keys=OFF&_busy_timeout=5000"
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := testdb.Open(t, dsn)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -394,6 +393,8 @@ func TestAdvanceEnrollmentPostponesWhenAllBroken(t *testing.T) {
 	campaignB := p.stepCampaign(programID, stepB, 0)
 	rid := p.recipient("erin@example.com")
 	e := p.enroll(programID, rid, 0)
+	// the round start as stored, postgres keeps whole microseconds
+	roundStart := *p.enrollment(e.ID).RoundStartAt
 	before := time.Now()
 
 	p.advance(programID, e)
@@ -407,7 +408,7 @@ func TestAdvanceEnrollmentPostponesWhenAllBroken(t *testing.T) {
 	if row.NextDueAt.Before(before.Add(programPostponeDelay - time.Minute)) {
 		t.Fatalf("expected the send postponed about a day, got %v", row.NextDueAt)
 	}
-	if row.Position != 0 || row.LoopCount != 0 || !row.RoundStartAt.Equal(*e.RoundStartAt) {
+	if row.Position != 0 || row.LoopCount != 0 || !row.RoundStartAt.Equal(roundStart) {
 		t.Fatalf("a postponed person must keep their round, got position %d loop %d", row.Position, row.LoopCount)
 	}
 }
