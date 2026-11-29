@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.45.0] - 2026-11-29
+- Added programs for continuous phishing simulation and awareness training
+- Added multiple templates per campaign
+- Added multilingual campaigns
+- Added automated Microsoft 365 report tracking via the report mailbox
+- Added Microsoft Defender allow listing information for templates, campaigns and programs
+- Added email and landing page screenshots to PDF reports
+- Added PDF preview in the report template editor
+- Added campaign defaults in settings and per company
+- Added scheduled anonymization after campaign is closed
+- Added audit log as an independent and configurable log file
+- Added clear backups
+- Added edit recipient from group view
+- Added hostUpper template function
+- Added status to the report delivery cards
+- Added skipped delivery log entry when a closed test campaign gets no automatic report
+- Improved UI across pages, tables, modals and forms
+- Improved scorecards and the default metrics shown per display mode
+- Fix IP forwarding headers were trusted when no trusted proxies were set
+- Fix SSO secret was not redacted
+- Fix campaign sends could strand recipients when an email failed to build
+- Fix campaign could not be paused before the first send
+- Fix daily slots time zone shift and late schedule
+- Fix date template function months and format
+- Fix reported CSV import silently skipping rows and adding duplicate reports on re-import
+- Fix domains not matching when the client sends a mixed case host
+- Fix page preview RandomRecipient company scope
+- Fix domain and company delete leaving empty asset folders
+- Fix attachment upload returned an empty ids list
+- Fix login response revealed if a username exists
+- Fix cancelled update modal required refresh to update
+- Fix calendar month and year not refreshed
+- Fix white flash on menu and modal focus
+- Fix checkbox not clickable beside its info label
+
 ## [1.44.0] - 2026-11-01
 - Added Bait Box integration (beta)
 - Added campaign pause and resume
