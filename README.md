@@ -36,15 +36,18 @@ Phishing Club provides a lot of features for simulation and red teaming, such as
 - **Advanced delivery** - SMTP configs or custom API Sender with OAuth support
 - **Recipient tracking** - Groups, CSV import, SCIM provisioning, repeat offender metrics
 - **Multiple templates per campaign** - Up to 50 templates in one campaign, mixed evenly per department or any recipient field
+- **Multiple languages** - Send each recipient the email and pages in their own language, picked from a recipient field
+- **Programs** - Continuous phishing simulation and awareness training at each recipient's own pace, with monthly results and automated reports
 - **Report tracking** - Reads the Microsoft 365 mailbox the Outlook Report button sends to and marks recipients as reported, or import reports from CSV
 - **Awareness training** - Run training campaigns that record started and completed, kept separate from phishing risk
-- **Campaign reports** - PDF export with customizable HTML templates for phishing and training, automatically emailed on completion
+- **Campaign reports** - PDF export with customizable HTML templates for phishing and training, email and landing page screenshots, automatically emailed on completion
+- **Allow listing** - Ready to copy Microsoft Defender Advanced Delivery values for each template, campaign or program
 - **Analytics** - Timelines, dashboards, per-user event history
 - **Automation** - HMAC-signed webhooks, REST API and embedded JavaScript scripting engine
 - **Multi-tenancy** - Segregated client handling and statistics for service providers
 - **Anonymization** - Pseudonymized campaigns, automatic anonymization on close and retention windows for compliance
 - **Branding** - Replace logos and login image with your own
-- **Security features** - MFA, SSO (Entra ID and OIDC), session management, IP filtering
+- **Security features** - MFA, SSO (Entra ID and OIDC), session management, IP filtering, audit log
 - **Operational tools** - In-app updates, CLI installer, config management
 - **Content registry** - Install and update templates, landing pages, assets and filters from your own Bait Box (beta)
 
