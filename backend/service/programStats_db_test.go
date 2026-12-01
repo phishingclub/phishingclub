@@ -124,83 +124,67 @@ func TestProgramGetStats(t *testing.T) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-func TestProgramGetCalendarEntries(t *testing.T) {
+// TestStalledWithoutActivePeople checks the attention reason and the list
+// filter agree: a queued send long overdue needs attention also when nobody
+// is active, as the last send of a program that does not loop completes the
+// person when it is queued, and a person whose advance keeps failing needs
+// attention although their next try is ahead
+func TestStalledWithoutActivePeople(t *testing.T) {
 	p := newProgramServiceTest(t)
-	if err := p.db.AutoMigrate(&database.Company{}); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	session := authorizedSession(t)
 	now := time.Now().UTC()
-	at := func(d time.Duration) *time.Time { v := now.Add(d); return &v }
 	day := 24 * time.Hour
-	companyA, companyB := uuid.New(), uuid.New()
-	p.create(&database.Company{ID: companyA, CreatedAt: &now, UpdatedAt: &now, Name: "Company A", AssetsKey: "a"})
-
-	setEnd := func(id uuid.UUID, end *time.Time) {
-		p.setProgram(id, map[string]any{"end_at": end})
+	person := func(programID uuid.UUID, email string, fields map[string]any) uuid.UUID {
+		rid := p.recipient(email)
+		e := p.enroll(programID, rid, 0)
+		p.setEnrollment(e.ID, fields)
+		return rid
 	}
-	running := p.statsProgram(&companyA, at(-30*day), at(-30*day), nil, nil)
-	scheduledIn := p.statsProgram(&companyA, at(3*day), nil, nil, nil)
-	p.statsProgram(&companyA, at(30*day), nil, nil, nil) // starts after the range
-	p.statsProgram(&companyA, nil, nil, nil, nil)        // draft
-	p.statsProgram(&companyA, at(-60*day), at(-60*day), nil, at(-20*day))
-	closedIn := p.statsProgram(&companyA, at(-60*day), at(-60*day), nil, at(-2*day))
-	endedBefore := p.statsProgram(&companyA, at(-60*day), at(-60*day), nil, nil)
-	setEnd(endedBefore, at(-10*day))
-	endsIn := p.statsProgram(&companyA, at(-60*day), at(-60*day), nil, nil)
-	setEnd(endsIn, at(2*day))
-	paused := p.statsProgram(&companyA, at(-30*day), at(-30*day), at(-day), nil)
-	other := p.statsProgram(&companyB, at(-30*day), at(-30*day), nil, nil)
+	completedFields := map[string]any{"status": model.ProgramEnrollmentCompleted, "next_due_at": nil}
+	running := func() (uuid.UUID, uuid.UUID) {
+		programID := p.program(model.ProgramLoopComplete)
+		stepID := p.step(programID, 0, true)
+		return programID, p.stepCampaign(programID, stepID, 0)
+	}
+	// one step, the sender never sent the last send
+	deadSender, deadCampaign := running()
+	rid := person(deadSender, "dead@example.com", completedFields)
+	p.sendAt(deadCampaign, rid, now.Add(-3*day), false)
+	// everyone completed and nothing queued
+	finished, _ := running()
+	person(finished, "done@example.com", completedFields)
+	// the advance keeps failing, the next try is ahead
+	failing, _ := running()
+	person(failing, "failing@example.com", map[string]any{"advance_failures": repository.ProgramStallFailures, "next_due_at": now.Add(day)})
+	// a few failures are not yet a stall
+	fewFailures, _ := running()
+	person(fewFailures, "few@example.com", map[string]any{"advance_failures": repository.ProgramStallFailures - 1, "next_due_at": now.Add(day)})
 
-	options := &repository.ProgramOption{QueryArgs: &vo.QueryArgs{Limit: 100, OrderBy: "`programs`.`name`"}}
-	got := func(companyID *uuid.UUID) map[uuid.UUID]*model.ProgramCalendarEntry {
-		t.Helper()
-		res, err := p.svc.GetCalendarEntries(p.ctx, session, companyID, now.Add(-7*day), now.Add(7*day), options)
-		if err != nil {
-			t.Fatalf("calendar: %v", err)
+	want := map[uuid.UUID]bool{deadSender: true, failing: true, finished: false, fewFailures: false}
+	ids := []*uuid.UUID{}
+	for id := range want {
+		ids = append(ids, &id)
+	}
+	sums, err := p.svc.ProgramRepository.GetListSummaries(p.ctx, ids)
+	if err != nil {
+		t.Fatalf("summaries: %v", err)
+	}
+	list, err := p.svc.ProgramRepository.GetAll(p.ctx, nil, &repository.ProgramOption{
+		QueryArgs: &vo.QueryArgs{}, Status: model.ProgramStatusNeedsAttention,
+	}, now)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	listed := map[uuid.UUID]bool{}
+	for _, row := range list.Rows {
+		listed[row.ID.MustGet()] = true
+	}
+	for id, stalled := range want {
+		reason := programStalledReason(p.loadProgram(id), sums[id], now)
+		if (reason != "") != stalled {
+			t.Errorf("program %s: reason %q, want stalled %v", id, reason, stalled)
 		}
-		out := map[uuid.UUID]*model.ProgramCalendarEntry{}
-		for _, row := range res.Rows {
-			out[row.ID] = row
+		if listed[id] != stalled {
+			t.Errorf("program %s: listed as needs attention %v, want %v", id, listed[id], stalled)
 		}
-		return out
-	}
-
-	a := got(&companyA)
-	want := []uuid.UUID{running, scheduledIn, closedIn, endsIn, paused}
-	if len(a) != len(want) {
-		t.Fatalf("company A: got %d entries, want %d", len(a), len(want))
-	}
-	for _, id := range want {
-		if a[id] == nil {
-			t.Fatalf("company A: missing %s", id)
-		}
-	}
-	if a[paused].Status != model.ProgramStatusPaused || a[scheduledIn].Status != model.ProgramStatusScheduled ||
-		a[closedIn].Status != model.ProgramStatusClosed || a[running].Status != model.ProgramStatusActive {
-		t.Fatalf("unexpected statuses: %+v", a)
-	}
-	if a[running].CompanyName != "Company A" {
-		t.Fatalf("company name: %q", a[running].CompanyName)
-	}
-	if b := got(&companyB); len(b) != 1 || b[other] == nil {
-		t.Fatalf("company B: %+v", b)
-	}
-	if all := got(nil); len(all) != len(want)+1 {
-		t.Fatalf("every company: got %d entries", len(all))
-	}
-
-	// paging is bounded like the campaign calendar
-	paged, err := p.svc.GetCalendarEntries(p.ctx, session, &companyA, now.Add(-7*day), now.Add(7*day),
-		&repository.ProgramOption{QueryArgs: &vo.QueryArgs{Limit: 2, OrderBy: "`programs`.`name`"}})
-	if err != nil || len(paged.Rows) != 2 || !paged.HasNextPage {
-		t.Fatalf("paging: %v %+v", err, paged)
-	}
-
-	if _, err := p.svc.GetCalendarEntries(p.ctx, unauthorizedSession(t), nil, now, now, options); !errors.Is(err, errs.ErrAuthorizationFailed) {
-		t.Fatalf("expected a refused read, got %v", err)
-	}
-	if _, err := p.svc.GetCalendarEntries(p.ctx, session, nil, now, now.Add(-day), options); err == nil {
-		t.Fatalf("an end before the start must be refused")
 	}
 }

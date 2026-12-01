@@ -249,3 +249,25 @@ func TestProgramReportSampleCards(t *testing.T) {
 		t.Fatalf("the sample is a mixed program with sends: %+v", d)
 	}
 }
+
+// TestProgramReportTrainingOnlyHeader checks the month and template tables of
+// a training only program name the training sends Sent, as the Sent card
+// does, while a mixed program keeps Training sent
+func TestProgramReportTrainingOnlyHeader(t *testing.T) {
+	d := programReportSampleData()
+	out, err := renderProgramReportContent(embedded.DefaultProgramReportHTML, d)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if !strings.Contains(out, ">Training sent</th>") {
+		t.Fatalf("a mixed program table names the training sends Training sent")
+	}
+	d.HasPhishing = false
+	out, err = renderProgramReportContent(embedded.DefaultProgramReportHTML, d)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if strings.Contains(out, ">Training sent</th>") || !strings.Contains(out, `style="width:100px">Sent</th>`) {
+		t.Fatalf("a training only program table names the training sends Sent")
+	}
+}

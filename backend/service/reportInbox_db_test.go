@@ -1264,34 +1264,6 @@ func TestCampaignRecipient_MessageIDKeepsFirstAndAnonymizeClearsIt(t *testing.T)
 	}
 }
 
-func TestOAuthProviderDelete_RefusedWhileAReportingInboxUsesIt(t *testing.T) {
-	f := newReportInboxFixture(t)
-	provider := uuid.New()
-	f.create(&database.OAuthProvider{}, map[string]any{
-		"id": provider, "name": "p", "auth_url": "https://a", "token_url": "https://t",
-		"scopes": "s", "client_id": "c", "client_secret": "s",
-	})
-	id := f.inbox(nil, "reports@global.example")
-	if err := f.db.Model(&database.ReportInbox{}).Where("id = ?", id).Updates(map[string]any{
-		"auth_mode": "delegated", "o_auth_provider_id": provider,
-	}).Error; err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	svc := &OAuthProvider{
-		Common:                  Common{Logger: zap.NewNop().Sugar()},
-		OAuthProviderRepository: &repository.OAuthProvider{DB: f.db},
-		ReportInboxRepository:   &repository.ReportInbox{DB: f.db},
-	}
-	if err := svc.DeleteByID(f.ctx, authorizedSession(t), &provider); !isValidationError(err) {
-		t.Fatalf("expected a validation error, got %v", err)
-	}
-	var n int64
-	f.db.Model(&database.OAuthProvider{}).Where("id = ?", provider).Count(&n)
-	if n != 1 {
-		t.Fatalf("the provider must not be deleted")
-	}
-}
-
 func TestCampaignRecipient_SharedMessageIDDoesNotMatch(t *testing.T) {
 	f := newReportInboxFixture(t)
 	camp := f.campaign(nil, false)

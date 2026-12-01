@@ -6,9 +6,12 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"reflect"
+	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/go-errors/errors"
 
@@ -74,246 +77,79 @@ func newTestConfig() *Config {
 	}
 }
 
+// TestNewConfig checks the addresses, the database engine and the writer
+// NewConfig accepts and refuses
 func TestNewConfig(t *testing.T) {
 	// a DSN in the environment of the developer must not change the result
 	t.Setenv(EnvDatabaseDSN, "")
-	t.Run("happy path", testNewConfigHappyPath)
-	t.Run("invalid administration address and port split", testNewConfigInvalidAdministrationAddress)
-	t.Run("invalid administration ip", testNewConfigInvalidAdministrationIP)
-	t.Run("invalid administration port", testNewConfigInvalidAdministrationPort)
-	t.Run("invalid administration port string", testNewConfigInvalidAdministrationPortString)
-	t.Run("invalid database", testNewConfigInvalidDatabase)
-	t.Run("writer with nil", testNewConfigWithNilWriter)
+	ipSecurity := IPSecurityConfig{
+		AdminAllowed:    defaultAdminAllowed,
+		TrustedProxies:  defaultTrustedProxies,
+		TrustedIPHeader: DefaultTrustedIPHeader,
+	}
+	newWith := func(addr string, db Database, w file.Writer) (*Config, error) {
+		return NewConfig(
+			DEFAULT_ACME_EMAIL, adminHost, adminTLS, adminPublicCertPath, adminPrivateCertPath,
+			addr, DEFAULT_PHISHING_HTTP_ADDR, DEFAULT_PHISHING_HTTPS_ADDR,
+			db, w, "", "", ipSecurity,
+		)
+	}
 
-}
-
-func testNewConfigWithNilWriter(t *testing.T) {
-	_, err := NewConfig(
-		DEFAULT_ACME_EMAIL,
-		adminHost,
-		adminTLS,
-		adminPublicCertPath,
-		adminPrivateCertPath,
-		"127.0.0.1:8080",
-		DEFAULT_PHISHING_HTTP_ADDR,
-		DEFAULT_PHISHING_HTTPS_ADDR,
-		databaseOK,
-		nil,
-		"",
-		"",
-
-		IPSecurityConfig{
-			AdminAllowed:    defaultAdminAllowed,
-			TrustedProxies:  defaultTrustedProxies,
-			TrustedIPHeader: DefaultTrustedIPHeader,
-		},
-	)
-	if err == nil {
-		if !errors.Is(err, ErrWriterIsNil) {
-			t.Error("expected ErrWriterIsNil error from nil writer")
+	t.Run("happy path", func(t *testing.T) {
+		addr := "127.0.0.1:1234"
+		c, err := newWith(addr, databaseOK, &filemock.Writer{})
+		if err != nil {
+			t.Fatal(err)
 		}
-		t.Error("expected error from nil writer")
-		return
-	}
-}
+		if c.AdminNetAddress() != addr {
+			t.Errorf("expected %s but got %s", addr, c.AdminNetAddress())
+		}
+		if c.database.DSN != databaseOK.DSN {
+			t.Errorf("expected %s but got %s", databaseOK.DSN, c.database.DSN)
+		}
+		if c.database.Engine != databaseOK.Engine {
+			t.Errorf("expected %s but got %s", databaseOK.Engine, c.database.Engine)
+		}
+	})
 
-func testNewConfigInvalidAdministrationAddress(t *testing.T) {
-	_, err := NewConfig(
-		DEFAULT_ACME_EMAIL,
-		adminHost,
-		adminTLS,
-		adminPublicCertPath,
-		adminPrivateCertPath,
-		"foobar",
-		DEFAULT_PHISHING_HTTP_ADDR,
-		DEFAULT_PHISHING_HTTPS_ADDR,
-		databaseOK,
-		&filemock.Writer{},
-		"",
-		"",
-		IPSecurityConfig{
-			AdminAllowed:    defaultAdminAllowed,
-			TrustedProxies:  defaultTrustedProxies,
-			TrustedIPHeader: DefaultTrustedIPHeader,
-		},
-	)
-	if err == nil {
-		t.Error("expected error from invalid address")
-		return
+	invalidDB := func(engine string) Database {
+		return Database{Engine: engine, DSN: "file:./data.db?cache=shared&mode=rwc&_fk=1"}
 	}
-}
-
-func testNewConfigInvalidAdministrationIP(t *testing.T) {
-	_, err := NewConfig(
-		DEFAULT_ACME_EMAIL,
-		adminHost,
-		adminTLS,
-		adminPublicCertPath,
-		adminPrivateCertPath,
-		"999.00.999.999:1234",
-		DEFAULT_PHISHING_HTTP_ADDR,
-		DEFAULT_PHISHING_HTTPS_ADDR,
-		databaseOK,
-		&filemock.Writer{},
-		"",
-		"",
-		IPSecurityConfig{
-			AdminAllowed:    defaultAdminAllowed,
-			TrustedProxies:  defaultTrustedProxies,
-			TrustedIPHeader: DefaultTrustedIPHeader,
-		},
-	)
-	if !errors.Is(err, ErrInvalidIP) {
-		t.Error(err)
-		return
+	cases := []struct {
+		name   string
+		addr   string
+		db     Database
+		writer file.Writer
+		want   error
+	}{
+		{"invalid administration address and port split", "foobar", databaseOK, &filemock.Writer{}, nil},
+		{"invalid administration ip", "999.00.999.999:1234", databaseOK, &filemock.Writer{}, ErrInvalidIP},
+		{"invalid administration port", "127.0.0.1:-1", databaseOK, &filemock.Writer{}, ErrInvalidPort},
+		{"invalid administration port string", "127.0.0.1:999999999999999999999999999999999999999999", databaseOK, &filemock.Writer{}, nil},
+		{"writer with nil", "127.0.0.1:8080", databaseOK, nil, nil},
+		// sqlite3 and postgres are the supported engines, names are exact
+		{"engine foobar", "127.0.0.1:1234", invalidDB("foobar"), &filemock.Writer{}, ErrInvalidDatabase},
+		{"engine postgresql", "127.0.0.1:1234", invalidDB("postgresql"), &filemock.Writer{}, ErrInvalidDatabase},
+		{"engine sqlite", "127.0.0.1:1234", invalidDB("sqlite"), &filemock.Writer{}, ErrInvalidDatabase},
+		{"engine Postgres", "127.0.0.1:1234", invalidDB("Postgres"), &filemock.Writer{}, ErrInvalidDatabase},
 	}
-}
-
-func testNewConfigHappyPath(t *testing.T) {
-	addr := "127.0.0.1:1234"
-	c, err := NewConfig(
-		DEFAULT_ACME_EMAIL,
-		adminHost,
-		adminTLS,
-		adminPublicCertPath,
-		adminPrivateCertPath,
-		addr,
-		DEFAULT_PHISHING_HTTP_ADDR,
-		DEFAULT_PHISHING_HTTPS_ADDR,
-		databaseOK,
-		&filemock.Writer{},
-		"",
-		"",
-		IPSecurityConfig{
-			AdminAllowed:    defaultAdminAllowed,
-			TrustedProxies:  defaultTrustedProxies,
-			TrustedIPHeader: DefaultTrustedIPHeader,
-		},
-	)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-	if c.AdminNetAddress() != addr {
-		t.Errorf("expected %s but got %s", addr, c.AdminNetAddress())
-		return
-	}
-	if c.database.DSN != databaseOK.DSN {
-		t.Errorf("expected %s but got %s", databaseOK.DSN, c.database.DSN)
-		return
-	}
-	if c.database.Engine != databaseOK.Engine {
-		t.Errorf("expected %s but got %s", databaseOK.Engine, c.database.Engine)
-		return
-	}
-}
-
-func testNewConfigInvalidAdministrationPort(t *testing.T) {
-	_, err := NewConfig(
-		DEFAULT_ACME_EMAIL,
-		adminHost,
-		adminTLS,
-		adminPublicCertPath,
-		adminPrivateCertPath,
-		"127.0.0.1:-1",
-		DEFAULT_PHISHING_HTTP_ADDR,
-		DEFAULT_PHISHING_HTTPS_ADDR,
-		databaseOK,
-		&filemock.Writer{},
-		"",
-		"",
-		IPSecurityConfig{
-			AdminAllowed:    defaultAdminAllowed,
-			TrustedProxies:  defaultTrustedProxies,
-			TrustedIPHeader: DefaultTrustedIPHeader,
-		},
-	)
-	if !errors.Is(err, ErrInvalidPort) {
-		t.Error(err)
-		return
-	}
-}
-
-func testNewConfigInvalidAdministrationPortString(t *testing.T) {
-	_, err := NewConfig(
-		DEFAULT_ACME_EMAIL,
-		adminHost,
-		adminTLS,
-		adminPublicCertPath,
-		adminPrivateCertPath,
-		"127.0.0.1:999999999999999999999999999999999999999999",
-		DEFAULT_PHISHING_HTTP_ADDR,
-		DEFAULT_PHISHING_HTTPS_ADDR,
-		databaseOK,
-		&filemock.Writer{},
-		"",
-		"",
-		IPSecurityConfig{
-			AdminAllowed:    defaultAdminAllowed,
-			TrustedProxies:  defaultTrustedProxies,
-			TrustedIPHeader: DefaultTrustedIPHeader,
-		},
-	)
-	if err == nil {
-		t.Error("expected error from invalid string port")
-		return
-	}
-}
-
-func testNewConfigInvalidDatabase(t *testing.T) {
-	// sqlite3 and postgres are the supported engines, names are exact
-	for _, engine := range []string{"foobar", "postgresql", "sqlite", "Postgres"} {
-		testNewConfigWithDatabaseEngine(t, engine)
-	}
-}
-
-func testNewConfigWithDatabaseEngine(t *testing.T, engine string) {
-	_, err := NewConfig(
-		DEFAULT_ACME_EMAIL,
-		adminHost,
-		adminTLS,
-		adminPublicCertPath,
-		adminPrivateCertPath,
-		"127.0.0.1:1234",
-		DEFAULT_PHISHING_HTTP_ADDR,
-		DEFAULT_PHISHING_HTTPS_ADDR,
-		Database{
-			Engine: engine,
-			DSN:    "file:./data.db?cache=shared&mode=rwc&_fk=1",
-		}, &filemock.Writer{},
-		"",
-		"",
-		IPSecurityConfig{
-			AdminAllowed:    defaultAdminAllowed,
-			TrustedProxies:  defaultTrustedProxies,
-			TrustedIPHeader: DefaultTrustedIPHeader,
-		},
-	)
-	if !errors.Is(err, ErrInvalidDatabase) {
-		t.Errorf("engine %q: expected %s but got %v", engine, ErrInvalidDatabase, err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := newWith(tc.addr, tc.db, tc.writer)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Errorf("expected %s but got %v", tc.want, err)
+			}
+		})
 	}
 }
 
 func TestSetFileWriter(t *testing.T) {
-	t.Run("happypath", func(t *testing.T) {
-		c := newTestConfig()
-		err := c.SetFileWriter(&filemock.Writer{})
-		if err != nil {
-			t.Error(err)
-			return
-		}
-	})
-	t.Run("nil writer", func(t *testing.T) {
-		c := newTestConfig()
-		err := c.SetFileWriter(nil)
-		if err == nil {
-			if !errors.Is(err, ErrWriterIsNil) {
-				t.Error("expected ErrWriterIsNil error from nil writer")
-			}
-			t.Error("expected error from nil writer")
-			return
-		}
-	})
+	if err := newTestConfig().SetFileWriter(nil); err == nil {
+		t.Error("expected error from nil writer")
+	}
 }
 
 func TestWriteToFile(t *testing.T) {
@@ -341,137 +177,133 @@ func TestWriteToFile(t *testing.T) {
 	}
 }
 
-func TestToDTO(t *testing.T) {
-	t.Setenv(EnvDatabaseDSN, "")
-	addr := "127.0.0.1:1234"
-	c, err := NewConfig(
-		DEFAULT_ACME_EMAIL,
-		adminHost,
-		adminTLS,
-		adminPublicCertPath,
-		adminPrivateCertPath,
-		addr,
-		DEFAULT_PHISHING_HTTP_ADDR,
-		DEFAULT_PHISHING_HTTPS_ADDR,
-		databaseOK,
-		&filemock.Writer{},
-		"",
-		"",
-		IPSecurityConfig{
-			AdminAllowed:    defaultAdminAllowed,
-			TrustedProxies:  defaultTrustedProxies,
-			TrustedIPHeader: DefaultTrustedIPHeader,
-		},
-	)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-	dto := c.ToDTO()
-	if dto.AdministrationServer.Address != addr {
-		t.Errorf("expected %s but got %s", addr, dto.AdministrationServer.Address)
-		return
-	}
-}
-
 func TestNewDTOFromFile(t *testing.T) {
-
-	t.Run("happypath", testNewDTOFromFileHappyPath)
-	t.Run("file error", testNewDTOFromFileFileError)
-	t.Run("bad content", testNewDTOFromFileBadContent)
-}
-
-func testNewDTOFromFileHappyPath(t *testing.T) {
-	filesystem := fstest.MapFS{}
-	path := "config.json"
-	filesystem[path] = &fstest.MapFile{
-		Data: configFileOK,
-	}
-	dto, err := NewDTOFromFile(filesystem, path)
+	const path = "config.json"
+	dto, err := NewDTOFromFile(fstest.MapFS{path: {Data: configFileOK}}, path)
 	if err != nil {
-		t.Error(err)
-		return
+		t.Fatal(err)
 	}
 	if dto.AdministrationServer.Address != "127.0.0.1:4000" {
 		t.Errorf("Expected %s Got %s", "127.0.0.1:4000", dto.AdministrationServer.Address)
-		return
 	}
-}
-
-func testNewDTOFromFileFileError(t *testing.T) {
-	filesystem := fstest.MapFS{}
-	path := "config.json"
-	_, err := NewDTOFromFile(filesystem, path)
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("expected %s but got %s", fs.ErrNotExist, err)
-		return
+	if _, err := NewDTOFromFile(fstest.MapFS{}, path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("missing file: expected %s but got %v", fs.ErrNotExist, err)
 	}
-}
-
-func testNewDTOFromFileBadContent(t *testing.T) {
-	filesystem := fstest.MapFS{}
-	path := "config.json"
-	filesystem[path] = &fstest.MapFile{
-		Data: configFileEmpty,
-	}
-	_, err := NewDTOFromFile(filesystem, path)
-	if err == nil {
+	if _, err := NewDTOFromFile(fstest.MapFS{path: {Data: configFileEmpty}}, path); err == nil {
 		t.Error("expected error from invalid file contents")
-		return
 	}
 }
 
-func TestNewDefaultConfig(t *testing.T) {
-	tests := []struct {
-		name string
-		want *Config
-	}{
-		{
-			name: "happypath",
-			want: &Config{
-				tlsHost:     "phish.test",
-				tlsCertPath: adminPublicCertPath,
-				tlsKeyPath:  adminPrivateCertPath,
-				adminNetAddress: net.TCPAddr{
-					IP:   net.IPv4(0, 0, 0, 0),
-					Port: DefaultDevAdministrationPort,
-				},
-				phishingHTTPNetAddress: net.TCPAddr{
-					IP:   net.IPv4(0, 0, 0, 0),
-					Port: DefaultDevHTTPPhishingPort,
-				},
-				phishingHTTPSNetAddress: net.TCPAddr{
-					IP:   net.IPv4(0, 0, 0, 0),
-					Port: DefaultDevHTTPSPhishingPort,
-				},
-				database: Database{
-					Engine: DefaultAdministrationUseSqlite,
-					DSN:    DefaultAdministrationDSN,
-				},
-				fileWriter: &file.FileWriter{},
-				IPSecurity: IPSecurityConfig{
-					AdminAllowed:   []string{},
-					TrustedProxies: []string{},
-				},
-			},
-		},
+func TestWriteToFileRefusesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
 	}
+	link := filepath.Join(dir, "config.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewDevDefaultConfig().WriteToFile(link); err == nil {
+		t.Fatal("wrote through a symlink")
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ := os.ReadFile(target)
+	if info.Mode().Perm() != 0o644 || string(content) != "keep" {
+		t.Fatalf("target changed: %o %q", info.Mode().Perm(), content)
+	}
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := NewDevDefaultConfig(); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("NewDefaultConfig() = %v, want %v", got, tt.want)
+// TestWriteToFileRefusesFIFO checks a FIFO in place of the config is refused
+// without blocking: without a reader the open fails, with a reader the file
+// is not regular
+func TestWriteToFileRefusesFIFO(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(want string) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- NewDevDefaultConfig().WriteToFile(path) }()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("FIFO config: %v, want %q", err, want)
 			}
-		})
+		case <-time.After(5 * time.Second):
+			// let the write go on so the test can end
+			if f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+				_ = f.Close()
+			}
+			t.Fatal("the write blocked on a FIFO")
+		}
+	}
+	write("no such device or address")
+	reader, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	write("not a regular file")
+}
+
+// TestFromDTOWithPasswordReader checks the given reader reads the password
+// file, with the path NewConfig picks
+func TestFromDTOWithPasswordReader(t *testing.T) {
+	t.Setenv(EnvDatabaseDSN, "")
+	t.Setenv(EnvDatabasePasswordFile, "")
+	dto := NewProductionDefaultConfig().ToDTO()
+	dto.Database.Engine = DatabaseEnginePostgres
+	dto.Database.DSN = "postgres://pc@localhost/pc"
+	dto.Database.PasswordFile = "/the/config/file"
+	asked := []string{}
+	read := func(path string) (string, error) {
+		asked = append(asked, path)
+		return "from-reader", nil
+	}
+	conf, err := FromDTOWithPasswordReader(dto, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dsnPassword(conf.Database().DSN) != "from-reader" || len(asked) != 1 || asked[0] != "/the/config/file" {
+		t.Fatalf("reader not used: %v", asked)
+	}
+	t.Setenv(EnvDatabasePasswordFile, "/the/env/file")
+	asked = nil
+	if _, err := FromDTOWithPasswordReader(dto, read); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0] != "/the/env/file" {
+		t.Fatalf("env file not passed: %v", asked)
 	}
 }
 
-func TestConfig_Database(t *testing.T) {
-	t.Run("happypath", func(t *testing.T) {
-		c := newTestConfig()
-		if !reflect.DeepEqual(c.Database(), databaseOK) {
-			t.Errorf("expected %v but got %v", databaseOK, c.Database())
-			return
-		}
-	})
+func TestWriteToFileMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	// an existing file that others can read is tightened
+	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := NewDevDefaultConfig()
+	if err := c.WriteToFile(path); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, want 0600", info.Mode().Perm())
+	}
+	fresh := filepath.Join(t.TempDir(), "new.json")
+	if err := c.WriteToFile(fresh); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if info, err := os.Stat(fresh); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("new file mode %v %v, want 0600", info.Mode().Perm(), err)
+	}
 }

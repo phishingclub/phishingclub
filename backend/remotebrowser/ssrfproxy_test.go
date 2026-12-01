@@ -22,14 +22,14 @@ func TestIsInternalIP(t *testing.T) {
 		"127.0.0.1": true, "127.5.5.5": true, "::1": true,
 		"10.0.0.5": true, "172.16.9.9": true, "172.31.1.1": true, "192.168.1.1": true,
 		"169.254.169.254": true, "169.254.1.1": true,
-		"100.100.100.200": true, // carrier grade NAT (some metadata services)
-		"0.0.0.0": true, "0.1.2.3": true, // this network
-		"192.0.0.170": true, // NAT64 discovery
-		"198.18.0.1":  true, // benchmarking
-		"240.0.0.1":   true, // reserved
+		"100.100.100.200": true,                  // carrier grade NAT (some metadata services)
+		"0.0.0.0":         true, "0.1.2.3": true, // this network
+		"192.0.0.170":     true, // NAT64 discovery
+		"198.18.0.1":      true, // benchmarking
+		"240.0.0.1":       true, // reserved
 		"255.255.255.255": true, // broadcast
-		"::": true,
-		"fc00::1": true, "fd12:3456::1": true, "fe80::1": true,
+		"::":              true,
+		"fc00::1":         true, "fd12:3456::1": true, "fe80::1": true,
 		"::ffff:10.0.0.1": true, "::ffff:127.0.0.1": true, // v4 mapped
 		"64:ff9b::7f00:1": true, // NAT64 wrapping 127.0.0.1
 		"2002:7f00:1::":   true, // 6to4 wrapping 127.0.0.1
@@ -37,7 +37,7 @@ func TestIsInternalIP(t *testing.T) {
 		"2001::1":         true, // Teredo range
 		"224.0.0.1":       true, // multicast
 		"ff02::1":         true, // v6 multicast
-		"8.8.8.8": false, "1.1.1.1": false, "203.0.113.7": false, "2606:4700::1111": false,
+		"8.8.8.8":         false, "1.1.1.1": false, "203.0.113.7": false, "2606:4700::1111": false,
 	}
 	for ipStr, want := range cases {
 		if got := isInternalIP(net.ParseIP(ipStr)); got != want {

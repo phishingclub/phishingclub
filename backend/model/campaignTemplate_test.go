@@ -72,3 +72,36 @@ func TestCampaignTemplateValidateUpdateKeepsStoredRedirect(t *testing.T) {
 		t.Fatal("missing name accepted on update")
 	}
 }
+
+func TestTemplateLanguageField(t *testing.T) {
+	tmpl := newTestTemplate("")
+	tmpl.Language = nullable.NewNullableWithValue(" DE ")
+	if err := tmpl.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if tmpl.TemplateLanguage() != "de" || tmpl.ToDBMap()["language"] != "de" {
+		t.Fatalf("language not normalized: %q", tmpl.TemplateLanguage())
+	}
+	tmpl.Language = nullable.NewNullableWithValue("deu")
+	if err := tmpl.Validate(); err == nil {
+		t.Fatal("unknown template language accepted")
+	}
+	// the stage shape is read from the template
+	tmpl.Language = nullable.NewNullableWithValue("en")
+	tmpl.Languages = nullable.NewNullableWithValue([]*CampaignTemplateLanguage{langRow("de", true, false, true, false)})
+	if err := tmpl.Validate(); err != nil {
+		t.Fatalf("row matching the template stages refused: %v", err)
+	}
+	tmpl.AfterLandingPageID = nullable.NewNullableWithValue(uuid.New())
+	if err := tmpl.Validate(); err == nil {
+		t.Fatal("row missing the after page accepted")
+	}
+	// a template without languages keeps working without a language
+	plain := newTestTemplate("")
+	if err := plain.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plain.ToDBMap()["language"]; ok {
+		t.Fatal("language written when not set")
+	}
+}

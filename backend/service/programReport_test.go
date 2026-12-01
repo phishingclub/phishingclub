@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
+	"github.com/phishingclub/phishingclub/embedded"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/vo"
 )
@@ -240,5 +241,298 @@ func TestProgramReportShareBase(t *testing.T) {
 		if l.Rate > 100 {
 			t.Fatalf("%s rate %v passes 100", l.Label, l.Rate)
 		}
+	}
+}
+
+func TestProgramReportEscapes(t *testing.T) {
+	program := &model.Program{
+		Name:   nullable.NewNullableWithValue(*vo.NewString64Must("<script>alert(1)</script>")),
+		Status: "active",
+	}
+	p := uuid.New()
+	facts := &programFacts{templateNames: map[string]string{"t1": "<img src=x onerror=alert(1)>"}}
+	facts.sends = []*programSend{send(p, 10, "clicked")}
+	d := programReportFromResults(program, &programReportSetup{}, results(facts, time.UTC, resultsNow, nil, nil), resultsNow, nil, nil)
+	var buf bytes.Buffer
+	if err := programReportTemplate.Execute(&buf, d); err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	out := buf.String()
+	if strings.Contains(out, "<script>alert") || strings.Contains(out, "<img src=x") {
+		t.Fatalf("report must escape user text")
+	}
+	if !strings.Contains(out, "&lt;script&gt;") {
+		t.Fatalf("expected escaped name in report")
+	}
+}
+
+func TestProgramReportResultsWithhold(t *testing.T) {
+	program := &model.Program{Status: "active"}
+	facts := &programFacts{anonymous: true, templateNames: map[string]string{"t1": "Invoice"}}
+	ps := people(10)
+	for i, p := range ps {
+		s := send(p, 10, "ignored")
+		if i < 2 {
+			s = send(p, 10, "clicked")
+		}
+		facts.sends = append(facts.sends, s)
+	}
+	// six training sends, two completed
+	for i, p := range ps[:6] {
+		tr := &programSend{Person: p, Campaign: uuid.New(), SentAt: at(9), Training: true}
+		if i < 2 {
+			tr.TrainingCompletedAt = tp(at(8))
+		}
+		facts.sends = append(facts.sends, tr)
+	}
+	// the sends are in May, which has settled on 4 July
+	later := time.Date(2025, 7, 4, 0, 0, 0, 0, time.UTC)
+	r := buildProgramResults(facts, programResultsInput{loc: time.UTC, now: later, recipients: 10, repeatMonths: 12})
+	d := programReportFromResults(program, &programReportSetup{}, r, later, nil, nil)
+	got := map[string]string{}
+	for _, l := range d.Results {
+		got[l.Label] = l.Value
+	}
+	want := map[string]string{
+		"Recipients":   "10",
+		"Sent":         "10",
+		"Clicked link": programWithheldText,
+		// a zero is withheld, it tells what everyone did
+		"Data submitted":     programWithheldText,
+		"Reported":           programWithheldText,
+		"Training started":   programWithheldText,
+		"Training completed": programWithheldText,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	// an anonymous program never counts repeat offenders, so the report has
+	// no such line
+	if _, ok := got["Repeat offenders"]; ok {
+		t.Fatalf("the report of an anonymous program must leave out repeat offenders: %v", got)
+	}
+	// 4 people withhold every outcome
+	facts.sends = facts.sends[6:10]
+	r = results(facts, time.UTC, later, nil, nil)
+	d = programReportFromResults(program, &programReportSetup{}, r, later, nil, nil)
+	for _, l := range d.Results {
+		if (l.Label == "Clicked link" || l.Label == "Reported") && !l.Withheld {
+			t.Fatalf("an outcome of 4 people must be withheld: %+v", l)
+		}
+	}
+}
+
+func TestProgramReportPeriodNamed(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Copenhagen")
+	if err != nil {
+		t.Skip("no zone data")
+	}
+	p := &model.Program{TimeZone: nullable.NewNullableWithValue("Europe/Copenhagen")}
+	// date only values are read in the program zone and the last day is whole
+	from, to, err := programReportPeriod(p, "2026-03-10", "2026-03-10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !from.Equal(time.Date(2026, 3, 10, 0, 0, 0, 0, loc)) || !to.Equal(time.Date(2026, 3, 11, 0, 0, 0, 0, loc)) {
+		t.Fatalf("got %v to %v", from, to)
+	}
+	// a time snaps to its day in the program zone: late in the UTC day is the
+	// next day in Copenhagen
+	from, to, err = programReportPeriod(p, "2026-03-10T23:30:00Z", "2026-03-12T10:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !from.Equal(time.Date(2026, 3, 11, 0, 0, 0, 0, loc)) || !to.Equal(time.Date(2026, 3, 13, 0, 0, 0, 0, loc)) {
+		t.Fatalf("got %v to %v", from, to)
+	}
+	// the last day across the spring forward change is still a whole day
+	_, to, err = programReportPeriod(p, "", "2026-03-29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !to.Equal(time.Date(2026, 3, 30, 0, 0, 0, 0, loc)) {
+		t.Fatalf("got %v", to)
+	}
+	if f, tt, err := programReportPeriod(p, "", ""); err != nil || f != nil || tt != nil {
+		t.Fatal("open bounds stay open")
+	}
+	if _, _, err := programReportPeriod(p, "10/03/2026", ""); err == nil {
+		t.Fatal("a bad date must fail")
+	}
+}
+
+func TestProgramReportPeriodAnonymousWholeMonths(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Copenhagen")
+	if err != nil {
+		t.Skip("no zone data")
+	}
+	p := &model.Program{
+		TimeZone:    nullable.NewNullableWithValue("Europe/Copenhagen"),
+		IsAnonymous: nullable.NewNullableWithValue(true),
+	}
+	from, to, err := programReportPeriod(p, "2026-10-01", "2026-11-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !from.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, loc)) || !to.Equal(time.Date(2026, 11, 1, 0, 0, 0, 0, loc)) {
+		t.Fatalf("got %v to %v", from, to)
+	}
+	// a month start given as a time in the program zone is fine
+	if _, _, err := programReportPeriod(p, "2026-09-01T00:00:00+02:00", "2026-11-01T00:00:00+01:00"); err != nil {
+		t.Fatal(err)
+	}
+	if f, tt, err := programReportPeriod(p, "", ""); err != nil || f != nil || tt != nil {
+		t.Fatal("all time must be allowed")
+	}
+	bad := [][2]string{
+		{"2026-10-02", "2026-11-01"},
+		{"2026-10-01", "2026-10-31"},
+		{"2026-10-01", ""},
+		{"", "2026-11-01"},
+		{"2026-11-01", "2026-10-01"},
+		{"2026-10-01", "2026-10-01"},
+		// midnight UTC is not the month start in Copenhagen
+		{"2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"},
+	}
+	for _, b := range bad {
+		_, _, err := programReportPeriod(p, b[0], b[1])
+		if err == nil || !strings.Contains(err.Error(), "whole calendar months") {
+			t.Fatalf("%v: want whole month error, got %v", b, err)
+		}
+	}
+}
+
+// TestProgramRowsMixedReportCells checks a mixed program report row lists the
+// phishing cells then the training cells, a count the row does not hold as
+// "-"
+func TestProgramRowsMixedReportCells(t *testing.T) {
+	row := programReportResultRow("Course", &ProgramResultRow{
+		TrainingSent: intPtr(4), TrainingStarted: intPtr(2), TrainingCompleted: intPtr(1),
+	}, true, true)
+	want := []string{"Course", "-", "-", "-", "-", "4", "2", "1"}
+	if strings.Join(row.Cells, ",") != strings.Join(want, ",") {
+		t.Fatalf("cells %v, want %v", row.Cells, want)
+	}
+	if row.Pcts[6] != "50%" || row.Pcts[7] != "50%" || row.Pcts[2] != "" {
+		t.Fatalf("percents %v", row.Pcts)
+	}
+	// a phishing only report row keeps its 5 cells
+	row = programReportResultRow("Phish", &ProgramResultRow{Sent: intPtr(2), Clicked: intPtr(1), Submitted: intPtr(0), Reported: intPtr(1)}, true, false)
+	if strings.Join(row.Cells, ",") != "Phish,2,1,0,1" {
+		t.Fatalf("phishing cells %v", row.Cells)
+	}
+}
+
+// TestProgramAnonymousTrainingOnlyReport checks the report and the CSV export
+// of an anonymous program that only sends training: the cards are Recipients,
+// Sent from the training sends and the 2 training cards, there are no month
+// or template rows, the PDF says the training results are in the totals only,
+// and the CSV totals hold a Training sent line. A small program withholds Sent.
+func TestProgramAnonymousTrainingOnlyReport(t *testing.T) {
+	program := &model.Program{Status: model.ProgramStatusActive, IsAnonymous: nullable.NewNullableWithValue(true)}
+	facts := &programFacts{anonymous: true, templateNames: map[string]string{"tr": "Course"}}
+	for i, p := range people(20) {
+		facts.sends = append(facts.sends, trainingSend(p, 10, "tr", i < 12, i < 6))
+	}
+	r := buildProgramResults(facts, programResultsInput{loc: time.UTC, now: anonymousNow, recipients: 20, repeatMonths: 12})
+	if r.Summary.HasPhishing || !r.Summary.HasTraining || !r.Summary.HasSent {
+		t.Fatalf("a sent training program: %+v", r.Summary)
+	}
+	if len(r.Months) != 0 || len(r.Templates) != 0 {
+		t.Fatalf("an anonymous program keeps training out of its rows, got %d months and %d templates", len(r.Months), len(r.Templates))
+	}
+	d := programReportFromResults(program, &programReportSetup{}, r, anonymousNow, nil, nil)
+	want := [][2]string{{"Recipients", "20"}, {"Sent", "20"}, {"Training started", "12"}, {"Training completed", "6"}}
+	if len(d.Results) != len(want) {
+		t.Fatalf("want %d cards, got %+v", len(want), d.Results)
+	}
+	for i, w := range want {
+		l := d.Results[i]
+		if l.Label != w[0] || l.Value != w[1] || l.Withheld {
+			t.Fatalf("card %d = %s %s, want %s %s", i, l.Label, l.Value, w[0], w[1])
+		}
+		// an anonymous program counts sends, so a card shows no share
+		if l.Sub != "" {
+			t.Fatalf("an anonymous card has no share: %+v", l)
+		}
+	}
+	if len(d.Outcome) != 0 || len(d.Trend) != 0 || len(d.Months) != 0 || len(d.Templates) != 0 {
+		t.Fatalf("no outcome, trend or tables: %+v", d)
+	}
+	html, err := renderProgramReportContent(embedded.DefaultProgramReportHTML, d)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if !strings.Contains(html, "Anonymous programs show training results in the totals only") {
+		t.Fatalf("the report must say why there are no tables")
+	}
+	for _, gone := range []string{"Trend by Month", "Results by Template", "Nothing was sent in this period.", "Clicked link"} {
+		if strings.Contains(html, gone) {
+			t.Fatalf("the report must leave out %q", gone)
+		}
+	}
+	// the CSV holds the totals with Training sent and no rows
+	csv := programAggregateCSV(r)
+	keys := []string{}
+	for _, row := range csv[1:] {
+		if row[0] != "Result" {
+			t.Fatalf("an anonymous training program has no %s rows: %v", row[0], row)
+		}
+		keys = append(keys, row[1]+"="+row[3])
+	}
+	if got := strings.Join(keys, ","); got != "recipients=20,trainingSent=20,trainingStarted=12,trainingCompleted=6" {
+		t.Fatalf("csv totals %s", got)
+	}
+
+	// 4 people could be singled out, so every send count is withheld
+	facts.sends = facts.sends[:4]
+	r = buildProgramResults(facts, programResultsInput{loc: time.UTC, now: anonymousNow, recipients: 4, repeatMonths: 12})
+	d = programReportFromResults(program, &programReportSetup{}, r, anonymousNow, nil, nil)
+	if l := d.Results[1]; l.Label != "Sent" || !l.Withheld || l.Value != programWithheldText {
+		t.Fatalf("a small training program withholds Sent: %+v", l)
+	}
+	for _, row := range programAggregateCSV(r)[1:] {
+		if row[1] == "trainingSent" && (row[3] != "" || row[9] != "yes") {
+			t.Fatalf("a withheld training sent line has no value: %v", row)
+		}
+	}
+}
+
+// TestProgramReportPeriodRepeatOffenders checks a report period counts its own
+// sends and reads the repeat offender window back from the end of the period
+func TestProgramReportPeriodRepeatOffenders(t *testing.T) {
+	to := time.Date(2025, 5, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+	facts := &programFacts{templateNames: map[string]string{}}
+	for _, p := range people(10) {
+		// clicks nine months and ten days before the end
+		for _, sentAt := range []time.Time{to.AddDate(0, -9, 0), to.AddDate(0, 0, -10)} {
+			sd := &programSend{Person: p, Campaign: uuid.New(), SentAt: sentAt, Template: "t1"}
+			sd.ClickedAt = tp(sentAt.Add(time.Hour))
+			facts.sends = append(facts.sends, sd)
+		}
+		// a send after the end is not read
+		after := &programSend{Person: p, Campaign: uuid.New(), SentAt: to.AddDate(0, 0, 5), Template: "t1"}
+		after.ClickedAt = tp(after.SentAt.Add(time.Hour))
+		facts.sends = append(facts.sends, after)
+	}
+	in := programResultsInput{loc: time.UTC, now: now, to: &to, repeatMonths: 12}
+	r := buildProgramResults(facts, in)
+	if *r.Summary.RepeatOffenders != 10 || *r.Summary.Sent != 10 || r.Summary.SentTotal != 20 {
+		t.Fatalf("period summary: %+v", r.Summary)
+	}
+	// a 6 month window from the end of the period leaves one click each
+	in.repeatMonths = 6
+	if r := buildProgramResults(facts, in); *r.Summary.RepeatOffenders != 0 {
+		t.Fatalf("6 months: %+v", r.Summary)
+	}
+	// a period of the last week before the end holds no sends
+	from := to.AddDate(0, 0, -7)
+	in = programResultsInput{loc: time.UTC, now: now, from: &from, to: &to, repeatMonths: 12}
+	d := programReportFromResults(&model.Program{Status: "active"}, &programReportSetup{}, buildProgramResults(facts, in), now, &from, &to)
+	if d.HasSends || d.Period != "24 Apr 2025 to 30 Apr 2025" {
+		t.Fatalf("period = %q, sends %v", d.Period, d.HasSends)
 	}
 }

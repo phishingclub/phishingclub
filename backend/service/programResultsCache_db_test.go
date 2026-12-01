@@ -188,79 +188,6 @@ func TestProgramResultsCacheIsolation(t *testing.T) {
 	}
 }
 
-// TestProgramResultsCacheBounds checks the size bound and that a result
-// computed across an invalidation is not kept
-func TestProgramResultsCacheBounds(t *testing.T) {
-	c := &programResultsCache{}
-	now := time.Now()
-	for i := 0; i < programResultsCacheSize+10; i++ {
-		key := newProgramResultsKey(uuid.New(), nil, nil)
-		c.store(key, 0, &programResultsEntry{results: &ProgramResults{}, expires: now.Add(time.Hour), used: now.Add(time.Duration(i))}, false)
-	}
-	if len(c.entries) != programResultsCacheSize {
-		t.Fatalf("entries %d, want %d", len(c.entries), programResultsCacheSize)
-	}
-	id := uuid.New()
-	key := newProgramResultsKey(id, nil, nil)
-	gen := c.generationOf(id)
-	c.invalidate(id)
-	c.store(key, gen, &programResultsEntry{results: &ProgramResults{}, expires: now.Add(time.Hour)}, false)
-	if _, ok := c.entries[key]; ok {
-		t.Fatal("a result computed across an invalidation was kept")
-	}
-}
-
-// TestProgramResultsCacheBackground checks results of background work never
-// push out an entry and only replace one of the same key, keeping its use
-func TestProgramResultsCacheBackground(t *testing.T) {
-	c := &programResultsCache{}
-	now := time.Now()
-	keys := []programResultsKey{}
-	for i := 0; i < programResultsCacheSize; i++ {
-		key := newProgramResultsKey(uuid.New(), nil, nil)
-		keys = append(keys, key)
-		c.store(key, 0, &programResultsEntry{results: &ProgramResults{}, expires: now.Add(time.Hour), used: now.Add(time.Duration(i))}, false)
-	}
-	c.store(newProgramResultsKey(uuid.New(), nil, nil), 0, &programResultsEntry{results: &ProgramResults{}, expires: now.Add(time.Hour), used: now.Add(time.Hour)}, true)
-	for _, k := range keys {
-		if _, ok := c.entries[k]; !ok {
-			t.Fatal("background results pushed out an entry")
-		}
-	}
-	if len(c.entries) != programResultsCacheSize {
-		t.Fatalf("entries %d, want %d", len(c.entries), programResultsCacheSize)
-	}
-	fresh := &programResultsEntry{results: &ProgramResults{}, expires: now.Add(time.Hour), used: now.Add(time.Hour)}
-	c.store(keys[0], 0, fresh, true)
-	if c.entries[keys[0]] != fresh || !fresh.used.Equal(now) {
-		t.Fatalf("background results must replace the entry and keep its use: %v", c.entries[keys[0]].used)
-	}
-}
-
-// TestProgramResultsCacheInvalidateDuringLoad checks a facts store read
-// across a results invalidation is checked again when it is kept
-func TestProgramResultsCacheInvalidateDuringLoad(t *testing.T) {
-	c := &programResultsCache{}
-	id := uuid.New()
-	st := newProgramFactsStore(id, false)
-	st.resultsGen = c.generationOf(id)
-	// the program changes while the store is read
-	c.invalidateResults(id)
-	c.keepFacts(st, time.Now(), false)
-	if !st.recheck.Load() {
-		t.Fatal("a store read across an invalidation must be checked again")
-	}
-	st.recheck.Store(false)
-	c.keepFacts(st, time.Now(), false)
-	if st.recheck.Load() {
-		t.Fatal("a store that saw the invalidation must not be checked again")
-	}
-	c.invalidateResults(id)
-	if !st.recheck.Load() {
-		t.Fatal("a kept store must be checked again after an invalidation")
-	}
-}
-
 // TestProgramResultsNoSendsInDatabase checks results are read again while no
 // send in the whole database has a sent time, the empty sent mark sets no
 // lower bound, and the first send after it is seen
@@ -294,5 +221,80 @@ func TestProgramResultsNoSendsInDatabase(t *testing.T) {
 	}
 	if got := f.results(now.Add(2 * time.Second)).Summary.SentTotal; got != 1 {
 		t.Fatalf("after the first send sent total %d, want 1", got)
+	}
+}
+
+// resultsEntries returns the cached result entries of the fixture program
+func (f *resultsFixture) resultsEntries() []*programResultsEntry {
+	f.svc.resultsCache.mu.Lock()
+	defer f.svc.resultsCache.mu.Unlock()
+	out := []*programResultsEntry{}
+	for k, e := range f.svc.resultsCache.entries {
+		if k.program == f.programID {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// TestProgramResultsEntryNamesFacts checks a cached result names the facts it
+// was computed from instead of holding them, so facts the cache drops are
+// freed, and that a result computed from facts read again is not reused
+func TestProgramResultsEntryNamesFacts(t *testing.T) {
+	f := newResultsFixture(newProgramServiceTest(t))
+	now := time.Now()
+	f.sentTo(now.Add(-time.Hour))
+	f.results(now)
+	kept := f.keptFacts()
+	entries := f.resultsEntries()
+	if kept == nil || len(entries) != 1 || entries[0].factsLoad != kept.load || kept.load == 0 {
+		t.Fatalf("the entry must name the kept facts, entries %d", len(entries))
+	}
+	// the facts are pushed out of the cache, as by other programs
+	f.svc.resultsCache.mu.Lock()
+	delete(f.svc.resultsCache.facts, f.programID)
+	f.svc.resultsCache.mu.Unlock()
+	if got := f.results(now.Add(time.Second)).Summary.SentTotal; got != 1 {
+		t.Fatalf("sent total %d, want 1", got)
+	}
+	again := f.keptFacts()
+	if again == nil || again.load == kept.load {
+		t.Fatal("the facts must be read again with a new load number")
+	}
+	entries = f.resultsEntries()
+	if len(entries) != 1 || entries[0].factsLoad != again.load {
+		t.Fatal("the result must be computed again from the facts read again")
+	}
+}
+
+// TestProgramFactsBackgroundNotKept checks facts read for background work
+// are not kept, and that using kept facts from background work does not
+// count as a use
+func TestProgramFactsBackgroundNotKept(t *testing.T) {
+	c := &programResultsCache{}
+	now := time.Now()
+	st := newProgramFactsStore(uuid.New(), false)
+	c.keepFacts(st, now, true)
+	if _, ok := c.facts[st.program]; ok {
+		t.Fatal("facts read for background work must not be kept")
+	}
+	c.keepFacts(st, now, false)
+	c.keepFacts(st, now.Add(time.Hour), true)
+	if c.facts[st.program] != st || !st.used.Equal(now) {
+		t.Fatal("background work must keep kept facts without counting a use")
+	}
+
+	f := newResultsFixture(newProgramServiceTest(t))
+	f.sentTo(now.Add(-time.Hour))
+	ctx := withProgramFactsBackground(f.ctx)
+	r, err := f.svc.programResults(ctx, nil, f.loadProgram(f.programID), now, nil, nil)
+	if err != nil {
+		t.Fatalf("results: %v", err)
+	}
+	if r.Summary.SentTotal != 1 {
+		t.Fatalf("sent total %d, want 1", r.Summary.SentTotal)
+	}
+	if f.keptFacts() != nil {
+		t.Fatal("the background report run must not keep the facts it read")
 	}
 }

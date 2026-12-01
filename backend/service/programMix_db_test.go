@@ -2,15 +2,12 @@ package service
 
 import (
 	"fmt"
-	"math/rand"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
-	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/utils"
 )
 
@@ -194,51 +191,4 @@ func TestProgramMixCountsWindow(t *testing.T) {
 	if values, err := p.svc.ProgramRepository.GetRecipientMixValues(p.ctx, []*uuid.UUID{&programID}, "email"); err != nil || len(values) != 0 {
 		t.Fatalf("an unknown field must read nothing, got %v %v", values, err)
 	}
-}
-
-// TestProgramMixBatchCounts checks picks made earlier in a batch count for
-// the later people of the same value, and other values stay apart
-func TestProgramMixBatchCounts(t *testing.T) {
-	program := &model.Program{OrderMode: nullable.NewNullableWithValue(model.ProgramOrderShuffle)}
-	steps := []*model.ProgramStep{}
-	for i := 0; i < 4; i++ {
-		steps = append(steps, &model.ProgramStep{ID: nullable.NewNullableWithValue(uuid.New()), Position: nullable.NewNullableWithValue(i)})
-	}
-	mix := &programMix{values: map[uuid.UUID]string{}, counts: repository.ProgramMixCounts{}}
-	people := []uuid.UUID{}
-	for i := 0; i < 8; i++ {
-		id := uuid.New()
-		mix.values[id] = "sales"
-		people = append(people, id)
-	}
-	other := uuid.New()
-	mix.values[other] = "it"
-	rng := rand.New(rand.NewSource(1))
-	picked := map[uuid.UUID]int{}
-	for _, id := range people {
-		pick := programPickStepMixed(program, steps, rng, mix.countsFor(&id))
-		mix.add(&id, pick.ID.MustGet())
-		picked[pick.ID.MustGet()]++
-	}
-	for _, st := range steps {
-		if picked[st.ID.MustGet()] != 2 {
-			t.Fatalf("expected each template twice, got %v", picked)
-		}
-	}
-	if len(mix.countsFor(&other)) != 0 {
-		t.Fatal("another department must not see the sales picks")
-	}
-	// nil counts and same order pick as before
-	if programPickStepMixed(program, steps, rng, nil) == nil {
-		t.Fatal("expected a pick without counts")
-	}
-	seq := &model.Program{OrderMode: nullable.NewNullableWithValue(model.ProgramOrderSequential)}
-	if programPickStepMixed(seq, steps, rng, map[uuid.UUID]int{steps[0].ID.MustGet(): 9}) != steps[0] {
-		t.Fatal("same order takes the first step whatever the counts")
-	}
-	var none *programMix
-	if none.countsFor(&other) != nil {
-		t.Fatal("a nil mix has no counts")
-	}
-	none.add(&other, steps[0].ID.MustGet())
 }

@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,5 +226,53 @@ func TestProgramReportStaleClaimGivenBack(t *testing.T) {
 	// the given back period can be claimed again
 	if ok, err := repo.ClaimReportPeriod(ctx, stale, &prev, &end); err != nil || !ok {
 		t.Fatalf("claim again: %v %v", ok, err)
+	}
+}
+
+// TestReportClaimConcurrent claims the same report period from many
+// connections at once: exactly one wins, on both engines
+func TestReportClaimConcurrent(t *testing.T) {
+	db := newWriteLockDB(t)
+	ctx := context.Background()
+	repo := &Program{DB: db}
+	id := ptrUUID()
+	if err := db.Create(&database.Program{ID: id, CreatedAt: ptrNow(), UpdatedAt: ptrNow(), Name: "p"}).Error; err != nil {
+		t.Fatalf("program: %v", err)
+	}
+	// a period end with nanoseconds, written and compared as a time.Time
+	prev := time.Date(2026, 1, 31, 23, 0, 0, 123456789, time.UTC)
+	if err := db.Model(&database.Program{}).Where("id = ?", id).UpdateColumn("report_last_period_end", prev).Error; err != nil {
+		t.Fatalf("prev: %v", err)
+	}
+	end := prev.AddDate(0, 1, 0)
+	const claimers = 8
+	var won atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < claimers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := repo.ClaimReportPeriod(ctx, id, &prev, &end)
+			if err != nil {
+				t.Errorf("claim: %v", err)
+			}
+			if ok {
+				won.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if won.Load() != 1 {
+		t.Fatalf("claims won %d, want 1", won.Load())
+	}
+	if err := repo.FinishReportClaim(ctx, id, &end); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	var row database.Program
+	if err := db.Where("id = ?", id).First(&row).Error; err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if row.ReportClaimedAt != nil {
+		t.Fatal("the claim was not finished: the end did not match as stored")
 	}
 }

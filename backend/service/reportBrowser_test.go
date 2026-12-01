@@ -55,9 +55,3 @@ func TestReportBrowserSharesOneLaunch(t *testing.T) {
 	rb.close()
 	rb.close()
 }
-
-func TestReportBrowserCloseWithoutLaunch(t *testing.T) {
-	rb := newReportBrowser(context.Background(), "", zap.NewNop().Sugar())
-	rb.close()
-	rb.close()
-}

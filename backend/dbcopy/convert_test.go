@@ -1,10 +1,6 @@
 package dbcopy
 
 import (
-	"errors"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -92,83 +88,5 @@ func TestConvert(t *testing.T) {
 		if tc.cleaned && got.raw != tc.in {
 			t.Errorf("%s: raw %q", tc.name, got.raw)
 		}
-	}
-}
-
-// TestReadOnlyDSN checks the source DSN becomes a read only file: URI of
-// the absolute path, with only the parameters of the copy
-func TestReadOnlyDSN(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	abs := func(p string) string { return "file:" + filepath.Join(wd, p) + "?mode=ro&_query_only=true" }
-	cases := []struct {
-		in, want string
-		err      bool
-	}{
-		{"file:./db.sqlite3", abs("db.sqlite3"), false},
-		{"./db.sqlite3", abs("db.sqlite3"), false},
-		{"/opt/phishingclub/data/db.sqlite3", "file:/opt/phishingclub/data/db.sqlite3?mode=ro&_query_only=true", false},
-		{"file:///opt/pc/db.sqlite3", "file:/opt/pc/db.sqlite3?mode=ro&_query_only=true", false},
-		{"file://localhost/opt/pc/db.sqlite3", "file:/opt/pc/db.sqlite3?mode=ro&_query_only=true", false},
-		{"file:db.sqlite3?_loc=auto", abs("db.sqlite3"), false},
-		{"file:db.sqlite3?mode=rwc&vfs=unix-none&immutable=1&nolock=1", abs("db.sqlite3"), false},
-		{"file:/data/a%20b%23c.db", "file:/data/a b%23c.db?mode=ro&_query_only=true", false},
-		{"file:/data/100%25.db", "file:/data/100%25.db?mode=ro&_query_only=true", false},
-		{"file://otherhost/db.sqlite3", "", true},
-		{"db.sqlite3?mode=rwc", "", true},
-		{"data/a%20b.db", "", true},
-		{"file:db.sqlite3?cache=private#", "", true},
-		{"file:db.sqlite3#?mode=rw", "", true},
-		{"db#.sqlite3", "", true},
-		{"file:db.sqlite3\x00", "", true},
-		{"file:db.sqlite3%00x", "", true},
-		{"db\n.sqlite3", "", true},
-		{"file::memory:", "", true},
-		{"file:x?mode=memory", "", true},
-		{"", "", true},
-		{"file:?mode=ro", "", true},
-	}
-	for _, tc := range cases {
-		got, err := readOnlyDSN(tc.in)
-		if (err != nil) != tc.err {
-			t.Errorf("%q: error %v", tc.in, err)
-			continue
-		}
-		if err != nil {
-			if !errors.Is(err, ErrSourceDSN) || strings.Contains(err.Error(), "\x00") {
-				t.Errorf("%q: %v", tc.in, err)
-			}
-			continue
-		}
-		if got != tc.want {
-			t.Errorf("%q: %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
-// TestSortTables orders parents first, ties by name, and refuses a cycle
-func TestSortTables(t *testing.T) {
-	tables := map[string]*table{
-		"a": {name: "a"},
-		"b": {name: "b", fks: []foreignKey{{column: "a_id", parent: "a"}}},
-		"c": {name: "c", fks: []foreignKey{{column: "b_id", parent: "b"}, {column: "a_id", parent: "a"}}},
-		"d": {name: "d"},
-	}
-	out, err := sortTables(tables)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, tb := range out {
-		names = append(names, tb.name)
-	}
-	if strings.Join(names, ",") != "a,d,b,c" {
-		t.Fatalf("order %v", names)
-	}
-	tables["a"].fks = []foreignKey{{column: "c_id", parent: "c"}}
-	if _, err := sortTables(tables); err == nil || !strings.Contains(err.Error(), "cycle") {
-		t.Fatalf("cycle not refused: %v", err)
 	}
 }

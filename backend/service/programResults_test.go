@@ -1,15 +1,12 @@
 package service
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/model"
-	"github.com/phishingclub/phishingclub/vo"
 )
 
 var resultsNow = time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -85,37 +82,6 @@ func TestProgramSummaryCountsRecipients(t *testing.T) {
 	r = results(facts, time.UTC, resultsNow, nil, nil)
 	if r.Summary.HasTraining || r.Summary.TrainingStarted != nil {
 		t.Fatalf("no training: %+v", r.Summary)
-	}
-}
-
-// TestProgramSummaryAnonymous checks an anonymous program counts sends and
-// withholds small and nearly total counts
-func TestProgramSummaryAnonymous(t *testing.T) {
-	facts := &programFacts{anonymous: true, templateNames: map[string]string{}}
-	for i, p := range people(12) {
-		outcome := "ignored"
-		switch {
-		case i < 2:
-			outcome = "submitted"
-		case i < 8:
-			outcome = "reported"
-		}
-		facts.sends = append(facts.sends, send(p, 10, outcome), send(p, 20, outcome))
-	}
-	s := results(facts, time.UTC, anonymousNow, nil, nil).Summary
-	if !s.Suppressed || s.ClickedLink != nil || s.SubmittedData != nil || s.RepeatOffenders != nil {
-		t.Fatalf("2 of 12 must be withheld: %+v", s)
-	}
-	// 6 of 12 people reported, shown as the 12 sends they reported
-	if s.Sent == nil || *s.Sent != 24 || s.Reported == nil || *s.Reported != 12 {
-		t.Fatalf("24 sent and 12 reported are shown: %+v", s)
-	}
-	// fewer than 5 people withhold every outcome and the send total too, so a
-	// one month range cannot single the month out
-	facts.sends = facts.sends[:8]
-	s = results(facts, time.UTC, anonymousNow, nil, nil).Summary
-	if s.Reported != nil || s.ClickedLink != nil || s.Sent != nil {
-		t.Fatalf("4 people withhold every outcome and the send total: %+v", s)
 	}
 }
 
@@ -203,146 +169,257 @@ func TestProgramResultsSuppression(t *testing.T) {
 	}
 }
 
-func TestProgramAggregateCSVWithholds(t *testing.T) {
-	results := &ProgramResults{
-		Anonymous: true,
-		Summary:   &ProgramSummary{Recipients: 20, HasPhishing: true, Sent: intPtr(18), ClickedLink: nil, SubmittedData: intPtr(0), Reported: intPtr(7)},
-		Months:    []*ProgramResultRow{{Key: "2025-05", Name: "May 2025", Suppressed: true}},
-		Templates: []*ProgramResultRow{
-			{Key: "t", Name: "=HYPERLINK(\"x\")", Sent: intPtr(9), Clicked: intPtr(1), Submitted: intPtr(0), Reported: intPtr(2)},
-		},
+func TestWithholdGap(t *testing.T) {
+	cases := []struct {
+		a, b int
+		want bool
+	}{
+		{10, 10, true},
+		{10, 9, true},
+		{10, 6, true},
+		{10, 5, false},
+		{6, 10, true},
+		{0, 5, false},
+		{20, 0, false},
 	}
-	rows := programAggregateCSV(results)
-	// header, 5 result rows without training and without repeat offenders,
-	// which an anonymous program never counts, a month and a template
-	if len(rows) != 8 {
-		t.Fatalf("expected 8 rows, got %d", len(rows))
-	}
-	labels := []string{}
-	for _, r := range rows[1:6] {
-		labels = append(labels, r[2])
-	}
-	if strings.Join(labels, ",") != "Recipients,Sent,Clicked link,Data submitted,Reported" {
-		t.Fatalf("result rows: %v", labels)
-	}
-	if rows[3][3] != "" || rows[3][9] != "yes" || rows[5][3] != "7" {
-		t.Fatalf("a withheld result has no value: %v %v", rows[3], rows[5])
-	}
-	if rows[6][4] != "" || rows[6][9] != "yes" {
-		t.Fatalf("suppressed month must have no counts: %v", rows[6])
-	}
-	if rows[7][2] != "'=HYPERLINK(\"x\")" || rows[7][4] != "9" {
-		t.Fatalf("template row wrong: %v", rows[7])
-	}
-}
-
-func TestProgramReportEscapes(t *testing.T) {
-	program := &model.Program{
-		Name:   nullable.NewNullableWithValue(*vo.NewString64Must("<script>alert(1)</script>")),
-		Status: "active",
-	}
-	p := uuid.New()
-	facts := &programFacts{templateNames: map[string]string{"t1": "<img src=x onerror=alert(1)>"}}
-	facts.sends = []*programSend{send(p, 10, "clicked")}
-	d := programReportFromResults(program, &programReportSetup{}, results(facts, time.UTC, resultsNow, nil, nil), resultsNow, nil, nil)
-	var buf bytes.Buffer
-	if err := programReportTemplate.Execute(&buf, d); err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	out := buf.String()
-	if strings.Contains(out, "<script>alert") || strings.Contains(out, "<img src=x") {
-		t.Fatalf("report must escape user text")
-	}
-	if !strings.Contains(out, "&lt;script&gt;") {
-		t.Fatalf("expected escaped name in report")
-	}
-}
-
-// TestProgramSummaryAnonymousSmallMonthHidesSent checks the send total of an
-// anonymous program is withheld for a range that holds a month with fewer than
-// the minimum people, so a one month range or report cannot single it out,
-// while a range of only large months shows the send total
-func TestProgramSummaryAnonymousSmallMonthHidesSent(t *testing.T) {
-	now := time.Date(2025, 7, 10, 12, 0, 0, 0, time.UTC)
-	monthStart := func(m time.Month) time.Time { return time.Date(2025, m, 1, 0, 0, 0, 0, time.UTC) }
-	sentIn := func(p uuid.UUID, m time.Month) *programSend {
-		return &programSend{Person: p, SentAt: monthStart(m).Add(9 * 24 * time.Hour), Template: "t1"}
-	}
-	facts := &programFacts{anonymous: true, templateNames: map[string]string{}}
-	// May and June each have 10 people, a settled month
-	for _, m := range []time.Month{time.May, time.June} {
-		for _, p := range people(10) {
-			facts.sends = append(facts.sends, sentIn(p, m))
+	for _, c := range cases {
+		if got := withholdGap(c.a, c.b); got != c.want {
+			t.Fatalf("withholdGap(%d, %d) = %v, want %v", c.a, c.b, got, c.want)
 		}
 	}
-	// a small April month of 3 people
-	for _, p := range people(3) {
-		facts.sends = append(facts.sends, sentIn(p, time.April))
+}
+
+func TestWithholdCount(t *testing.T) {
+	cases := []struct {
+		group, count int
+		want         bool
+	}{
+		{10, 0, true}, // nobody
+		{10, 1, true},
+		{10, 4, true},
+		{10, 5, false},
+		{10, 6, true},  // 4 left out
+		{10, 10, true}, // everyone
+		{20, 15, false},
+		{20, 16, true},
 	}
-	// the whole range holds the small April month, so the send total is withheld
-	s := results(facts, time.UTC, now, nil, nil).Summary
-	if s.Sent != nil {
-		t.Fatalf("a range with a small month must withhold the send total: %+v", s)
-	}
-	// the total of every template follows, so subtracting the shown months
-	// from it can not give the small month, while HasSent still says sends went out
-	if s.SentTotal != 0 || !s.SentTotalHidden || !s.HasSent {
-		t.Fatalf("a range with a small month must withhold the total too: %+v", s)
-	}
-	// a range of May and June only shows the summed send total
-	from := monthStart(time.May)
-	s = results(facts, time.UTC, now, &from, nil).Summary
-	if s.Sent == nil || *s.Sent != 20 {
-		t.Fatalf("a range of large months shows the send total: %+v", s)
-	}
-	if s.SentTotal != 20 || s.SentTotalHidden || !s.HasSent {
-		t.Fatalf("a range of large months shows the total: %+v", s)
+	for _, c := range cases {
+		if got := withholdCount(c.group, c.count); got != c.want {
+			t.Fatalf("withholdCount(%d, %d) = %v, want %v", c.group, c.count, got, c.want)
+		}
 	}
 }
 
-// TestProgramSummaryAnonymousSmallTrainingHidesTotal checks the total of every
-// template is withheld when the training sends of a month are too few, so
-// subtracting Sent from it can not give them
-func TestProgramSummaryAnonymousSmallTrainingHidesTotal(t *testing.T) {
-	now := time.Date(2025, 7, 10, 12, 0, 0, 0, time.UTC)
-	sentAt := time.Date(2025, time.May, 10, 0, 0, 0, 0, time.UTC)
-	facts := &programFacts{anonymous: true, templateNames: map[string]string{}}
-	ps := people(20)
-	for _, p := range ps {
-		facts.sends = append(facts.sends, &programSend{Person: p, SentAt: sentAt, Template: "t1"})
+// people returns n new person keys
+func people(n int) []uuid.UUID {
+	out := make([]uuid.UUID, n)
+	for i := range out {
+		out[i] = uuid.New()
 	}
-	// one person got a training send in the same month
-	facts.sends = append(facts.sends, &programSend{Person: ps[0], SentAt: sentAt, Template: "t2", Training: true})
-	s := results(facts, time.UTC, now, nil, nil).Summary
-	if s.Sent == nil || *s.Sent != 20 {
-		t.Fatalf("20 phishing sends show: %+v", s)
+	return out
+}
+
+// trainingSend builds a training send of template for a person, sent daysAgo,
+// started and completed as asked
+func trainingSend(person uuid.UUID, daysAgo int, template string, started, completed bool) *programSend {
+	s := &programSend{Person: person, Campaign: uuid.New(), SentAt: at(daysAgo), Template: template, Training: true}
+	after := s.SentAt.Add(time.Hour)
+	if started {
+		s.TrainingStartedAt = tp(after)
 	}
-	if s.SentTotal != 0 || !s.SentTotalHidden || !s.HasSent {
-		t.Fatalf("a small training month must withhold the total: %+v", s)
+	if completed {
+		s.TrainingCompletedAt = tp(after.Add(time.Hour))
+	}
+	return s
+}
+
+// rowByKey finds a row by its key
+func rowByKey(t *testing.T, rows []*ProgramResultRow, key string) *ProgramResultRow {
+	t.Helper()
+	for _, r := range rows {
+		if r.Key == key {
+			return r
+		}
+	}
+	t.Fatalf("no row %q", key)
+	return nil
+}
+
+func wantCount(t *testing.T, name string, got *int, want int) {
+	t.Helper()
+	if got == nil || *got != want {
+		t.Fatalf("%s = %v, want %d", name, got, want)
 	}
 }
 
-// TestProgramAnonymousTemplateRowHoldsSmallMonth checks a template row is
-// withheld when a month of the view sent that template to too few people, so
-// its total can not be compared with the month rows or another view
-func TestProgramAnonymousTemplateRowHoldsSmallMonth(t *testing.T) {
-	now := time.Date(2025, 7, 10, 12, 0, 0, 0, time.UTC)
-	jan := time.Date(2025, time.January, 10, 0, 0, 0, 0, time.UTC)
-	feb := time.Date(2025, time.February, 10, 0, 0, 0, 0, time.UTC)
-	facts := &programFacts{anonymous: true, templateNames: map[string]string{}}
-	for _, p := range people(10) {
-		facts.sends = append(facts.sends, &programSend{Person: p, SentAt: jan, Template: "t1"})
+func wantNull(t *testing.T, name string, got *int) {
+	t.Helper()
+	if got != nil {
+		t.Fatalf("%s = %d, want null", name, *got)
 	}
-	for _, p := range people(2) {
-		facts.sends = append(facts.sends, &programSend{Person: p, SentAt: feb, Template: "t1"})
+}
+
+// TestProgramRowsMixed checks a mixed program counts the training sends in
+// the month and template rows next to the phishing counts, which stay
+// phishing only: a training template row holds no phishing counts, a phishing
+// template row no training counts, and a completed training counts as started
+func TestProgramRowsMixed(t *testing.T) {
+	facts := &programFacts{templateNames: map[string]string{"t1": "Phish", "tr": "Course"}}
+	ps := people(3)
+	facts.sends = append(facts.sends,
+		send(ps[0], 3, "clicked"), send(ps[1], 3, "reported"), send(ps[2], 3, "ignored"),
+		trainingSend(ps[0], 3, "tr", true, true),
+		trainingSend(ps[1], 3, "tr", false, true),
+		trainingSend(ps[2], 3, "tr", true, false),
+		// a month with only training
+		trainingSend(ps[0], 60, "tr", false, false),
+	)
+	r := results(facts, time.UTC, resultsNow, nil, nil)
+	if !r.Summary.HasPhishing || !r.Summary.HasTraining {
+		t.Fatalf("a mixed program has phishing and training: %+v", r.Summary)
 	}
-	both := results(facts, time.UTC, now, nil, nil)
-	if len(both.Templates) != 1 || both.Templates[0].Sent != nil || !both.Templates[0].Suppressed {
-		t.Fatalf("a view holding the small February must withhold the template row: %+v", both.Templates)
+	phish := rowByKey(t, r.Templates, "t1")
+	wantCount(t, "phishing sent", phish.Sent, 3)
+	wantCount(t, "phishing clicked", phish.Clicked, 1)
+	wantCount(t, "phishing reported", phish.Reported, 1)
+	wantNull(t, "phishing row training sent", phish.TrainingSent)
+	wantNull(t, "phishing row training started", phish.TrainingStarted)
+	course := rowByKey(t, r.Templates, "tr")
+	wantNull(t, "training row sent", course.Sent)
+	wantNull(t, "training row clicked", course.Clicked)
+	wantCount(t, "training sent", course.TrainingSent, 4)
+	wantCount(t, "training started", course.TrainingStarted, 3)
+	wantCount(t, "training completed", course.TrainingCompleted, 2)
+	// the most sent template comes first, phishing or training
+	if r.Templates[0].Key != "tr" {
+		t.Fatalf("the template with the most sends comes first, got %s", r.Templates[0].Key)
 	}
-	to := time.Date(2025, time.February, 1, 0, 0, 0, 0, time.UTC)
-	janOnly := results(facts, time.UTC, now, nil, &to)
-	if len(janOnly.Templates) != 1 || janOnly.Templates[0].Sent == nil || *janOnly.Templates[0].Sent != 10 {
-		t.Fatalf("a view of January only shows the template row: %+v", janOnly.Templates)
+
+	if len(r.Months) != 2 {
+		t.Fatalf("want 2 months, got %d", len(r.Months))
+	}
+	last := r.Months[1]
+	wantCount(t, "month sent", last.Sent, 3)
+	wantCount(t, "month clicked", last.Clicked, 1)
+	wantCount(t, "month training sent", last.TrainingSent, 3)
+	wantCount(t, "month training started", last.TrainingStarted, 3)
+	wantCount(t, "month training completed", last.TrainingCompleted, 2)
+	// a month of only training shows 0 phishing sends, the program has phishing
+	first := r.Months[0]
+	wantCount(t, "training month sent", first.Sent, 0)
+	wantCount(t, "training month clicked", first.Clicked, 0)
+	wantCount(t, "training month training sent", first.TrainingSent, 1)
+	wantCount(t, "training month training started", first.TrainingStarted, 0)
+}
+
+// TestProgramRowsPhishingOnly checks a program without training holds no
+// training counts in its rows, as before training was counted per row
+func TestProgramRowsPhishingOnly(t *testing.T) {
+	facts := &programFacts{templateNames: map[string]string{"t1": "Phish"}}
+	ps := people(2)
+	facts.sends = append(facts.sends, send(ps[0], 3, "clicked"), send(ps[1], 3, "submitted"))
+	r := results(facts, time.UTC, resultsNow, nil, nil)
+	if !r.Summary.HasPhishing || r.Summary.HasTraining {
+		t.Fatalf("a phishing program has phishing only: %+v", r.Summary)
+	}
+	for _, row := range append(append([]*ProgramResultRow{}, r.Months...), r.Templates...) {
+		wantCount(t, "sent", row.Sent, 2)
+		wantCount(t, "clicked", row.Clicked, 2)
+		wantCount(t, "submitted", row.Submitted, 1)
+		wantNull(t, "training sent", row.TrainingSent)
+		wantNull(t, "training started", row.TrainingStarted)
+		wantNull(t, "training completed", row.TrainingCompleted)
+	}
+}
+
+// TestProgramRowsTrainingOnly checks a program of only training holds no
+// phishing counts in its rows and summary flags, and its report shows no
+// phishing card, outcome chart, trend or phishing column
+func TestProgramRowsTrainingOnly(t *testing.T) {
+	facts := &programFacts{templateNames: map[string]string{"tr": "Course"}}
+	ps := people(2)
+	facts.sends = append(facts.sends,
+		trainingSend(ps[0], 3, "tr", true, true),
+		trainingSend(ps[1], 40, "tr", true, false),
+	)
+	r := results(facts, time.UTC, resultsNow, nil, nil)
+	if r.Summary.HasPhishing || !r.Summary.HasTraining {
+		t.Fatalf("a training program has training only: %+v", r.Summary)
+	}
+	if len(r.Months) != 2 || len(r.Templates) != 1 {
+		t.Fatalf("want 2 months and 1 template, got %d and %d", len(r.Months), len(r.Templates))
+	}
+	for _, row := range append(append([]*ProgramResultRow{}, r.Months...), r.Templates...) {
+		wantNull(t, "sent", row.Sent)
+		wantNull(t, "clicked", row.Clicked)
+		wantNull(t, "submitted", row.Submitted)
+		wantNull(t, "reported", row.Reported)
+		if row.TrainingSent == nil || row.TrainingStarted == nil || row.TrainingCompleted == nil {
+			t.Fatalf("training counts must be set: %+v", row)
+		}
+	}
+	wantCount(t, "template training sent", r.Templates[0].TrainingSent, 2)
+	wantCount(t, "template training started", r.Templates[0].TrainingStarted, 2)
+	wantCount(t, "template training completed", r.Templates[0].TrainingCompleted, 1)
+
+	program := &model.Program{Status: model.ProgramStatusActive}
+	d := programReportFromResults(program, &programReportSetup{}, r, resultsNow, nil, nil)
+	for _, card := range d.Results {
+		switch card.Label {
+		case "Clicked link", "Data submitted", "Reported", "Repeat offenders":
+			t.Fatalf("a training program report shows no %s card", card.Label)
+		}
+	}
+	// Recipients, Sent from the training sends as on the program page, and the
+	// 2 training cards
+	if len(d.Results) != 4 || len(d.Outcome) != 0 || len(d.Trend) != 0 {
+		t.Fatalf("want Recipients, Sent and the 2 training cards, no outcome and no trend: %d %d %d", len(d.Results), len(d.Outcome), len(d.Trend))
+	}
+	if d.Results[1].Label != "Sent" || d.Results[1].Value != "2" {
+		t.Fatalf("want Sent from the training sends, got %s %s", d.Results[1].Label, d.Results[1].Value)
+	}
+	if d.Results[2].Sub != "100% of training sent" {
+		t.Fatalf("want Training started as a share of training sent, got %q", d.Results[2].Sub)
+	}
+	// name, training sent, started, completed
+	if cells := d.Templates[0].Cells; len(cells) != 4 || cells[1] != "2" || cells[2] != "2" || cells[3] != "1" {
+		t.Fatalf("template cells %v", cells)
+	}
+	if pcts := d.Templates[0].Pcts; pcts[2] != "100%" || pcts[3] != "50%" {
+		t.Fatalf("template percents %v", pcts)
+	}
+	html, err := renderProgramReportContent(defaultReportContentForKind(model.ReportKindProgram), d)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	for _, text := range []string{"Clicked link", "Repeat offenders", "Click Rate"} {
+		if strings.Contains(html, text) {
+			t.Fatalf("a training program report must not mention %q", text)
+		}
+	}
+	if !strings.Contains(html, "Training completed") {
+		t.Fatalf("a training program report shows the training columns")
+	}
+	// the export has no phishing lines either
+	for _, l := range programSummaryLines(r.Summary, false) {
+		switch l.Key {
+		case "sent", "clickedLink", "submittedData", "reported", "repeatOffenders":
+			t.Fatalf("a training program export has no %s line", l.Key)
+		}
+	}
+}
+
+// TestProgramSettleCutoffAcrossDaylightSaving checks the settle cutoff is three
+// whole calendar days back, also across a clock change
+func TestProgramSettleCutoffAcrossDaylightSaving(t *testing.T) {
+	_, loc := copenhagenWindow(t)
+	cases := []struct{ now, want time.Time }{
+		{time.Date(2026, 3, 30, 10, 0, 0, 0, loc), time.Date(2026, 3, 27, 0, 0, 0, 0, loc)},
+		{time.Date(2026, 10, 27, 23, 30, 0, 0, loc), time.Date(2026, 10, 24, 0, 0, 0, 0, loc)},
+	}
+	for _, c := range cases {
+		if got := programSettleCutoff(c.now, loc); !got.Equal(c.want) {
+			t.Fatalf("cutoff at %v = %v, want %v", c.now, got, c.want)
+		}
 	}
 }

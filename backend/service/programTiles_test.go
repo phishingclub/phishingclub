@@ -3,10 +3,10 @@ package service
 import (
 	"context"
 	"errors"
-	"github.com/google/uuid"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/errs"
 )
 
@@ -212,5 +212,25 @@ func TestProgramTilesAnonymousCompleted(t *testing.T) {
 	in.enrollment = programEnrollmentCounts{total: 9, stopped: 4, completed: 4, exited: 1}
 	if tl := tilesFor(facts, in, ProgramTimeRangeAll, true); tl.Recipients != 8 || tl.Completed != 0 || tl.Removed != 1 {
 		t.Fatalf("closed anonymous tiles %+v", tl)
+	}
+}
+
+// TestProgramTilesHasPhishing checks the tiles carry whether the program has
+// phishing from the steps or the sends
+func TestProgramTilesHasPhishing(t *testing.T) {
+	facts := &programFacts{templateNames: map[string]string{"tr": "Course"}}
+	facts.sends = append(facts.sends, trainingSend(uuid.New(), 3, "tr", true, false))
+	in := programResultsInput{loc: time.UTC, now: resultsNow, repeatMonths: 12}
+	period := programTilesPeriod{key: "all"}
+	all := buildProgramResults(facts, in).Summary
+	tiles := buildProgramTiles(facts, programResultsInput{loc: time.UTC, now: resultsNow, hasTraining: all.HasTraining, hasPhishing: all.HasPhishing}, period, false, all)
+	if tiles.HasPhishing || !tiles.HasTraining {
+		t.Fatalf("a training program has no phishing tiles: %+v", tiles)
+	}
+	wantCount(t, "training sent", tiles.TrainingSent, 1)
+	// a phishing step not sent yet still makes the program a phishing program
+	in.hasPhishing = true
+	if !buildProgramResults(facts, in).Summary.HasPhishing {
+		t.Fatalf("a phishing step sets HasPhishing")
 	}
 }

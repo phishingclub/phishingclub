@@ -211,3 +211,28 @@ func TestUpdateDroppedMemberInUse(t *testing.T) {
 		t.Fatal("member removed by a stopped update")
 	}
 }
+
+// TestUpdateDroppedMemberListReplaced checks that a bundle asset whose new
+// declaration no longer names the list of a dropped member does not count as
+// a loss of that member, so the member is removed without asking.
+func TestUpdateDroppedMemberListReplaced(t *testing.T) {
+	h, regID := newAssetMetaFixture(t)
+	h.globalList("Global", true, nil)
+	member := assetPackage("ns/m", "1.0.0",
+		"allowDenies:\n  - name: Member list\n    allowed: true\n    cidrs: \"10.0.0.0/8\"\n", nil)
+	v1 := assetPackage("ns/bundle", "1.0.0", "assets:\n  - path: a.js\n    allowDeny: [Member list]\n",
+		map[string]string{"a.js": "a()"}, "ns/m")
+	ip := h.install(regID, "ns/bundle", nil, fetchFrom(v1, member))
+
+	v2 := assetPackage("ns/bundle", "2.0.0", "assets:\n  - path: a.js\n    allowDeny: [Global]\n",
+		map[string]string{"a.js": "a()"})
+	if _, _, err := h.applyWith(ip, v2, fetchFrom(v2), nil); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if a, _ := h.assetAt("a.js"); strings.Join(a.lists, ",") != "Global" {
+		t.Fatalf("lists = %v", a.lists)
+	}
+	if h.isInstalled(regID, "ns/m") {
+		t.Fatal("dropped member not removed")
+	}
+}

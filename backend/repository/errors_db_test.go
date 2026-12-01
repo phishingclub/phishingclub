@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mattn/go-sqlite3"
+	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/testdb"
 	"gorm.io/gorm"
@@ -110,5 +111,33 @@ func TestIsRetryable(t *testing.T) {
 		if IsRetryable(err) {
 			t.Fatalf("want not retryable: %v", err)
 		}
+	}
+}
+
+// TestLureCodeInsertRace inserts the same lure code from two connections at
+// once: the second waits for the first and fails on the lure code index, the
+// error the schedule redraws a code on
+func TestLureCodeInsertRace(t *testing.T) {
+	testdb.SkipUnlessPostgres(t)
+	db := newWriteLockDB(t)
+	campaignID := ptrUUID()
+	if err := db.Create(&database.Campaign{ID: campaignID, CreatedAt: ptrNow(), UpdatedAt: ptrNow(), Name: "c"}).Error; err != nil {
+		t.Fatalf("campaign: %v", err)
+	}
+	code := "abc123"
+	send := func() *database.CampaignRecipient {
+		c := code
+		return &database.CampaignRecipient{ID: ptrUUID(), CreatedAt: ptrNow(), UpdatedAt: ptrNow(), CampaignID: campaignID, LureCode: &c}
+	}
+	err := whileHeld(t, db, func(tx *gorm.DB) error {
+		return tx.Create(send()).Error
+	}, func() error {
+		return db.Create(send()).Error
+	})
+	if !IsUniqueViolation(err, UniqueKey{SQLite: "campaign_recipients.lure_code", Postgres: "idx_campaign_recipients_lure_code"}) {
+		t.Fatalf("second insert: %v, want a lure code unique violation", err)
+	}
+	if n := countWhere(t, db, &database.CampaignRecipient{}, "lure_code", code); n != 1 {
+		t.Fatalf("rows with the code: %d", n)
 	}
 }

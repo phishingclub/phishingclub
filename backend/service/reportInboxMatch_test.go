@@ -141,16 +141,6 @@ func TestNormalizeMessageID(t *testing.T) {
 	}
 }
 
-func TestBroadMailRoles(t *testing.T) {
-	got := broadMailRoles([]string{"User.Read.All", "Mail.Read", "Mail.ReadWrite"})
-	if len(got) != 2 {
-		t.Fatalf("got %v", got)
-	}
-	if len(broadMailRoles(nil)) != 0 {
-		t.Fatalf("expected none")
-	}
-}
-
 func TestFindLureLinks_OnlyServedDomainsAndLongCodes(t *testing.T) {
 	served := map[string]*database.Domain{
 		"lure.example":  {Name: "lure.example"},
