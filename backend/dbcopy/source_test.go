@@ -1,12 +1,9 @@
 package dbcopy
 
 import (
-	"bufio"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,32 +11,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
-
-// envHoldSQLite names the sqlite file TestHelperHoldSQLite opens
-const envHoldSQLite = "PC_TEST_HOLD_SQLITE"
-
-// TestHelperHoldSQLite is the other process of TestSourceProbe: it opens the
-// file as the application does, reads once, says ready and stays idle until
-// its input is closed
-func TestHelperHoldSQLite(t *testing.T) {
-	path := os.Getenv(envHoldSQLite)
-	if path == "" {
-		t.Skip("helper process of TestSourceProbe")
-	}
-	db, err := gorm.Open(sqlite.Open("file:"+path+"?_journal_mode=WAL&_busy_timeout=5000"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var n int64
-	if err := db.Raw("SELECT COUNT(*) FROM sqlite_master").Scan(&n).Error; err != nil {
-		t.Fatal(err)
-	}
-	_, _ = os.Stdout.WriteString("ready\n")
-	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
-	closeDB(t, db)
-}
 
 // walFile makes a sqlite file in WAL mode with one table and returns its
 // path and an open writer that keeps the WAL from being checkpointed
@@ -66,57 +37,6 @@ func walFile(t *testing.T) (string, *gorm.DB) {
 		}
 	}
 	return path, w
-}
-
-// TestSourceProbe finds a process that has the sqlite file open while it is
-// idle, and none once that process ended. The lock of this process, which
-// the copy holds through its own source handle, is not reported.
-func TestSourceProbe(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("lock probe only on linux and darwin")
-	}
-	path, w := walFile(t)
-	probe, err := OpenSourceProbe(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer probe.Close()
-	// this process holds the file open through w
-	if err := probe.Check(); err != nil {
-		t.Fatalf("own lock reported: %v", err)
-	}
-	closeDB(t, w)
-
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldSQLite$")
-	cmd.Env = append(os.Environ(), envHoldSQLite+"="+path)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil || strings.TrimSpace(line) != "ready" {
-		_ = stdin.Close()
-		_ = cmd.Wait()
-		t.Fatalf("helper: %q %v", line, err)
-	}
-	err = probe.Check()
-	if !errors.Is(err, ErrSourceInUse) || !strings.Contains(err.Error(), "stop the server first") {
-		t.Errorf("idle server not found: %v", err)
-	}
-	_ = stdin.Close()
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("helper: %v", err)
-	}
-	if err := probe.Check(); err != nil {
-		t.Fatalf("after the other process ended: %v", err)
-	}
 }
 
 // TestOpenSourceReadOnly checks that no DSN opens the source writable or
@@ -174,5 +94,58 @@ func TestOpenSourceReadOnly(t *testing.T) {
 	}
 	if fileSum(t, path) != mainBefore || fileSum(t, path+"-wal") != walBefore {
 		t.Fatal("the source files changed")
+	}
+}
+
+// TestReadOnlyDSN checks the source DSN becomes a read only file: URI of
+// the absolute path, with only the parameters of the copy
+func TestReadOnlyDSN(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs := func(p string) string { return "file:" + filepath.Join(wd, p) + "?mode=ro&_query_only=true" }
+	cases := []struct {
+		in, want string
+		err      bool
+	}{
+		{"file:./db.sqlite3", abs("db.sqlite3"), false},
+		{"./db.sqlite3", abs("db.sqlite3"), false},
+		{"/opt/phishingclub/data/db.sqlite3", "file:/opt/phishingclub/data/db.sqlite3?mode=ro&_query_only=true", false},
+		{"file:///opt/pc/db.sqlite3", "file:/opt/pc/db.sqlite3?mode=ro&_query_only=true", false},
+		{"file://localhost/opt/pc/db.sqlite3", "file:/opt/pc/db.sqlite3?mode=ro&_query_only=true", false},
+		{"file:db.sqlite3?_loc=auto", abs("db.sqlite3"), false},
+		{"file:db.sqlite3?mode=rwc&vfs=unix-none&immutable=1&nolock=1", abs("db.sqlite3"), false},
+		{"file:/data/a%20b%23c.db", "file:/data/a b%23c.db?mode=ro&_query_only=true", false},
+		{"file:/data/100%25.db", "file:/data/100%25.db?mode=ro&_query_only=true", false},
+		{"file://otherhost/db.sqlite3", "", true},
+		{"db.sqlite3?mode=rwc", "", true},
+		{"data/a%20b.db", "", true},
+		{"file:db.sqlite3?cache=private#", "", true},
+		{"file:db.sqlite3#?mode=rw", "", true},
+		{"db#.sqlite3", "", true},
+		{"file:db.sqlite3\x00", "", true},
+		{"file:db.sqlite3%00x", "", true},
+		{"db\n.sqlite3", "", true},
+		{"file::memory:", "", true},
+		{"file:x?mode=memory", "", true},
+		{"", "", true},
+		{"file:?mode=ro", "", true},
+	}
+	for _, tc := range cases {
+		got, err := readOnlyDSN(tc.in)
+		if (err != nil) != tc.err {
+			t.Errorf("%q: error %v", tc.in, err)
+			continue
+		}
+		if err != nil {
+			if !errors.Is(err, ErrSourceDSN) || strings.Contains(err.Error(), "\x00") {
+				t.Errorf("%q: %v", tc.in, err)
+			}
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%q: %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

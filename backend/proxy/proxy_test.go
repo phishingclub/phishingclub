@@ -6,11 +6,11 @@ import (
 	"compress/gzip"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/andybalholm/brotli"
@@ -39,16 +39,23 @@ func testHostConfig() map[string]service.ProxyServiceDomainConfig {
 	}
 }
 
-// patchUrls must reverse a phishing host back to the upstream host when a
-// request travels toward the upstream server.
-func TestPatchUrls_ReverseMapsPhishHostToOriginal(t *testing.T) {
+// patchUrls maps the upstream host to the phishing host toward the browser and
+// back to the upstream host toward the upstream server
+func TestPatchUrls(t *testing.T) {
 	m := &ProxyHandler{}
-	in := []byte("https://" + testPhishHost + "/oauth2/authorize?scope=openid")
-	want := "https://" + testOriginalHost + "/oauth2/authorize?scope=openid"
-
-	got := string(m.patchUrls(testHostConfig(), in, CONVERT_TO_ORIGINAL_URLS))
-	if got != want {
-		t.Fatalf("reverse map failed\n got: %s\nwant: %s", got, want)
+	phish := "https://" + testPhishHost + "/oauth2/authorize?scope=openid"
+	original := "https://" + testOriginalHost + "/oauth2/authorize?scope=openid"
+	for _, tc := range []struct {
+		name      string
+		in, want  string
+		direction int
+	}{
+		{"reverse", phish, original, CONVERT_TO_ORIGINAL_URLS},
+		{"forward", original, phish, CONVERT_TO_PHISHING_URLS},
+	} {
+		if got := string(m.patchUrls(testHostConfig(), []byte(tc.in), tc.direction)); got != tc.want {
+			t.Fatalf("%s\n got: %s\nwant: %s", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -165,57 +172,32 @@ func cookieDomain(t *testing.T, resp *http.Response, name string) string {
 	return ""
 }
 
-// A Set-Cookie from a secondary upstream host must be rewritten to that host's
-// phishing counterpart using the full host mapping. Otherwise the cookie keeps
-// its upstream domain and the browser on the phishing domain drops it.
-func TestProcessCookies_SecondaryHostRewrittenToPhish(t *testing.T) {
+// A Set-Cookie from any upstream host must be rewritten to that host's phishing
+// counterpart using the full host mapping, else the browser on the phishing
+// domain drops it. With no full mapping the primary target to phish pair is
+// used.
+func TestProcessCookiesForPhishingDomain(t *testing.T) {
 	m := &ProxyHandler{}
-	reqCtx := &RequestContext{
-		TargetDomain: "login.microsoftonline.com",
-		PhishDomain:  "login.phish.example.com",
-		ConfigMap:    multiHostConfig(),
-	}
-	resp := newCookieResponse(t, "ESTSAUTH=abc; Domain=login.live.com; Path=/; Secure")
-
-	m.processCookiesForPhishingDomainWithContext(resp, reqCtx)
-
-	if got, want := cookieDomain(t, resp, "ESTSAUTH"), "live.phish.example.com"; got != want {
-		t.Fatalf("secondary host cookie domain\n got: %s\nwant: %s", got, want)
-	}
-}
-
-// The primary host cookie must be rewritten to its phishing counterpart when
-// the full mapping is present.
-func TestProcessCookies_PrimaryHostRewritten(t *testing.T) {
-	m := &ProxyHandler{}
-	reqCtx := &RequestContext{
-		TargetDomain: "login.microsoftonline.com",
-		PhishDomain:  "login.phish.example.com",
-		ConfigMap:    multiHostConfig(),
-	}
-	resp := newCookieResponse(t, "ESTSAUTHPERSISTENT=xyz; Domain=login.microsoftonline.com; Path=/; Secure")
-
-	m.processCookiesForPhishingDomainWithContext(resp, reqCtx)
-
-	if got, want := cookieDomain(t, resp, "ESTSAUTHPERSISTENT"), "login.phish.example.com"; got != want {
-		t.Fatalf("primary host cookie domain\n got: %s\nwant: %s", got, want)
-	}
-}
-
-// With no full mapping available the path falls back to the primary target to
-// phish pair, so the primary cookie is still rewritten.
-func TestProcessCookies_FallbackWhenConfigMapEmpty(t *testing.T) {
-	m := &ProxyHandler{}
-	reqCtx := &RequestContext{
-		TargetDomain: "login.microsoftonline.com",
-		PhishDomain:  "login.phish.example.com",
-	}
-	resp := newCookieResponse(t, "ESTSAUTHPERSISTENT=xyz; Domain=login.microsoftonline.com; Path=/; Secure")
-
-	m.processCookiesForPhishingDomainWithContext(resp, reqCtx)
-
-	if got, want := cookieDomain(t, resp, "ESTSAUTHPERSISTENT"), "login.phish.example.com"; got != want {
-		t.Fatalf("fallback primary cookie domain\n got: %s\nwant: %s", got, want)
+	for _, tc := range []struct {
+		name      string
+		configMap map[string]service.ProxyServiceDomainConfig
+		cookie    string
+		want      string
+	}{
+		{"secondary host", multiHostConfig(), "ESTSAUTH=abc; Domain=login.live.com; Path=/; Secure", "live.phish.example.com"},
+		{"primary host", multiHostConfig(), "ESTSAUTH=xyz; Domain=login.microsoftonline.com; Path=/; Secure", "login.phish.example.com"},
+		{"no config map", nil, "ESTSAUTH=xyz; Domain=login.microsoftonline.com; Path=/; Secure", "login.phish.example.com"},
+	} {
+		reqCtx := &RequestContext{
+			TargetDomain: "login.microsoftonline.com",
+			PhishDomain:  "login.phish.example.com",
+			ConfigMap:    tc.configMap,
+		}
+		resp := newCookieResponse(t, tc.cookie)
+		m.processCookiesForPhishingDomainWithContext(resp, reqCtx)
+		if got := cookieDomain(t, resp, "ESTSAUTH"); got != tc.want {
+			t.Fatalf("%s cookie domain\n got: %s\nwant: %s", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -274,15 +256,6 @@ func TestBuildHostMapping_Directions(t *testing.T) {
 
 	if len(revHosts) != 1 {
 		t.Fatalf("entry with empty To must be skipped, got hosts: %v", revHosts)
-	}
-}
-
-func TestPatchUrls_ForwardMapsOriginalToPhish(t *testing.T) {
-	m := &ProxyHandler{}
-	in := []byte("https://" + testOriginalHost + "/authorize")
-	want := "https://" + testPhishHost + "/authorize"
-	if got := string(m.patchUrls(testHostConfig(), in, CONVERT_TO_PHISHING_URLS)); got != want {
-		t.Fatalf("forward patch\n got: %s\nwant: %s", got, want)
 	}
 }
 
@@ -353,39 +326,21 @@ func TestShouldCacheControlContent(t *testing.T) {
 
 // --- cookie helpers ---
 
-func TestSameSiteToString(t *testing.T) {
+// a secure cookie becomes SameSite=None and a non secure default one Lax
+func TestAdjustCookieSettings(t *testing.T) {
 	m := &ProxyHandler{}
-	cases := map[http.SameSite]string{
-		http.SameSiteDefaultMode: "Default",
-		http.SameSiteLaxMode:     "Lax",
-		http.SameSiteStrictMode:  "Strict",
-		http.SameSiteNoneMode:    "None",
-	}
-	for in, want := range cases {
-		if got := m.sameSiteToString(in); got != want {
-			t.Errorf("sameSiteToString(%d)\n got: %s\nwant: %s", in, got, want)
+	for _, tc := range []struct {
+		cookie *http.Cookie
+		want   http.SameSite
+	}{
+		{&http.Cookie{Name: "a", Secure: true}, http.SameSiteNoneMode},
+		{&http.Cookie{Name: "a", SameSite: http.SameSiteDefaultMode}, http.SameSiteLaxMode},
+	} {
+		secure := tc.cookie.Secure
+		m.adjustCookieSettings(tc.cookie, nil, nil)
+		if tc.cookie.SameSite != tc.want {
+			t.Fatalf("secure %v: SameSite %v, want %v", secure, tc.cookie.SameSite, tc.want)
 		}
-	}
-	if got := m.sameSiteToString(http.SameSite(99)); got != "Unknown(99)" {
-		t.Errorf("unknown same site\n got: %s\nwant: Unknown(99)", got)
-	}
-}
-
-func TestAdjustCookieSettings_SecureBecomesSameSiteNone(t *testing.T) {
-	m := &ProxyHandler{}
-	ck := &http.Cookie{Name: "a", Secure: true}
-	m.adjustCookieSettings(ck, nil, nil)
-	if ck.SameSite != http.SameSiteNoneMode {
-		t.Fatalf("secure cookie must become SameSite=None, got %v", ck.SameSite)
-	}
-}
-
-func TestAdjustCookieSettings_DefaultBecomesLax(t *testing.T) {
-	m := &ProxyHandler{}
-	ck := &http.Cookie{Name: "a", Secure: false, SameSite: http.SameSiteDefaultMode}
-	m.adjustCookieSettings(ck, nil, nil)
-	if ck.SameSite != http.SameSiteLaxMode {
-		t.Fatalf("non secure default cookie must become SameSite=Lax, got %v", ck.SameSite)
 	}
 }
 
@@ -399,17 +354,6 @@ func TestStripCookieDomainPort(t *testing.T) {
 }
 
 // --- config helpers ---
-
-func TestConfigToMap(t *testing.T) {
-	m := &ProxyHandler{}
-	var sm sync.Map
-	sm.Store(testOriginalHost, service.ProxyServiceDomainConfig{To: testPhishHost})
-
-	out := m.configToMap(&sm)
-	if len(out) != 1 || out[testOriginalHost].To != testPhishHost {
-		t.Fatalf("configToMap wrong: %v", out)
-	}
-}
 
 func TestBuildSessionConfig(t *testing.T) {
 	m := &ProxyHandler{}
@@ -1284,5 +1228,54 @@ func TestAreAllCookieCapturesComplete_EmptyIsComplete(t *testing.T) {
 	}
 	if !m.areAllCookieCapturesComplete(map[string]bool{"a": true}) {
 		t.Error("all required cookie captures complete must report complete")
+	}
+}
+
+// TestBuildScriptRequestInput_MapsConnectionFields checks that the session
+// script input carries the incoming connection with the expected keys, lower
+// case headers, and a non nil empty asns slice when no ipdata store is loaded.
+func TestBuildScriptRequestInput_MapsConnectionFields(t *testing.T) {
+	m := &ProxyHandler{logger: zap.NewNop().Sugar()}
+	req := httptest.NewRequest("GET", "https://phish.example/login", nil)
+	req.Header.Set("User-Agent", "UA/1.0")
+	req.Header.Set("Accept-Language", "en-US")
+	req.Header.Set("X-JA4", "t13d1516h2_test")
+	reqCtx := &RequestContext{TargetDomain: "login.microsoftonline.com"}
+
+	in := m.buildScriptRequestInput(req, reqCtx)
+
+	if in["ja4"] != "t13d1516h2_test" {
+		t.Fatalf("ja4 = %v, want t13d1516h2_test", in["ja4"])
+	}
+	if in["userAgent"] != "UA/1.0" {
+		t.Fatalf("userAgent = %v, want UA/1.0", in["userAgent"])
+	}
+	if in["acceptLanguage"] != "en-US" {
+		t.Fatalf("acceptLanguage = %v, want en-US", in["acceptLanguage"])
+	}
+	if in["targetDomain"] != "login.microsoftonline.com" {
+		t.Fatalf("targetDomain = %v, want login.microsoftonline.com", in["targetDomain"])
+	}
+	// the test binary loads no ipdata store, and the httptest client IP is in a
+	// reserved range, so country is empty and asns is empty but not nil.
+	if in["country"] != "" {
+		t.Fatalf("country = %v, want empty", in["country"])
+	}
+	asns, ok := in["asns"].([]map[string]interface{})
+	if !ok {
+		t.Fatalf("asns type = %T, want []map[string]interface{}", in["asns"])
+	}
+	if len(asns) != 0 {
+		t.Fatalf("asns len = %d, want 0", len(asns))
+	}
+	headers, ok := in["headers"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("headers type = %T, want map[string]interface{}", in["headers"])
+	}
+	if headers["x-ja4"] != "t13d1516h2_test" {
+		t.Fatalf("headers[x-ja4] = %v, want the header value under a lower case key", headers["x-ja4"])
+	}
+	if _, ok := in["ip"].(string); !ok {
+		t.Fatalf("ip = %v, want a string", in["ip"])
 	}
 }

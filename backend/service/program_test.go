@@ -1,141 +1,122 @@
 package service
 
 import (
-	"math/rand"
+	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/model"
-	"github.com/phishingclub/phishingclub/vo"
+	"github.com/phishingclub/phishingclub/repository"
+	"go.uber.org/zap"
 )
 
-// windowProgram builds a program with a Monday only 09:00-17:00 delivery window.
-func windowProgram(t *testing.T) *model.Program {
-	t.Helper()
-	// weekday bitmask: monday = 2
-	return &model.Program{
-		ConstraintWeekDays:  nullable.NewNullableWithValue(*vo.NewCampaignWeekDaysMust(2)),
-		ConstraintStartTime: nullable.NewNullableWithValue(*vo.NewCampaignTimeConstraintMust("09:00")),
-		ConstraintEndTime:   nullable.NewNullableWithValue(*vo.NewCampaignTimeConstraintMust("17:00")),
+// TestProgramAnonymizeDates checks the anonymize dates of a create follow
+// the start and end, and an update checks them with the stored values
+func TestProgramAnonymizeDates(t *testing.T) {
+	start := time.Now().UTC().Add(time.Hour)
+	end := start.Add(24 * time.Hour)
+	at := func(t time.Time) *model.Program {
+		p := &model.Program{}
+		p.AnonymizeAt.Set(t)
+		return p
 	}
-}
-
-func TestNextWindowSlotNoWindow(t *testing.T) {
-	now := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
-	if got := programNextWindowSlot(&model.Program{}, now); !got.Equal(now) {
-		t.Fatalf("no window should return now, got %v", got)
+	data := func(t time.Time) *model.Program {
+		p := &model.Program{}
+		p.DataAnonymizeAt.Set(t)
+		return p
 	}
-}
-
-func TestNextWindowSlotBeforeWindowSameDay(t *testing.T) {
-	// 2024-01-01 is a Monday, 08:00 is before the 09:00 window opening
-	now := time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC)
-	want := time.Date(2024, 1, 1, 9, 0, 0, 0, time.UTC)
-	if got := programNextWindowSlot(windowProgram(t), now); !got.Equal(want) {
-		t.Fatalf("expected slot at %v, got %v", want, got)
+	cases := []struct {
+		name      string
+		p         *model.Program
+		anonymous bool
+		end       *time.Time
+		ok        bool
+	}{
+		{"anonymize needs an end", at(end), false, nil, false},
+		{"anonymize after the end", at(end.Add(time.Hour)), false, &end, true},
+		{"anonymize at the end", at(end), false, &end, true},
+		{"anonymize before the end", at(end.Add(-time.Hour)), false, &end, false},
+		{"anonymous takes no anonymize date", at(end.Add(time.Hour)), true, &end, false},
+		{"data without an end after the start", data(start.Add(time.Hour)), false, nil, true},
+		{"data before the start", data(start.Add(-time.Minute)), false, nil, false},
+		{"data before the end", data(end.Add(-time.Minute)), false, &end, false},
 	}
-}
-
-func TestNextWindowSlotAfterWindowSkipsToNextAllowedDay(t *testing.T) {
-	// Monday 18:00 is past the window, only Monday is allowed
-	now := time.Date(2024, 1, 1, 18, 0, 0, 0, time.UTC)
-	want := time.Date(2024, 1, 8, 9, 0, 0, 0, time.UTC)
-	if got := programNextWindowSlot(windowProgram(t), now); !got.Equal(want) {
-		t.Fatalf("expected next Monday slot at %v, got %v", want, got)
-	}
-}
-
-func TestNextWindowSlotWithinWindowIsNow(t *testing.T) {
-	now := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC)
-	if got := programNextWindowSlot(windowProgram(t), now); !got.Equal(now) {
-		t.Fatalf("within window should return now, got %v", got)
-	}
-}
-
-func TestWindowUsesProgramTimeZone(t *testing.T) {
-	p := windowProgram(t)
-	p.TimeZone = nullable.NewNullableWithValue("Europe/Copenhagen")
-	// Monday 07:30 UTC is 08:30 in Copenhagen (winter), before the 09:00 opening
-	now := time.Date(2024, 1, 1, 7, 30, 0, 0, time.UTC)
-	want := time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC)
-	if got := programNextWindowSlot(p, now); !got.Equal(want) {
-		t.Fatalf("expected 09:00 Copenhagen (%v), got %v", want, got)
-	}
-	// Sunday 23:30 UTC is already Monday 00:30 in Copenhagen
-	sunday := time.Date(2023, 12, 31, 23, 30, 0, 0, time.UTC)
-	if got := programNextWindowSlot(p, sunday); !got.Equal(want) {
-		t.Fatalf("weekday must be read in the program zone, got %v", got)
-	}
-}
-
-func TestPickSendTimeSpreadsInsideWindow(t *testing.T) {
-	p := windowProgram(t)
-	// a Monday only window and a one week spread leave exactly one 8 hour span
-	p.StepIntervalMinutes = nullable.NewNullableWithValue(7 * 24 * 60)
-	p.SpreadMinutes = nullable.NewNullableWithValue(7 * 24 * 60)
-	roundStart := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	rng := rand.New(rand.NewSource(1))
-	open := time.Date(2024, 1, 1, 9, 0, 0, 0, time.UTC)
-	close := time.Date(2024, 1, 1, 17, 0, 0, 0, time.UTC)
-	distinct := map[time.Time]bool{}
-	for i := 0; i < 200; i++ {
-		got := programPickSendTime(p, roundStart, roundStart, rng)
-		if got.Before(open) || !got.Before(close) {
-			t.Fatalf("send time %v outside the window", got)
+	for _, c := range cases {
+		err := c.p.ValidateAnonymizeDates(c.anonymous, &start, c.end)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: got %v", c.name, err)
 		}
-		distinct[got.Truncate(time.Hour)] = true
 	}
-	if len(distinct) < 6 {
-		t.Fatalf("send times are not spread over the window, %d distinct hours", len(distinct))
+	// an update keeps a stored end the date is checked against
+	existing := &model.Program{}
+	existing.EndAt.Set(end)
+	existing.StartAt.Set(start)
+	if err := validateAnonymizeDatesUpdate(at(end.Add(-time.Hour)), existing, false); err == nil {
+		t.Fatal("an update must check the date against the stored end")
 	}
-}
-
-func TestPickSendTimeWithoutSpreadIsNextSlot(t *testing.T) {
-	p := windowProgram(t)
-	now := time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC)
-	got := programPickSendTime(p, now, now, rand.New(rand.NewSource(1)))
-	if want := time.Date(2024, 1, 1, 9, 0, 0, 0, time.UTC); !got.Equal(want) {
-		t.Fatalf("no spread should use the next window opening %v, got %v", want, got)
+	if err := validateAnonymizeDatesUpdate(at(end.Add(time.Hour)), existing, false); err != nil {
+		t.Fatalf("a date after the stored end is fine: %v", err)
 	}
 }
 
-func TestNextRoundStartAfterLongPauseStartsNow(t *testing.T) {
-	p := &model.Program{
-		StepIntervalMinutes: nullable.NewNullableWithValue(60),
-		SpreadMinutes:       nullable.NewNullableWithValue(30),
-	}
-	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	if got := programNextRoundStart(p, start, start.Add(10*time.Minute)); !got.Equal(start.Add(time.Hour)) {
-		t.Fatalf("next round should start one interval later, got %v", got)
-	}
-	late := start.Add(48 * time.Hour)
-	if got := programNextRoundStart(p, start, late); !got.Equal(late) {
-		t.Fatalf("an overdue round should start now, got %v", got)
-	}
-}
+func TestApplyStartRequest(t *testing.T) {
+	now := time.Date(2024, 1, 8, 9, 0, 0, 0, time.UTC)
+	yes, no := true, false
+	future := now.Add(48 * time.Hour)
+	past := now.Add(-48 * time.Hour)
 
-func TestPickStepOrder(t *testing.T) {
-	mk := func(pos int) *model.ProgramStep {
-		return &model.ProgramStep{Position: nullable.NewNullableWithValue(pos)}
+	// create without a start starts now
+	p := &model.Program{}
+	applyStartRequest(p, nil, now)
+	if got := p.StartAtTime(); got == nil || !got.Equal(now) {
+		t.Fatalf("create without start: %v", got)
 	}
-	steps := []*model.ProgramStep{mk(2), mk(0), mk(1)}
-	seq := &model.Program{OrderMode: nullable.NewNullableWithValue(model.ProgramOrderSequential)}
-	if got := programPickStep(seq, steps, nil); got != steps[1] {
-		t.Fatalf("sequential should take the lowest position")
+	// create as draft has no start, also with a time given
+	p = &model.Program{Draft: &yes, StartAt: nullable.NewNullableWithValue(future)}
+	applyStartRequest(p, nil, now)
+	if !p.StartAt.IsSpecified() || !p.StartAt.IsNull() {
+		t.Fatal("draft must store a null start")
 	}
-	shuffle := &model.Program{OrderMode: nullable.NewNullableWithValue(model.ProgramOrderShuffle)}
-	rng := rand.New(rand.NewSource(7))
-	seen := map[*model.ProgramStep]bool{}
-	for i := 0; i < 50; i++ {
-		seen[programPickStep(shuffle, steps, rng)] = true
+	// a future start is kept, a past one is now
+	p = &model.Program{StartAt: nullable.NewNullableWithValue(future)}
+	applyStartRequest(p, nil, now)
+	if !p.StartAtTime().Equal(future) {
+		t.Fatal("future start changed")
 	}
-	if len(seen) != 3 {
-		t.Fatalf("shuffle should reach every step, got %d", len(seen))
+	p = &model.Program{StartAt: nullable.NewNullableWithValue(past)}
+	applyStartRequest(p, nil, now)
+	if !p.StartAtTime().Equal(now) {
+		t.Fatal("past start should be now")
 	}
-	if programPickStep(shuffle, nil, rng) != nil {
-		t.Fatalf("no candidates should give nil")
+	// update of a started program never changes the start
+	started := now.Add(-time.Hour)
+	existing := &model.Program{StartedAt: &started}
+	p = &model.Program{Draft: &yes}
+	applyStartRequest(p, existing, now)
+	if p.StartAt.IsSpecified() {
+		t.Fatal("started program start must not change")
+	}
+	// update of a draft without start fields leaves it alone
+	draftProgram := &model.Program{}
+	p = &model.Program{}
+	applyStartRequest(p, draftProgram, now)
+	if p.StartAt.IsSpecified() {
+		t.Fatal("update without start fields must not change the start")
+	}
+	// update with draft false starts now
+	p = &model.Program{Draft: &no}
+	applyStartRequest(p, draftProgram, now)
+	if got := p.StartAtTime(); got == nil || !got.Equal(now) {
+		t.Fatal("draft false should start now")
+	}
+	// update with an explicit null start makes it a draft again
+	p = &model.Program{StartAt: nullable.NewNullNullable[time.Time]()}
+	applyStartRequest(p, draftProgram, now)
+	if !p.StartAt.IsSpecified() || !p.StartAt.IsNull() {
+		t.Fatal("null start should make a draft")
 	}
 }
 
@@ -155,5 +136,99 @@ func TestSameScope(t *testing.T) {
 	}
 	if sameScope(nil, ownedByA) {
 		t.Fatalf("a company resource must not be usable by a global program")
+	}
+}
+
+// TestValidateEndAtUpdate checks the end of an update against the start the
+// program will have and only asks a new end to be in the future
+func TestValidateEndAtUpdate(t *testing.T) {
+	now := time.Now().UTC()
+	started := now.Add(-30 * 24 * time.Hour)
+	existing := &model.Program{
+		StartAt: nullable.NewNullableWithValue(started),
+		EndAt:   nullable.NewNullableWithValue(now.Add(-time.Minute)),
+	}
+	// an edit that leaves a passed end alone is allowed
+	if changed, err := validateEndAtUpdate(&model.Program{}, existing, now); err != nil || changed {
+		t.Fatalf("unchanged end: changed=%v err=%v", changed, err)
+	}
+	// a new end in the past is refused
+	incoming := &model.Program{EndAt: nullable.NewNullableWithValue(now.Add(-time.Hour))}
+	if _, err := validateEndAtUpdate(incoming, existing, now); err == nil || !strings.Contains(err.Error(), "in the future") {
+		t.Fatalf("expected a past end refused, got %v", err)
+	}
+	// a new end in the future is a change
+	incoming = &model.Program{EndAt: nullable.NewNullableWithValue(now.AddDate(1, 0, 0))}
+	if changed, err := validateEndAtUpdate(incoming, existing, now); err != nil || !changed {
+		t.Fatalf("future end: changed=%v err=%v", changed, err)
+	}
+	// clearing the end is allowed and is not a new end
+	incoming = &model.Program{EndAt: nullable.NewNullNullable[time.Time]()}
+	if changed, err := validateEndAtUpdate(incoming, existing, now); err != nil || changed {
+		t.Fatalf("cleared end: changed=%v err=%v", changed, err)
+	}
+	// a scheduled program moved to start after its end is refused
+	scheduled := &model.Program{
+		StartAt: nullable.NewNullableWithValue(now.Add(24 * time.Hour)),
+		EndAt:   nullable.NewNullableWithValue(now.Add(48 * time.Hour)),
+	}
+	incoming = &model.Program{StartAt: nullable.NewNullableWithValue(now.Add(72 * time.Hour))}
+	if _, err := validateEndAtUpdate(incoming, scheduled, now); err == nil || !strings.Contains(err.Error(), "after the start") {
+		t.Fatalf("expected a start after the end refused, got %v", err)
+	}
+}
+
+func TestCtxMutexHonoursContext(t *testing.T) {
+	var m ctxMutex
+	m.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := m.LockContext(ctx); err == nil {
+		t.Fatal("a held lock must give up when the context ends")
+	}
+	m.Unlock()
+	if err := m.LockContext(context.Background()); err != nil {
+		t.Fatalf("a free lock must be taken: %v", err)
+	}
+	m.Unlock()
+}
+
+// callPanics runs fn and reports whether it panicked
+func callPanics(fn func()) (panicked bool) {
+	defer func() {
+		if recover() != nil {
+			panicked = true
+		}
+	}()
+	fn()
+	return false
+}
+
+// TestLifecycleLockReleasedOnPanic checks a panic while the lifecycle lock is
+// held never leaves it held
+func TestLifecycleLockReleasedOnPanic(t *testing.T) {
+	s := &Program{Common: Common{Logger: zap.NewNop().Sugar()}}
+	if !callPanics(func() {
+		_ = s.withLifecycleLock(context.Background(), func() error { panic("in the locked part") })
+	}) {
+		t.Fatalf("expected the hook to panic")
+	}
+	if !lockIsFree(s) {
+		t.Fatalf("a panic in withLifecycleLock left the lock held")
+	}
+	// a repository without a database panics on its first read, inside the
+	// locked part of an advance batch and in a tick
+	s.ProgramRepository = &repository.Program{}
+	if !callPanics(func() { _, _ = s.advanceDueBatch(context.Background(), nil, time.Now()) }) {
+		t.Fatalf("expected the advance batch to panic")
+	}
+	if !lockIsFree(s) {
+		t.Fatalf("a panic in the advance batch left the lock held")
+	}
+	if !callPanics(func() { _ = s.Tick(context.Background(), authorizedSession(t)) }) {
+		t.Fatalf("expected the tick to panic")
+	}
+	if !lockIsFree(s) {
+		t.Fatalf("a panic in the tick left the lock held")
 	}
 }

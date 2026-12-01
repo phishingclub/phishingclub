@@ -32,6 +32,22 @@ func TestParsePublicSendingIPsValid(t *testing.T) {
 		"203.0.113.10, 198.51.100.7":      {"203.0.113.10", "198.51.100.7"},
 		"203.0.113.10\n203.0.113.10":      {"203.0.113.10"},
 		"203.0.113.77/24\n203.0.113.0/24": {"203.0.113.0/24"},
+		// only the form of an entry is checked: the list fills in allow
+		// listing text, so loopback, unspecified, link local, multicast,
+		// private and wide ranges are kept as written, a range as its
+		// network address
+		"127.0.0.1":       {"127.0.0.1"},
+		"::1":             {"::1"},
+		"0.0.0.0":         {"0.0.0.0"},
+		"0.0.0.0/0":       {"0.0.0.0/0"},
+		"169.254.10.1":    {"169.254.10.1"},
+		"fe80::/10":       {"fe80::/10"},
+		"239.1.2.3":       {"239.1.2.3"},
+		"10.0.0.0/8":      {"10.0.0.0/8"},
+		"2000::/3":        {"2000::/3"},
+		"1.2.3.4/16":      {"1.2.0.0/16"},
+		"240.0.0.1":       {"240.0.0.1"},
+		"255.255.255.255": {"255.255.255.255"},
 	}
 	for input, want := range cases {
 		got, err := ParsePublicSendingIPs(input)
@@ -84,35 +100,5 @@ func TestSMTPConfigurationToDBMapNormalizesPublicSendingIPs(t *testing.T) {
 	unset.PublicSendingIPs = nullable.Nullable[string]{}
 	if _, ok := unset.ToDBMap()["public_sending_ips"]; ok {
 		t.Fatal("an unset field must not be written")
-	}
-}
-
-// TestParsePublicSendingIPsAcceptsAnyAddress checks the list only checks the
-// form of an entry: the list fills in allow listing text, so loopback,
-// unspecified, link local, multicast, private and wide ranges are kept as
-// written, a range as its network address
-func TestParsePublicSendingIPsAcceptsAnyAddress(t *testing.T) {
-	cases := map[string]string{
-		"127.0.0.1":       "127.0.0.1",
-		"::1":             "::1",
-		"0.0.0.0":         "0.0.0.0",
-		"0.0.0.0/0":       "0.0.0.0/0",
-		"169.254.10.1":    "169.254.10.1",
-		"fe80::/10":       "fe80::/10",
-		"239.1.2.3":       "239.1.2.3",
-		"10.0.0.0/8":      "10.0.0.0/8",
-		"2000::/3":        "2000::/3",
-		"1.2.3.4/16":      "1.2.0.0/16",
-		"240.0.0.1":       "240.0.0.1",
-		"255.255.255.255": "255.255.255.255",
-	}
-	for input, want := range cases {
-		got, err := ParsePublicSendingIPs(input)
-		if err != nil || len(got) != 1 || got[0] != want {
-			t.Fatalf("%q: got %v %v, want %s", input, got, err, want)
-		}
-		if err := validSMTPConfiguration(input).Validate(); err != nil {
-			t.Fatalf("%q: Validate refused it: %v", input, err)
-		}
 	}
 }

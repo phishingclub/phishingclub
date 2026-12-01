@@ -2,15 +2,116 @@ package repository
 
 import (
 	"context"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
+
+// TestProgramSentRowsReadStoredTime checks the sent and event times read as
+// text give the stored instant in both stored forms
+func TestProgramSentRowsReadStoredTime(t *testing.T) {
+	db := newProgramTestDB(t)
+	ctx := context.Background()
+	repo := &Program{DB: db}
+	programID := createProgram(t, db, "p", nil)
+	campaign := ptrUUID()
+	createHiddenCampaign(t, db, campaign, programID)
+	at := time.Date(2026, 3, 4, 5, 6, 7, 891000000, time.UTC)
+	a := addCampaignRecipient(t, db, campaign, ptrUUID(), nil, true)
+	b := addCampaignRecipient(t, db, campaign, ptrUUID(), nil, true)
+	// one row in the form of the driver, one as RFC 3339 text
+	db.Model(&database.CampaignRecipient{}).Where("id = ?", a).Update("sent_at", at)
+	db.Model(&database.CampaignRecipient{}).Where("id = ?", b).Update("sent_at", at.Format(time.RFC3339Nano))
+	rows, err := repo.GetSentRows(ctx, programID, nil)
+	if err != nil {
+		t.Fatalf("sent rows: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows %d, want 2", len(rows))
+	}
+	for _, r := range rows {
+		if !r.SentAt.Equal(at) {
+			t.Fatalf("sent at %v, want %v", r.SentAt, at)
+		}
+	}
+}
+
+// planLogger keeps the last statement run
+type planLogger struct {
+	logger.Interface
+	sql *string
+}
+
+func (l planLogger) Trace(_ context.Context, _ time.Time, fc func() (string, int64), _ error) {
+	*l.sql, _ = fc()
+}
+
+// TestCountSentRowsCoveringIndex checks the sent row count of a program reads
+// the partial index. Its predicates are implied by the index, so SQLite does
+// not test them and never seeks the table rows.
+func TestCountSentRowsCoveringIndex(t *testing.T) {
+	testdb.SkipUnlessSQLite(t, "reads the sqlite query plan")
+	db := newProgramTestDB(t)
+	if err := (database.CampaignRecipient{}).Migrate(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	ctx := context.Background()
+	programID := createProgram(t, db, "p", nil)
+	campaign := ptrUUID()
+	createHiddenCampaign(t, db, campaign, programID)
+	addCampaignRecipient(t, db, campaign, ptrUUID(), nil, true)
+	addCampaignRecipient(t, db, campaign, nil, ptrUUID(), true)
+	addCampaignRecipient(t, db, campaign, ptrUUID(), nil, false)
+	var stmt string
+	traced := db.Session(&gorm.Session{Logger: planLogger{Interface: logger.Default.LogMode(logger.Silent), sql: &stmt}})
+	count, err := (&Program{DB: traced}).CountSentRows(ctx, programID)
+	if err != nil || count != 2 {
+		t.Fatalf("count %d %v, want 2", count, err)
+	}
+	var plan []struct {
+		ID, Parent, Notused int
+		Detail              string
+	}
+	if err := db.Raw("EXPLAIN QUERY PLAN " + stmt).Scan(&plan).Error; err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	details := []string{}
+	for _, p := range plan {
+		details = append(details, p.Detail)
+	}
+	joined := strings.Join(details, " | ")
+	if !strings.Contains(joined, "campaign_recipients USING INDEX idx_campaign_recipients_campaign_sent_at") && !strings.Contains(joined, "campaign_recipients USING COVERING INDEX idx_campaign_recipients_campaign_sent_at") {
+		t.Fatalf("the count must read the partial index, plan: %s", joined)
+	}
+}
+
+// explainPlan returns the plan details of a statement joined in one line
+func explainPlan(t *testing.T, db *gorm.DB, stmt string) string {
+	t.Helper()
+	testdb.SkipUnlessSQLite(t, "reads the sqlite query plan")
+	var plan []struct {
+		ID, Parent, Notused int
+		Detail              string
+	}
+	if err := db.Raw("EXPLAIN QUERY PLAN " + stmt).Scan(&plan).Error; err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	details := []string{}
+	for _, p := range plan {
+		details = append(details, p.Detail)
+	}
+	return strings.Join(details, " | ")
+}
 
 // TestProgramResultReads checks the result reads stay inside one program, find
 // the latest send by recipient or pseudonym and page the people table
@@ -114,5 +215,104 @@ func TestProgramResultReads(t *testing.T) {
 	enrollments, err := repo.GetEnrollmentsByRecipientID(ctx, alice)
 	if err != nil || len(enrollments) != 1 {
 		t.Fatalf("expected one enrollment for alice, got %d (%v)", len(enrollments), err)
+	}
+}
+
+// TestEventMarkLockTimeout checks a mark read that waits on an open event
+// insert gives up after the lock timeout with the mark read before, that the
+// reads which come meanwhile share one wait, and that the next read after the
+// commit sees the event
+func TestEventMarkLockTimeout(t *testing.T) {
+	testdb.SkipUnlessPostgres(t)
+	db := newProgramTestDB(t)
+	ctx := context.Background()
+	r := &Program{DB: db}
+	camp, eventID := ptrUUID(), ptrUUID()
+	addEvents(t, db, camp, eventID, 3)
+	before, err := r.LatestCampaignEventRowID(ctx)
+	if err != nil || before <= 0 {
+		t.Fatalf("first mark %d: %v", before, err)
+	}
+
+	tx := db.Begin()
+	committed := false
+	defer func() {
+		if !committed {
+			tx.Rollback()
+		}
+	}()
+	if err := tx.Create(&database.CampaignEvent{
+		ID: ptrUUID(), CreatedAt: ptrNow(), UpdatedAt: ptrNow(),
+		CampaignID: camp, RecipientID: ptrUUID(), EventID: eventID,
+	}).Error; err != nil {
+		t.Fatalf("open insert: %v", err)
+	}
+
+	const readers = 4
+	marks := make([]int64, readers)
+	errs := make([]error, readers)
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := 0; i < readers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			marks[i], errs[i] = r.LatestCampaignEventRowID(ctx)
+		}(i)
+	}
+	waitForLockWaiters(t, db, 1)
+	time.Sleep(300 * time.Millisecond)
+	var waiting int
+	if err := db.Raw(`SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+		WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`).Scan(&waiting).Error; err != nil {
+		t.Fatalf("advisory waiters: %v", err)
+	}
+	if waiting != 1 {
+		t.Fatalf("%d mark reads wait for the lock, want one shared read", waiting)
+	}
+	wg.Wait()
+	took := time.Since(start)
+	for i := 0; i < readers; i++ {
+		if errs[i] != nil {
+			t.Fatalf("read %d: %v", i, errs[i])
+		}
+		if marks[i] != before {
+			t.Fatalf("read %d gave %d, want the mark read before %d", i, marks[i], before)
+		}
+	}
+	if took > 6*time.Second {
+		t.Fatalf("the reads took %v, the lock timeout must end them", took)
+	}
+
+	// an event insert does not wait behind a read that gave up
+	if err := db.Create(&database.CampaignEvent{
+		ID: ptrUUID(), CreatedAt: ptrNow(), UpdatedAt: ptrNow(),
+		CampaignID: camp, RecipientID: ptrUUID(), EventID: eventID,
+	}).Error; err != nil {
+		t.Fatalf("insert after the timeout: %v", err)
+	}
+	if err := tx.Commit().Error; err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	committed = true
+	after, err := r.LatestCampaignEventRowID(ctx)
+	if err != nil {
+		t.Fatalf("mark after commit: %v", err)
+	}
+	var max int64
+	if err := db.Raw("SELECT MAX(seq) FROM campaign_events").Scan(&max).Error; err != nil {
+		t.Fatalf("max: %v", err)
+	}
+	if after != max {
+		t.Fatalf("mark after commit %d, want %d", after, max)
+	}
+
+	// a repository bound to a transaction may not read the mark
+	err = db.Transaction(func(tx *gorm.DB) error {
+		_, err := (&Program{DB: tx}).LatestCampaignEventRowID(ctx)
+		return err
+	})
+	if err == nil {
+		t.Fatal("a mark read inside a transaction must be refused")
 	}
 }

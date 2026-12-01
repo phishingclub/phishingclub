@@ -12,6 +12,7 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/utils"
+	"gorm.io/gorm"
 )
 
 // reportedRows turns plain records into reported CSV rows, the first record
@@ -340,5 +341,128 @@ func TestProcessReportedCSVDatedRowRules(t *testing.T) {
 	}
 	if count(campaignB, carol) != 0 {
 		t.Fatal("a report on the same day must not land on a second send")
+	}
+}
+
+// TestProcessReportedCSVClosedProgram checks a report after the close of a
+// program is recorded at the close, so it is listed with the program events
+func TestProcessReportedCSVClosedProgram(t *testing.T) {
+	p := newProgramServiceTest(t)
+	programID := p.program(model.ProgramLoopComplete)
+	step := p.step(programID, 0, true)
+	campaign := p.stepCampaign(programID, step, 0)
+	alice := p.recipient("alice@example.com")
+	bob := p.recipient("bob@example.com")
+	p.enroll(programID, alice, 0)
+	p.enroll(programID, bob, 0)
+	sentAt := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC)
+	closedAt := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	for _, r := range []uuid.UUID{alice, bob} {
+		id := p.send(campaign, r, true)
+		p.db.Model(&database.CampaignRecipient{}).Where("id = ?", id).Update("sent_at", utils.RFC3339UTC(sentAt))
+	}
+	p.setProgram(programID, map[string]any{"closed_at": closedAt})
+	header, rows := reportedRows([][]string{
+		{"email", "reported"},
+		{"alice@example.com", "2026-03-01 10:00:00"}, // after the close
+		{"bob@example.com", "2026-01-20 10:00:00"},   // before the close
+	})
+	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil)
+	if err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if out.Processed != 2 {
+		t.Fatalf("got %+v", out)
+	}
+	reported := cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_REPORTED]
+	for r, want := range map[uuid.UUID]time.Time{alice: closedAt, bob: time.Date(2026, 1, 20, 10, 0, 0, 0, time.UTC)} {
+		var e database.CampaignEvent
+		if err := p.db.Where("event_id = ? AND recipient_id = ?", reported, r).First(&e).Error; err != nil {
+			t.Fatalf("report: %v", err)
+		}
+		if !e.CreatedAt.Equal(want) {
+			t.Fatalf("report at %v, want %v", e.CreatedAt, want)
+		}
+	}
+}
+
+// TestProgramReportedImportHoldsAnonymizeClaim checks a reported CSV import
+// holds the anonymize claim of the program while it writes, is refused while
+// an anonymize runs, and that an anonymize waits for the import
+func TestProgramReportedImportHoldsAnonymizeClaim(t *testing.T) {
+	f := newAnonymizeFixture(t)
+	session := authorizedSession(t)
+	header, rows := reportedRows([][]string{{"email"}, {"carol@example.com"}})
+	// an anonymize runs: the import is refused and writes nothing
+	if !f.svc.claimAnonymizing(f.programID) {
+		t.Fatal("claim")
+	}
+	_, err := f.svc.ProcessReportedCSV(f.ctx, session, &f.programID, header, rows, 0, -1, nil)
+	var v errs.ValidationError
+	if !errors.As(err, &v) || v.Err != errProgramAnonymizing {
+		t.Fatalf("an import during an anonymize must be refused, got %v", err)
+	}
+	reported := func() int64 {
+		var n int64
+		f.db.Model(&database.CampaignEvent{}).
+			Where("event_id = ?", cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_REPORTED]).
+			Count(&n)
+		return n
+	}
+	if reported() != 0 {
+		t.Fatal("a refused import writes nothing")
+	}
+	f.svc.releaseAnonymizing(f.programID)
+	// the import holds the claim while it writes, an anonymize then is skipped
+	if err := f.svc.closeWait(f.ctx, session, &f.programID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	checked := false
+	if err := f.db.Callback().Create().Before("gorm:begin_transaction").Register("reported_claim", func(db *gorm.DB) {
+		if db.Statement.Table != database.CAMPAIGN_EVENT_TABLE || checked {
+			return
+		}
+		checked = true
+		if !f.svc.isAnonymizingNow(f.programID) {
+			t.Error("the import must hold the anonymize claim while it writes")
+		}
+		_, err := f.svc.anonymizeProgram(f.ctx, session, &f.programID)
+		if !isProgramAnonymizeSkip(err) {
+			t.Errorf("an anonymize during an import must be skipped, got %v", err)
+		}
+	}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	t.Cleanup(func() { _ = f.db.Callback().Create().Remove("reported_claim") })
+	out, err := f.svc.ProcessReportedCSV(f.ctx, session, &f.programID, header, rows, 0, -1, nil)
+	if err != nil || out.Processed != 1 {
+		t.Fatalf("import: %+v %v", out, err)
+	}
+	if !checked {
+		t.Fatal("the import must write an event")
+	}
+	if f.svc.isAnonymizingNow(f.programID) {
+		t.Fatal("the import must let the claim go")
+	}
+	if f.loadProgram(f.programID).AnonymizeBegun() {
+		t.Fatal("the skipped anonymize must change nothing")
+	}
+	if err := f.svc.anonymizeWait(f.ctx, session, &f.programID); err != nil {
+		t.Fatalf("anonymize after the import: %v", err)
+	}
+	f.checkAnonymized()
+}
+
+// TestProcessReportedCSVRefusesDeletingProgram checks a reported CSV is not
+// imported on a program that is being deleted
+func TestProcessReportedCSVRefusesDeletingProgram(t *testing.T) {
+	p := newProgramServiceTest(t)
+	programID := p.program(model.ProgramLoopComplete)
+	p.setProgram(programID, map[string]any{"deleting_at": time.Now().UTC(), "paused_at": time.Now().UTC()})
+	header, rows := reportedRows([][]string{{"email"}, {"alice@example.com"}})
+	_, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, -1, nil)
+	var v errs.ValidationError
+	if !errors.As(err, &v) || v.Err != errProgramStopping {
+		t.Fatalf("expected the import refused, got %v", err)
 	}
 }

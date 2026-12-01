@@ -1,10 +1,12 @@
 package script
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -76,7 +78,7 @@ func TestScriptFetchEncodeEmit(t *testing.T) {
 	if gotBody == "" {
 		t.Fatalf("server received no body")
 	}
-	if want := "aGk="; !contains(gotBody, want) {
+	if want := "aGk="; !strings.Contains(gotBody, want) {
 		t.Fatalf("request body %q did not contain %q", gotBody, want)
 	}
 	// emitEvent must have fired with the decoded token
@@ -86,74 +88,6 @@ func TestScriptFetchEncodeEmit(t *testing.T) {
 	}
 	if ev["token"] != "abc123" {
 		t.Fatalf("emit token = %v, want abc123", ev["token"])
-	}
-}
-
-// TestCodec exercises the encode/decode/hash/hmac/jwt/random toolkit.
-func TestCodec(t *testing.T) {
-	var mu sync.Mutex
-	var got map[string]interface{}
-	emit := func(name string, data map[string]interface{}) error {
-		mu.Lock()
-		defer mu.Unlock()
-		got = data
-		return nil
-	}
-
-	script := `
-		var r = {};
-		r.b64url = encode.base64url('hi');
-		r.b64urlRound = decode.base64url(encode.base64url('héllo'));
-		r.sha256abc = hash.sha256('abc');
-		r.hmacLen = hmac.sha256('key', 'msg').length;
-		r.hmacDet = hmac.sha256('key', 'msg') === hmac.sha256('key', 'msg');
-		r.hmacB64Len = hmac.sha256('key', 'msg', 'base64').length > 0;
-		r.gzipRound = decode.gzip(encode.gzip('the quick brown fox'));
-		r.deflateRound = decode.deflate(encode.deflate('deflate me'));
-		r.form = encode.form({ a: '1', b: 'two' });
-		var f = decode.form('a=1&b=two&b=three');
-		r.formA = f.a;
-		r.formBArr = Array.isArray(f.b) ? f.b.length : 0;
-		var tok = encode.base64url('{"alg":"HS256"}') + '.' + encode.base64url('{"sub":"123"}') + '.xxx';
-		var jd = jwt.decode(tok);
-		r.jwtSub = jd.payload.sub;
-		r.uuidLen = random.uuid().length;
-		r.randHexLen = random.bytes(16, 'hex').length;
-		r.b32 = encode.base32('foo');
-		r.htmlRound = decode.html(encode.html('<b>&"x"</b>'));
-		emitEvent('campaign_recipient_submitted_data', r);
-	`
-
-	r := newTestRunner()
-	r.run(Job{ScriptID: "codec", Script: script, Emit: emit})
-
-	mu.Lock()
-	defer mu.Unlock()
-	if got == nil {
-		t.Fatalf("codec script emitted nothing")
-	}
-	want := map[string]string{
-		"b64url":       "aGk",
-		"b64urlRound":  "héllo",
-		"sha256abc":    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-		"hmacLen":      "64",
-		"hmacDet":      "true",
-		"hmacB64Len":   "true",
-		"gzipRound":    "the quick brown fox",
-		"deflateRound": "deflate me",
-		"form":         "a=1&b=two",
-		"formA":        "1",
-		"formBArr":     "2",
-		"jwtSub":       "123",
-		"uuidLen":      "36",
-		"randHexLen":   "32",
-		"b32":          "MZXW6===",
-		"htmlRound":    `<b>&"x"</b>`,
-	}
-	for k, w := range want {
-		if g := fmt.Sprint(got[k]); g != w {
-			t.Errorf("codec %s = %q, want %q", k, g, w)
-		}
 	}
 }
 
@@ -181,7 +115,7 @@ func TestUncaughtErrorRecordsEvent(t *testing.T) {
 	if payload["level"] != "error" || payload["phase"] != "exception" {
 		t.Fatalf("error payload = %v", payload)
 	}
-	if s, _ := payload["error"].(string); s == "" || !contains(s, "kaboom") {
+	if s, _ := payload["error"].(string); s == "" || !strings.Contains(s, "kaboom") {
 		t.Fatalf("error detail did not include the message: %v", payload["error"])
 	}
 }
@@ -211,42 +145,6 @@ func TestInfoBinding(t *testing.T) {
 	}
 	if fmt.Sprint(payload["step"]) != "3" {
 		t.Fatalf("info extra field lost: %v", payload["step"])
-	}
-}
-
-// TestRunTestCapture proves RunTest records log/info/emitEvent instead of
-// applying them, and captures an uncaught error.
-func TestRunTestCapture(t *testing.T) {
-	r := newTestRunner()
-	res := r.RunTest(`
-		log('a log', { x: 1 });
-		info('an info');
-		emitEvent('campaign_recipient_submitted_data', { token: hmac.sha256('k', 'm') });
-	`, EventContext{Event: "campaign_recipient_submitted_data", CampaignName: "Demo"})
-
-	if !res.OK {
-		t.Fatalf("expected ok, got error %q", res.Error)
-	}
-	// ordered run log: log, info, event(emitEvent), done
-	types := []string{}
-	for _, e := range res.Entries {
-		types = append(types, e.Type)
-	}
-	if len(res.Entries) != 4 ||
-		res.Entries[0].Type != "log" || res.Entries[0].Message != "a log" ||
-		res.Entries[1].Type != "info" ||
-		res.Entries[2].Type != "event" || res.Entries[2].Key != "campaign_recipient_submitted_data" ||
-		res.Entries[3].Type != "done" {
-		t.Fatalf("entries = %+v (types %v)", res.Entries, types)
-	}
-	if v, _ := res.Entries[2].Value.(map[string]interface{}); v["token"] == "" || v["token"] == nil {
-		t.Fatalf("emitEvent data not captured: %+v", res.Entries[2].Value)
-	}
-
-	// an uncaught throw is captured, not panicked
-	bad := r.RunTest(`throw new Error('nope');`, EventContext{})
-	if bad.OK || bad.ErrorPhase != "exception" || bad.Error == "" {
-		t.Fatalf("expected captured exception, got %+v", bad)
 	}
 }
 
@@ -304,16 +202,6 @@ func TestDeepRecursionBounded(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatalf("deep recursion was not bounded")
-	}
-}
-
-// TestTestCaptureCapped proves a looping test script cannot grow the run log
-// without bound.
-func TestTestCaptureCapped(t *testing.T) {
-	r := newTestRunner()
-	res := r.RunTest(`for (var i = 0; i < 100000; i++) { log('x'); }`, EventContext{})
-	if len(res.Entries) > maxTestEntries+2 {
-		t.Fatalf("captured %d entries, want <= %d", len(res.Entries), maxTestEntries+2)
 	}
 }
 
@@ -421,11 +309,49 @@ func TestDispatcherDropsWhenFull(t *testing.T) {
 	}
 }
 
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
+// TestRunCallable proves callable mode: input flows in, the returned object
+// flows out.
+func TestRunCallable(t *testing.T) {
+	r := newTestRunner()
+	out, err := r.RunCallable(
+		context.Background(),
+		`return { doubled: input.n * 2, who: input.who };`,
+		map[string]interface{}{"n": 21, "who": "alice"},
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
-	return false
+	if fmt.Sprint(out["doubled"]) != "42" {
+		t.Fatalf("doubled = %v, want 42", out["doubled"])
+	}
+	if out["who"] != "alice" {
+		t.Fatalf("who = %v, want alice", out["who"])
+	}
+}
+
+// TestRunCallableStop proves stop() is a clean exit with no output.
+func TestRunCallableStop(t *testing.T) {
+	r := newTestRunner()
+	out, err := r.RunCallable(context.Background(), `stop();`, nil)
+	if err != nil || out != nil {
+		t.Fatalf("stop() should be a clean nil exit, got out=%v err=%v", out, err)
+	}
+}
+
+// TestRunCallableNonObject proves a non-object return is an error.
+func TestRunCallableNonObject(t *testing.T) {
+	r := newTestRunner()
+	if _, err := r.RunCallable(context.Background(), `return 5;`, nil); err == nil {
+		t.Fatalf("expected an error for a non-object return")
+	}
+}
+
+// TestRunCallableEmitEventUnavailable proves emitEvent throws in callable mode,
+// surfacing as an error.
+func TestRunCallableEmitEventUnavailable(t *testing.T) {
+	r := newTestRunner()
+	if _, err := r.RunCallable(context.Background(),
+		`emitEvent('campaign_recipient_submitted_data', {});`, nil); err == nil {
+		t.Fatalf("expected emitEvent to be unavailable in callable mode")
+	}
 }

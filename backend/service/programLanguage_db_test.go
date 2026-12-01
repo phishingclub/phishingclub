@@ -843,3 +843,146 @@ func TestProgramResultsLanguageAfterMainSwap(t *testing.T) {
 		t.Fatalf("want the 2 sends as English, got %+v", g.Rows)
 	}
 }
+
+// TestProgramLanguageFieldChecksReachableOnly checks a program with Language
+// by Language checks the emails of the default and of the languages the
+// members of its groups have
+func TestProgramLanguageFieldChecksReachableOnly(t *testing.T) {
+	p := newProgramLanguageTest(t)
+	p.svc.RecipientGroupRepository = &repository.RecipientGroup{DB: p.db}
+	programID := p.program(model.ProgramLoopComplete)
+	tmpl := p.languageTemplate("first", "en", "de")
+	broken := p.languageEmail("da")
+	p.db.Model(&database.Email{}).Where("id = ?", broken.String()).Update("subject", "Hej {{.FirstName")
+	p.languageTemplateRow(tmpl, "da", broken, true)
+	p.templateStep(programID, tmpl, 0)
+	groupID := p.group("people")
+	member := func(language string) {
+		id := p.recipient(uuid.NewString() + "@example.com")
+		p.db.Model(&database.Recipient{}).Where("id = ?", id).Update("language", language)
+		p.create(&database.RecipientGroupRecipient{RecipientID: &id, RecipientGroupID: &groupID})
+	}
+	member("de")
+	steps := p.loadProgram(programID).Steps
+	groups := []*uuid.UUID{&groupID}
+	if err := p.svc.checkProgramLanguages(p.ctx, nil, model.LanguageRouteLanguage, "en", nil, steps, groups); err != nil {
+		t.Fatalf("broken email in a language nobody has refused: %v", err)
+	}
+	member("da")
+	err := p.svc.checkProgramLanguages(p.ctx, nil, model.LanguageRouteLanguage, "en", nil, steps, groups)
+	if !isValidationError(err) || !strings.Contains(err.Error(), "Danish") {
+		t.Fatalf("a Dane in the group: want a refusal naming Danish, got %v", err)
+	}
+}
+
+// TestProgramPartialRoutingUpdate checks a program update can send one
+// language field, the others are taken from the stored program, a new field
+// without routes clears the routes of the old one, and the merged routing is
+// still checked against the step templates
+func TestProgramPartialRoutingUpdate(t *testing.T) {
+	p := newProgramLanguageTest(t)
+	session := authorizedSession(t)
+	full := p.languageTemplate("full lure", "en", "de")
+	req := newProgramRequest(t, "partial", full, p.group("partial group"))
+	req.LanguageRouteBy = nullable.NewNullableWithValue(model.LanguageRouteCountry)
+	req.LanguageDefault = nullable.NewNullableWithValue("en")
+	req.LanguageRoutes = nullable.NewNullableWithValue(map[string]string{"Secretland": "de"})
+	id, err := p.svc.Create(p.ctx, session, req)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	name := p.loadProgram(*id).Name
+	routes := func() map[string]string {
+		t.Helper()
+		got, err := p.svc.ProgramRepository.GetLanguageRoutesByProgramID(p.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	if err := p.svc.UpdateByID(p.ctx, session, id, &model.Program{
+		Name: name, LanguageDefault: nullable.NewNullableWithValue("de"),
+	}); err != nil {
+		t.Fatalf("default only: %v", err)
+	}
+	stored := p.loadProgram(*id)
+	if stored.LanguageRouteField() != model.LanguageRouteCountry || stored.LanguageDefault.MustGet() != "de" || routes()["secretland"] != "de" {
+		t.Fatalf("default only: got %q %v %v", stored.LanguageRouteField(), stored.LanguageDefault, routes())
+	}
+	err = p.svc.UpdateByID(p.ctx, session, id, &model.Program{
+		Name: name, LanguageDefault: nullable.NewNullableWithValue("fr"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "French") {
+		t.Fatalf("a merged default the template lacks: want a refusal naming French, got %v", err)
+	}
+	if err := p.svc.UpdateByID(p.ctx, session, id, &model.Program{
+		Name: name, LanguageRouteBy: nullable.NewNullableWithValue(model.LanguageRouteCity),
+	}); err != nil {
+		t.Fatalf("field only: %v", err)
+	}
+	stored = p.loadProgram(*id)
+	if stored.LanguageRouteField() != model.LanguageRouteCity || stored.LanguageDefault.MustGet() != "de" || len(routes()) != 0 {
+		t.Fatalf("field only: got %q %v %v", stored.LanguageRouteField(), stored.LanguageDefault, routes())
+	}
+	if err := p.svc.UpdateByID(p.ctx, session, id, &model.Program{
+		Name: name, LanguageRouteBy: nullable.NewNullableWithValue(""),
+	}); err != nil {
+		t.Fatalf("routing off: %v", err)
+	}
+	// with routing off a default alone is cleared, as on a campaign
+	if err := p.svc.UpdateByID(p.ctx, session, id, &model.Program{
+		Name: name, LanguageDefault: nullable.NewNullableWithValue("de"),
+	}); err != nil {
+		t.Fatalf("a default with routing off: %v", err)
+	}
+	stored = p.loadProgram(*id)
+	if stored.LanguageRouteField() != "" || stored.LanguageDefault.MustGet() != "" {
+		t.Fatalf("routing off: got %q %v", stored.LanguageRouteField(), stored.LanguageDefault)
+	}
+}
+
+// TestProgramRoutesByLanguageField checks a program with Language by Language
+// stamps each person's own language when every step template has it, else
+// the default, and that a step added later can change that for new sends
+func TestProgramRoutesByLanguageField(t *testing.T) {
+	p := newProgramLanguageTest(t)
+	programID := p.program(model.ProgramLoopComplete)
+	first := p.languageTemplate("first", "en", "da", "de")
+	second := p.languageTemplate("second", "en", "da")
+	stepFirst := p.templateStep(programID, first, 0)
+	p.templateStep(programID, second, 1)
+	campaignID := p.stepCampaign(programID, stepFirst, 0)
+	p.routeProgram(programID, model.LanguageRouteLanguage, "en", nil)
+
+	person := func(email string, language string) uuid.UUID {
+		id := p.recipient(email)
+		if language != "" {
+			p.db.Model(&database.Recipient{}).Where("id = ?", id).Update("language", language)
+		}
+		return id
+	}
+	people := map[uuid.UUID]string{
+		person("dane@example.com", "da"):   "da",
+		person("german@example.com", "de"): "en",
+		person("none@example.com", ""):     "en",
+	}
+	for id := range people {
+		p.enroll(programID, id, 0)
+	}
+	if _, err := p.svc.advanceDueBatch(p.ctx, authorizedSession(t), time.Now()); err != nil {
+		t.Fatalf("advance batch: %v", err)
+	}
+	for id, want := range people {
+		if got := p.stampOf(campaignID, id); got != want {
+			t.Errorf("want %s, got %s", want, got)
+		}
+	}
+	// the program create and update need only the default on every step
+	if err := p.svc.checkProgramLanguages(p.ctx, nil, model.LanguageRouteLanguage, "en", nil, p.loadProgram(programID).Steps, nil); err != nil {
+		t.Fatalf("default on every step refused: %v", err)
+	}
+	if err := p.svc.checkProgramLanguages(p.ctx, nil, model.LanguageRouteLanguage, "de", nil, p.loadProgram(programID).Steps, nil); !isValidationError(err) {
+		t.Fatalf("default missing on a step: want a refusal, got %v", err)
+	}
+}

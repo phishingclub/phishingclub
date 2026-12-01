@@ -3,15 +3,94 @@ package repository
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/testdb"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// The tests in this file run a batched write while another transaction holds
+// a row of its first batch, the way a second writer does on postgres, where
+// writers do not wait for each other as on sqlite. They are postgres only.
+
+// waitForLockWaiters waits until n sessions of the test database wait for a
+// lock
+func waitForLockWaiters(t *testing.T, db *gorm.DB, n int) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting int
+		if err := db.Raw(`SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting).Error; err != nil {
+			t.Fatalf("lock waiters: %v", err)
+		}
+		if waiting >= n {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("no %d sessions came to wait for a lock", n)
+}
+
+// whileHeld begins a transaction, runs hold in it, starts write, waits until
+// write waits for the rows hold locked, commits and returns the error of
+// write
+func whileHeld(t *testing.T, db *gorm.DB, hold func(tx *gorm.DB) error, write func() error) error {
+	t.Helper()
+	tx := db.Begin()
+	if tx.Error != nil {
+		t.Fatalf("begin: %v", tx.Error)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			tx.Rollback()
+		}
+	}()
+	if err := hold(tx); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- write() }()
+	waitForLockWaiters(t, db, 1)
+	if err := tx.Commit().Error; err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	committed = true
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(60 * time.Second):
+		t.Fatal("the write did not end")
+		return nil
+	}
+}
+
+// everySecond returns every second id of the rows of the table that match
+// the column, in the order they are stored. Whatever order a batch finds the
+// rows in, about half of a batch is among them.
+func everySecond(t *testing.T, db *gorm.DB, table any, column string, value any) []uuid.UUID {
+	t.Helper()
+	var ids []uuid.UUID
+	if err := db.Model(table).
+		Where(clause.Eq{Column: clause.Column{Name: column}, Value: value}).
+		Order("ctid").Pluck("id", &ids).Error; err != nil {
+		t.Fatalf("ids: %v", err)
+	}
+	out := make([]uuid.UUID, 0, len(ids)/2)
+	for i := 0; i < len(ids); i += 2 {
+		out = append(out, ids[i])
+	}
+	return out
+}
 
 // txCounterRow is a row read and then written by the RunInTx tests
 type txCounterRow struct {
@@ -220,4 +299,85 @@ func TestRunInTxNestedNoRetry(t *testing.T) {
 	if got := counterValue(t, db, id); got != 0 {
 		t.Fatalf("counter %d, the savepoint was not rolled back", got)
 	}
+}
+
+// TestRunInSerializableTxRefusedInTx checks a serializable transaction is
+// refused inside another transaction, where it would run at the outer level
+func TestRunInSerializableTxRefusedInTx(t *testing.T) {
+	db, _ := newTxTestDB(t)
+	ran := false
+	err := db.Transaction(func(tx *gorm.DB) error {
+		return RunInSerializableTx(context.Background(), tx, func(*gorm.DB) error {
+			ran = true
+			return nil
+		})
+	})
+	if !errors.Is(err, ErrSerializableInTx) || ran {
+		t.Fatalf("nested serializable: %v, ran %v", err, ran)
+	}
+}
+
+// newWriteLockDB opens a test db with foreign keys on and the tables the lock
+// tests use
+func newWriteLockDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := filepath.Join(t.TempDir(), "locks.db") + "?_foreign_keys=ON&_busy_timeout=5000"
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Company{},
+			&database.Domain{},
+			&database.AllowDeny{},
+			&database.Asset{},
+			&database.AssetAllowDeny{},
+			&database.AssetHeader{},
+			&database.Option{},
+			&database.CampaignTemplate{},
+			&database.Campaign{},
+			&database.CampaignTemplatePool{},
+			&database.CampaignLanguageRoute{},
+			&database.Recipient{},
+			&database.CampaignRecipient{},
+			&database.Event{},
+			&database.CampaignEvent{},
+			&database.Program{},
+			&database.CampaignStats{},
+		),
+	}})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := (database.CampaignRecipient{}).Migrate(db); err != nil {
+		t.Fatalf("migrate campaign recipients: %v", err)
+	}
+	return db
+}
+
+func addAllowDeny(t *testing.T, db *gorm.DB) *uuid.UUID {
+	t.Helper()
+	id := ptrUUID()
+	if err := db.Create(&database.AllowDeny{ID: id, CreatedAt: ptrNow(), UpdatedAt: ptrNow(), Name: "list " + id.String(), Allowed: true}).Error; err != nil {
+		t.Fatalf("allow deny: %v", err)
+	}
+	return id
+}
+
+func sortedIDs(ids ...*uuid.UUID) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, id.String())
+	}
+	sort.Strings(out)
+	return out
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

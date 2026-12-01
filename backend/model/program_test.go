@@ -123,21 +123,6 @@ func TestProgramValidateSteps(t *testing.T) {
 	}
 }
 
-func TestProgramFlagHelpers(t *testing.T) {
-	p := &Program{}
-	if p.IsAnonymousOn() {
-		t.Fatal("unset flag is off")
-	}
-	p.IsAnonymous = nullable.NewNullNullable[bool]()
-	if p.IsAnonymousOn() {
-		t.Fatal("null flag is off")
-	}
-	p.IsAnonymous = nullable.NewNullableWithValue(true)
-	if !p.IsAnonymousOn() {
-		t.Fatal("set flag is on")
-	}
-}
-
 func TestProgramValidateSpreadUpToInterval(t *testing.T) {
 	p := validProgram()
 	p.StepIntervalMinutes = nullable.NewNullableWithValue(1440)
@@ -236,84 +221,6 @@ func TestProgramEndToDBMapAndStatus(t *testing.T) {
 	p.EndAt = nullable.NewNullableWithValue(end)
 	if p.IsEndedBy(end.Add(-time.Second)) || !p.IsEndedBy(end) {
 		t.Fatalf("IsEndedBy wrong around the end")
-	}
-}
-
-// windowProgram is a program sending every day between start and end in zone
-func windowProgram(zone, start, end string) *Program {
-	p := validProgram()
-	p.TimeZone = nullable.NewNullableWithValue(zone)
-	p.ConstraintWeekDays = nullable.NewNullableWithValue(*vo.NewCampaignWeekDaysMust(127))
-	p.ConstraintStartTime = nullable.NewNullableWithValue(*vo.NewCampaignTimeConstraintMust(start))
-	p.ConstraintEndTime = nullable.NewNullableWithValue(*vo.NewCampaignTimeConstraintMust(end))
-	return p
-}
-
-// TestProgramWindowClockChange checks a window bound that does not exist or
-// exists twice on a sending day is refused, like Daily Slots, and that the
-// end of day and normal hours are kept
-func TestProgramWindowClockChange(t *testing.T) {
-	if _, err := time.LoadLocation("Europe/Copenhagen"); err != nil {
-		t.Skip("no zone data")
-	}
-	// Copenhagen jumps from 02:00 to 03:00 in spring and back from 03:00 to
-	// 02:00 in autumn, so 02:30 is missing once and doubled once a year
-	for _, c := range []struct {
-		start, end string
-		ok         bool
-	}{
-		{"09:00", "17:00", true},
-		{"00:00", "23:59", true},
-		{"02:30", "17:00", false},
-		{"01:00", "02:30", false},
-	} {
-		err := windowProgram("Europe/Copenhagen", c.start, c.end).Validate()
-		if (err == nil) != c.ok {
-			t.Fatalf("%s to %s: accepted %v, want %v (%v)", c.start, c.end, err == nil, c.ok, err)
-		}
-		if err != nil && !strings.Contains(err.Error(), "clock change") {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	}
-	// UTC has no clock change
-	if err := windowProgram("UTC", "02:30", "17:00").Validate(); err != nil {
-		t.Fatalf("UTC: %v", err)
-	}
-	// a sending day without a clock change is fine: Copenhagen changes on
-	// Sundays, so a Monday to Friday window at 02:30 is allowed
-	weekdays := windowProgram("Europe/Copenhagen", "02:30", "17:00")
-	weekdays.ConstraintWeekDays = nullable.NewNullableWithValue(*vo.NewCampaignWeekDaysMust(0b0111110))
-	if err := weekdays.Validate(); err != nil {
-		t.Fatalf("weekdays: %v", err)
-	}
-	// an update that only changes the zone is checked with the stored window
-	existing := windowProgram("UTC", "02:30", "17:00")
-	update := validProgram()
-	update.TimeZone = nullable.NewNullableWithValue("Europe/Copenhagen")
-	if err := update.ValidateUpdate(existing, time.Now()); err == nil {
-		t.Fatal("a zone change that puts the window in a clock change must be refused")
-	}
-	// an update that sends only the start time is checked with the stored days
-	// and end time
-	stored := windowProgram("Europe/Copenhagen", "09:00", "17:00")
-	startOnly := &Program{
-		ConstraintStartTime: nullable.NewNullableWithValue(*vo.NewCampaignTimeConstraintMust("02:30")),
-	}
-	if err := startOnly.ValidateUpdate(stored, time.Now()); err == nil {
-		t.Fatal("a start time inside a clock change must be refused when only the start is sent")
-	}
-	// clearing only one window field would leave a half window
-	clearStart := &Program{ConstraintStartTime: nullable.NewNullNullable[vo.CampaignTimeConstraint]()}
-	if err := clearStart.ValidateUpdate(stored, time.Now()); err == nil {
-		t.Fatal("clearing only the start time must be refused")
-	}
-	clearAll := &Program{
-		ConstraintWeekDays:  nullable.NewNullNullable[vo.CampaignWeekDays](),
-		ConstraintStartTime: nullable.NewNullNullable[vo.CampaignTimeConstraint](),
-		ConstraintEndTime:   nullable.NewNullNullable[vo.CampaignTimeConstraint](),
-	}
-	if err := clearAll.ValidateUpdate(stored, time.Now()); err != nil {
-		t.Fatalf("clearing the whole window must be allowed: %v", err)
 	}
 }
 

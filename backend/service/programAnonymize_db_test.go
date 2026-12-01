@@ -468,55 +468,6 @@ func TestProgramAnonymizeAudit(t *testing.T) {
 	}
 }
 
-// TestProgramAnonymizeDates checks the anonymize dates of a create follow
-// the start and end, and an update checks them with the stored values
-func TestProgramAnonymizeDates(t *testing.T) {
-	start := time.Now().UTC().Add(time.Hour)
-	end := start.Add(24 * time.Hour)
-	at := func(t time.Time) *model.Program {
-		p := &model.Program{}
-		p.AnonymizeAt.Set(t)
-		return p
-	}
-	data := func(t time.Time) *model.Program {
-		p := &model.Program{}
-		p.DataAnonymizeAt.Set(t)
-		return p
-	}
-	cases := []struct {
-		name      string
-		p         *model.Program
-		anonymous bool
-		end       *time.Time
-		ok        bool
-	}{
-		{"anonymize needs an end", at(end), false, nil, false},
-		{"anonymize after the end", at(end.Add(time.Hour)), false, &end, true},
-		{"anonymize at the end", at(end), false, &end, true},
-		{"anonymize before the end", at(end.Add(-time.Hour)), false, &end, false},
-		{"anonymous takes no anonymize date", at(end.Add(time.Hour)), true, &end, false},
-		{"data without an end after the start", data(start.Add(time.Hour)), false, nil, true},
-		{"data before the start", data(start.Add(-time.Minute)), false, nil, false},
-		{"data before the end", data(end.Add(-time.Minute)), false, &end, false},
-	}
-	for _, c := range cases {
-		err := c.p.ValidateAnonymizeDates(c.anonymous, &start, c.end)
-		if (err == nil) != c.ok {
-			t.Errorf("%s: got %v", c.name, err)
-		}
-	}
-	// an update keeps a stored end the date is checked against
-	existing := &model.Program{}
-	existing.EndAt.Set(end)
-	existing.StartAt.Set(start)
-	if err := validateAnonymizeDatesUpdate(at(end.Add(-time.Hour)), existing, false); err == nil {
-		t.Fatal("an update must check the date against the stored end")
-	}
-	if err := validateAnonymizeDatesUpdate(at(end.Add(time.Hour)), existing, false); err != nil {
-		t.Fatalf("a date after the stored end is fine: %v", err)
-	}
-}
-
 // TestProgramAnonymizeKeepsCountsWithoutEnrollments checks the people counts
 // of the program page, the list and the results come from the counts stored
 // when Anonymize All began, with the enrollments removed
@@ -823,5 +774,315 @@ func TestProgramRecipientDeleteKeepsCounts(t *testing.T) {
 				t.Fatalf("the stored counts must hold every person: %+v %v", view, err)
 			}
 		}
+	}
+}
+
+// exitedMember is a program with alice and bob in its group, alice with an
+// exited enrollment who is back in the group and bob active. It returns the
+// program and alice's enrollment.
+func (p *programTest) exitedMember() (uuid.UUID, uuid.UUID, *database.ProgramEnrollment) {
+	p.t.Helper()
+	alice := p.recipient("alice@example.com")
+	bob := p.recipient("bob@example.com")
+	programID, _ := p.membershipProgram(alice, bob)
+	e := p.enroll(programID, alice, 0)
+	exited := time.Now().UTC().Add(-24 * time.Hour)
+	if err := p.db.Model(&database.ProgramEnrollment{}).Where("id = ?", e.ID).Updates(map[string]any{
+		"status": model.ProgramEnrollmentExited, "exited_at": exited, "next_due_at": nil,
+	}).Error; err != nil {
+		p.t.Fatalf("exit: %v", err)
+	}
+	p.enroll(programID, bob, 0)
+	return programID, alice, e
+}
+
+// checkUnlinkedStaysOut checks an enrollment of a deleted person stays
+// exited without a person, is never read as due, and that a due batch and an
+// advance of such a row, as from an older build, do not panic or send
+func (p *programTest) checkUnlinkedStaysOut(programID uuid.UUID, enrollmentID *uuid.UUID) {
+	p.t.Helper()
+	row := p.enrollment(enrollmentID)
+	if row.RecipientID != nil || row.Status != model.ProgramEnrollmentExited || row.NextDueAt != nil {
+		p.t.Fatalf("the plan from the stale copy must not make the unlinked row active: %+v", row)
+	}
+	// a row made active without a person is still never read as due
+	past := time.Now().UTC().Add(-time.Hour)
+	if err := p.db.Model(&database.ProgramEnrollment{}).Where("id = ?", enrollmentID).Updates(map[string]any{
+		"status": model.ProgramEnrollmentActive, "next_due_at": past,
+	}).Error; err != nil {
+		p.t.Fatalf("force active: %v", err)
+	}
+	due, err := p.svc.ProgramRepository.GetDueEnrollments(p.ctx, time.Now().Add(time.Hour), 100)
+	if err != nil {
+		p.t.Fatalf("due: %v", err)
+	}
+	for _, e := range due {
+		if e.RecipientID == nil {
+			p.t.Fatalf("an unlinked row must not be due: %+v", e)
+		}
+	}
+	if callPanics(func() { _, _ = p.svc.advanceDueBatch(p.ctx, nil, time.Now()) }) {
+		p.t.Fatal("a due batch must not panic")
+	}
+	forced := p.enrollment(enrollmentID)
+	if callPanics(func() {
+		_ = p.svc.advanceEnrollment(p.ctx, nil, p.loadProgram(programID), &forced, time.Now(), nil, nil)
+	}) {
+		p.t.Fatal("an advance of an unlinked row must not panic")
+	}
+	var unlinkedSends int64
+	p.db.Model(&database.CampaignRecipient{}).Where("recipient_id IS NULL AND anonymized_id IS NULL").Count(&unlinkedSends)
+	if unlinkedSends != 0 {
+		p.t.Fatalf("no send may be made for nobody, %d made", unlinkedSends)
+	}
+	if after := p.enrollment(enrollmentID); after.Status != model.ProgramEnrollmentExited {
+		p.t.Fatalf("an advance of an unlinked row must exit it: %+v", after)
+	}
+}
+
+// linkAll runs the first part of Anonymize All: the enrollment pseudonyms and
+// every send linked to them
+func (f *anonymizeFixture) linkAll() {
+	f.t.Helper()
+	session := authorizedSession(f.t)
+	if err := f.svc.ProgramRepository.AssignEnrollmentPseudonyms(f.ctx, &f.programID); err != nil {
+		f.t.Fatalf("pseudonyms: %v", err)
+	}
+	for i := range f.campaigns {
+		if _, err := f.svc.linkProgramCampaign(f.ctx, session, &f.programID, &f.campaigns[i]); err != nil {
+			f.t.Fatalf("link: %v", err)
+		}
+	}
+}
+
+// begin marks the program as being anonymized the way anonymizeProgram does
+func (f *anonymizeFixture) begin() {
+	f.t.Helper()
+	counts, err := f.svc.ProgramRepository.CountEnrollmentsByStatus(f.ctx, &f.programID)
+	if err != nil {
+		f.t.Fatalf("counts: %v", err)
+	}
+	if began, err := f.svc.ProgramRepository.BeginAnonymize(f.ctx, &f.programID, peopleCountsOf(counts)); err != nil || !began {
+		f.t.Fatalf("begin: %v %v", began, err)
+	}
+}
+
+// freshResults reads the results with nothing cached
+func (f *anonymizeFixture) freshResults() string {
+	f.t.Helper()
+	f.svc.forgetProgramResults(&f.programID)
+	return f.resultsJSON()
+}
+
+// TestProgramAnonymizeMidRunResults checks the results read in the middle of
+// an Anonymize All, with one campaign done and the other still naming its
+// people, are the results from before, read fresh and from a store kept from
+// before, and the per send export names no one
+func TestProgramAnonymizeMidRunResults(t *testing.T) {
+	f := newAnonymizeFixture(t)
+	session := authorizedSession(t)
+	if err := f.svc.closeWait(f.ctx, session, &f.programID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	before := f.resultsJSON()
+	f.linkAll()
+	if mid := f.freshResults(); mid != before {
+		t.Fatalf("linked sends must not change the results\nbefore %s\nafter  %s", before, mid)
+	}
+	f.begin()
+	if err := f.svc.anonymizeProgramCampaign(f.ctx, session, &f.programID, &f.campaigns[0]); err != nil {
+		t.Fatalf("first campaign: %v", err)
+	}
+	// a store kept from before the mark names people another way, it is not used
+	f.svc.resultsCache.invalidateResults(f.programID)
+	if mid := f.resultsJSON(); mid != before {
+		t.Fatalf("the results must not change during the run\nbefore %s\nafter  %s", before, mid)
+	}
+	if mid := f.freshResults(); mid != before {
+		t.Fatalf("fresh results must not change during the run\nbefore %s\nafter  %s", before, mid)
+	}
+	rows := [][]string{}
+	if err := f.svc.programSendCSV(f.ctx, f.loadProgram(f.programID), func(row []string) error {
+		rows = append(rows, row)
+		return nil
+	}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if len(rows) != 1+len(f.people)*len(f.campaigns) {
+		t.Fatalf("expected one row per send, got %d", len(rows))
+	}
+	for _, row := range rows[1:] {
+		if row[0] != "anonymized" || row[1] != "anonymized" {
+			t.Fatalf("a send must name no one once the run began: %v", row)
+		}
+	}
+	if err := f.svc.anonymizeWait(f.ctx, session, &f.programID); err != nil {
+		t.Fatalf("anonymize: %v", err)
+	}
+	f.checkAnonymized()
+	if after := f.freshResults(); after != before {
+		t.Fatalf("the results must not change\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+// TestProgramRecipientDeleteDuringAnonymize checks a person deleted while an
+// Anonymize All runs keeps one pseudonym in every hidden campaign, so the
+// results do not change. It covers a delete after the sends were linked and
+// one campaign was done, a delete while only one campaign was linked, as a
+// run of an older build that stopped half way leaves it, a delete before the
+// run and a delete after it. A delete before the run counts the person as
+// removed, so there the results are compared from after the delete.
+func TestProgramRecipientDeleteDuringAnonymize(t *testing.T) {
+	cases := []struct {
+		name   string
+		before func(f *anonymizeFixture)
+		after  bool
+	}{
+		{"linked and one campaign done", func(f *anonymizeFixture) {
+			f.linkAll()
+			f.begin()
+			if err := f.svc.anonymizeProgramCampaign(f.ctx, authorizedSession(f.t), &f.programID, &f.campaigns[0]); err != nil {
+				f.t.Fatalf("first campaign: %v", err)
+			}
+		}, false},
+		{"one campaign done and the other not linked", func(f *anonymizeFixture) {
+			f.begin()
+			if err := f.svc.ProgramRepository.AssignEnrollmentPseudonyms(f.ctx, &f.programID); err != nil {
+				f.t.Fatalf("pseudonyms: %v", err)
+			}
+			if err := f.svc.anonymizeProgramCampaign(f.ctx, authorizedSession(f.t), &f.programID, &f.campaigns[0]); err != nil {
+				f.t.Fatalf("first campaign: %v", err)
+			}
+		}, false},
+		{"before the run", func(*anonymizeFixture) {}, false},
+		{"after the run", func(*anonymizeFixture) {}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newAnonymizeFixture(t)
+			session := authorizedSession(t)
+			if err := f.svc.closeWait(f.ctx, session, &f.programID); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+			before := f.resultsJSON()
+			c.before(f)
+			if c.after {
+				if err := f.svc.anonymizeWait(f.ctx, session, &f.programID); err != nil {
+					t.Fatalf("anonymize: %v", err)
+				}
+			}
+			// alice clicked both templates
+			f.deleteRecipient(f.people[0])
+			if c.name == "before the run" {
+				before = f.freshResults()
+			}
+			if !c.after {
+				if err := f.svc.anonymizeWait(f.ctx, session, &f.programID); err != nil {
+					t.Fatalf("anonymize: %v", err)
+				}
+			}
+			f.checkAnonymized()
+			if after := f.freshResults(); after != before {
+				t.Fatalf("the results must not change\nbefore %s\nafter  %s", before, after)
+			}
+		})
+	}
+}
+
+// TestRecipientDeleteClearsEventMetadata checks a deleted person's events of
+// a campaign without a program lose their browser metadata with the rest of
+// their data and stay on the pseudonym of their send, and that Anonymize All
+// of a campaign clears the metadata too
+func TestRecipientDeleteClearsEventMetadata(t *testing.T) {
+	f := newAnonymizeFixture(t)
+	now := time.Now().UTC()
+	plain := func() uuid.UUID {
+		id := uuid.New()
+		f.create(&database.Campaign{ID: &id, CreatedAt: &now, UpdatedAt: &now, Name: "campaign " + id.String()})
+		return id
+	}
+	deleted, anonymized := plain(), plain()
+	carol, bob := f.people[2], f.people[1]
+	f.send(deleted, carol, true)
+	f.trackedEvent(deleted, carol, data.EVENT_CAMPAIGN_RECIPIENT_PAGE_VISITED, now)
+	f.send(anonymized, bob, true)
+	f.trackedEvent(anonymized, bob, data.EVENT_CAMPAIGN_RECIPIENT_PAGE_VISITED, now)
+	f.deleteRecipient(carol)
+	if err := f.svc.CampaignRecipientRepository.AnonymizeRowsOfCampaign(f.ctx, &anonymized); err != nil {
+		t.Fatalf("anonymize campaign: %v", err)
+	}
+	for _, campaignID := range []uuid.UUID{deleted, anonymized} {
+		sends := f.sendsIn(campaignID)
+		if len(sends) != 1 || sends[0].AnonymizedID == nil || sends[0].RecipientID != nil {
+			t.Fatalf("the send must be on a pseudonym: %+v", sends)
+		}
+		var events []database.CampaignEvent
+		f.db.Where("campaign_id = ?", campaignID).Find(&events)
+		if len(events) != 1 {
+			t.Fatalf("expected the event kept, got %d", len(events))
+		}
+		e := events[0]
+		if e.RecipientID != nil || e.AnonymizedID == nil || *e.AnonymizedID != *sends[0].AnonymizedID {
+			t.Fatalf("the event must be on the pseudonym of its send: %+v", e)
+		}
+		if e.Metadata != "" || e.IPAddress != "" || e.UserAgent != "anonymized" || e.Data != "anonymized" {
+			t.Fatalf("the event keeps data of the person: %+v", e)
+		}
+	}
+}
+
+// TestProgramAnonymizeDataInBackground checks Anonymize Data answers before
+// the work, holds the program while it runs, shows a failure and is cleared
+// by a new run
+func TestProgramAnonymizeDataInBackground(t *testing.T) {
+	f := newAnonymizeFixture(t)
+	session := authorizedSession(t)
+	// a run that holds the program refuses a second one
+	if !f.svc.claimAnonymizing(f.programID) {
+		t.Fatal("claim")
+	}
+	var v errs.ValidationError
+	if err := f.svc.AnonymizeDataByID(f.ctx, session, &f.programID); !errors.As(err, &v) || v.Err != errProgramAnonymizing {
+		t.Fatalf("expected a refused run, got %v", err)
+	}
+	f.svc.releaseAnonymizing(f.programID)
+
+	if err := testdb.CreateFailTrigger(f.db, "fail_scrub", "BEFORE UPDATE", "campaign_events", "", "scrub refused"); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	if err := f.svc.AnonymizeDataByID(f.ctx, session, &f.programID); err != nil {
+		t.Fatalf("the request must answer before the work: %v", err)
+	}
+	mustSettle(t, f.svc)
+	if f.svc.isAnonymizingNow(f.programID) {
+		t.Fatal("a failed run must release the program")
+	}
+	program := f.loadProgram(f.programID)
+	f.svc.applyRunState(program)
+	if program.ActionFailure == nil || program.ActionFailure.Action != programActionAnonymizeData {
+		t.Fatalf("the failure must be shown, got %+v", program.ActionFailure)
+	}
+	if program.DataAnonymizedAt != nil {
+		t.Fatal("a failed run must not mark the data as anonymized")
+	}
+	// the run stays marked so the background pass finishes it, also after a
+	// restart
+	if program.DataAnonymizingAt == nil {
+		t.Fatal("a failed run must stay marked")
+	}
+	ids, err := f.svc.ProgramRepository.GetIDsToDataAnonymize(f.ctx, time.Now(), nil)
+	if err != nil || len(ids) != 1 || *ids[0] != f.programID {
+		t.Fatalf("the background pass must find the run: %v %v", ids, err)
+	}
+	if err := testdb.DropFailTrigger(f.db, "fail_scrub", "campaign_events"); err != nil {
+		t.Fatalf("drop trigger: %v", err)
+	}
+	if err := f.svc.anonymizeDataWait(f.ctx, session, &f.programID); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	program = f.loadProgram(f.programID)
+	f.svc.applyRunState(program)
+	if program.DataAnonymizedAt == nil || program.ActionFailure != nil || program.DataAnonymizingAt != nil {
+		t.Fatalf("the second run must finish, clear the failure and the mark")
 	}
 }

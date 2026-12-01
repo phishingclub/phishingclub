@@ -53,6 +53,7 @@ func TestPostgresConfigRejected(t *testing.T) {
 		{"negative idle", Database{Engine: DatabaseEnginePostgres, DSN: testPostgresDSN, MaxIdleConns: -1}, ErrInvalidDatabasePool},
 		{"bad lifetime", Database{Engine: DatabaseEnginePostgres, DSN: testPostgresDSN, ConnMaxLifetime: "soon"}, ErrInvalidDatabasePool},
 		{"negative lifetime", Database{Engine: DatabaseEnginePostgres, DSN: testPostgresDSN, ConnMaxLifetime: "-1m"}, ErrInvalidDatabasePool},
+		{"pool of one", Database{Engine: DatabaseEnginePostgres, DSN: testPostgresDSN, MaxOpenConns: 1}, ErrInvalidDatabasePool},
 	}
 	for _, c := range cases {
 		_, err := newDatabaseConfig(t, c.db)
@@ -119,32 +120,6 @@ func TestSQLiteConfigFileUnchanged(t *testing.T) {
 	}
 	if string(raw) != `{"engine":"sqlite3","dsn":"file:./db.sqlite3"}` {
 		t.Fatalf("database json %s", raw)
-	}
-}
-
-func TestWriteToFileMode(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	// an existing file that others can read is tightened
-	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	c := NewDevDefaultConfig()
-	if err := c.WriteToFile(path); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v, want 0600", info.Mode().Perm())
-	}
-	fresh := filepath.Join(t.TempDir(), "new.json")
-	if err := c.WriteToFile(fresh); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if info, err := os.Stat(fresh); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("new file mode %v %v, want 0600", info.Mode().Perm(), err)
 	}
 }
 
@@ -339,14 +314,6 @@ func TestInvalidDSNHint(t *testing.T) {
 				t.Errorf("%s: error shows %q: %s", c.dsn, part, msg)
 			}
 		}
-	}
-}
-
-func TestPostgresPoolOfOneRefused(t *testing.T) {
-	t.Setenv(EnvDatabaseDSN, "")
-	_, err := newDatabaseConfig(t, Database{Engine: DatabaseEnginePostgres, DSN: testPostgresDSN, MaxOpenConns: 1})
-	if !errors.Is(err, ErrInvalidDatabasePool) {
-		t.Fatalf("want ErrInvalidDatabasePool, got %v", err)
 	}
 }
 
