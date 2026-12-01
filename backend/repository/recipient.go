@@ -992,46 +992,75 @@ func (r *Recipient) getRandomPostgres(companyID *uuid.UUID, filtered func() *gor
 	return ToRecipient(&dbRecipient)
 }
 
-func (r *Recipient) GetByEmail(
+// GetByEmailLowerInCompanyContext looks up a recipient by a case insensitive
+// email match among the recipients of the company and the recipients without
+// a company, or among the recipients without a company when companyID is nil.
+// the supplied email is compared with the ASCII letters lowered on both sides
+// (see lowerASCII) so that the same address in a different casing (e.g.
+// Foo@bar.tld vs foo@bar.tld) is treated as the same recipient. a recipient of
+// the company is returned before one without a company, then the oldest.
+func (r *Recipient) GetByEmailLowerInCompanyContext(
 	ctx context.Context,
 	email *vo.Email,
+	companyID *uuid.UUID,
 	fields ...string,
 ) (*model.Recipient, error) {
 	var dbRecipient database.Recipient
-	res := selectTableColumns(r.DB, database.RECIPIENT_TABLE, fields).
-		Where(
-			"? = ?", col(database.RECIPIENT_TABLE, "email"),
-			email.String(),
-		).
-		First(&dbRecipient)
+	q := r.DB.Where(equalIgnoringASCIICase(
+		clause.Column{Table: database.RECIPIENT_TABLE, Name: "email"},
+		email.String(),
+	))
+	q = withCompanyIncludingNullContext(q, companyID, database.RECIPIENT_TABLE)
+	q = selectTableColumns(q, database.RECIPIENT_TABLE, fields)
+	res := q.
+		Clauses(orderTerm{expr: clause.Expr{
+			SQL:  "CASE WHEN ? IS NULL THEN 1 ELSE 0 END",
+			Vars: []any{clause.Column{Table: database.RECIPIENT_TABLE, Name: "company_id"}},
+		}}).
+		Order(clause.OrderByColumn{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: "created_at"}}).
+		Order(clause.OrderByColumn{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: "id"}}).
+		Take(&dbRecipient)
 	if res.Error != nil {
 		return nil, res.Error
 	}
 	return ToRecipient(&dbRecipient)
 }
 
-// GetByEmailLower looks up a recipient by a case insensitive email match.
-// the supplied email is compared with the ASCII letters lowered on both sides
-// (see lowerASCII) so that the same address in a different casing (e.g.
-// Foo@bar.tld vs foo@bar.tld) is treated as the same recipient. used to
-// reject a new recipient that duplicates an existing one apart from casing.
-// for resolving a specific recipient use the exact match GetByEmail instead.
-func (r *Recipient) GetByEmailLower(
+// IsEmailTaken reports whether a recipient holds the email. An email is
+// unique within a company, and a recipient without a company shares its email
+// with no other recipient. So for a company the recipients of that company
+// and the recipients without a company are checked, and for no company every
+// recipient is checked.
+//
+// A stored email matches when it equals the email with the ASCII letters
+// lowered on both sides (see lowerASCII), or equals in that way the email
+// lowered as Insert stores it, which also lowers letters outside ASCII. So a
+// new email is refused when Insert would store it as one already there.
+func (r *Recipient) IsEmailTaken(
 	ctx context.Context,
 	email *vo.Email,
-	fields ...string,
-) (*model.Recipient, error) {
-	var dbRecipient database.Recipient
-	res := selectTableColumns(r.DB, database.RECIPIENT_TABLE, fields).
-		Where(equalIgnoringASCIICase(
-			clause.Column{Table: database.RECIPIENT_TABLE, Name: "email"},
-			email.String(),
-		)).
-		First(&dbRecipient)
-	if res.Error != nil {
-		return nil, res.Error
+	companyID *uuid.UUID,
+) (bool, error) {
+	column := clause.Column{Table: database.RECIPIENT_TABLE, Name: "email"}
+	match := equalIgnoringASCIICase(column, email.String())
+	if stored := storedEmail(email.String()); stored != email.String() {
+		match = clause.Or(match, equalIgnoringASCIICase(column, stored))
 	}
-	return ToRecipient(&dbRecipient)
+	var rows []database.Recipient
+	q := r.DB.Where(match)
+	if companyID != nil {
+		q = withCompanyIncludingNullContext(q, companyID, database.RECIPIENT_TABLE)
+	}
+	q = selectTableColumns(q, database.RECIPIENT_TABLE, []string{"id"})
+	if err := q.Limit(1).Find(&rows).Error; err != nil {
+		return false, err
+	}
+	return len(rows) > 0, nil
+}
+
+// storedEmail is the email as Insert stores it
+func storedEmail(email string) string {
+	return strings.ToLower(email)
 }
 
 // GetByEmailLowerAndCompanyID looks up a recipient by a case insensitive email
@@ -1107,7 +1136,7 @@ func (r *Recipient) Insert(
 	// address in a different casing is one recipient. only applied on create so
 	// an existing stored casing is never rewritten on update
 	if email, ok := row["email"].(string); ok {
-		row["email"] = strings.ToLower(email)
+		row["email"] = storedEmail(email)
 	}
 	row["id"] = id
 	AddTimestamps(row)

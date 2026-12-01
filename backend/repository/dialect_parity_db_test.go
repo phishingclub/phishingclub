@@ -251,9 +251,15 @@ func TestIdentityMatchASCIIOnly(t *testing.T) {
 		if got := err == nil; got != c.found {
 			t.Errorf("user %q found %v, want %v (%v)", c.address, got, c.found, err)
 		}
-		_, err = recipients.GetByEmailLower(ctx, vo.NewEmailMust(c.address))
+		_, err = recipients.GetByEmailLowerInCompanyContext(ctx, vo.NewEmailMust(c.address), &companyID)
 		if got := err == nil; got != c.found {
 			t.Errorf("recipient %q found %v, want %v (%v)", c.address, got, c.found, err)
+		}
+		// a new recipient is stored with its email lowered by strings.ToLower,
+		// which makes the Kelvin sign a k, so that address is taken as well
+		taken, err := recipients.IsEmailTaken(ctx, vo.NewEmailMust(c.address), nil)
+		if err != nil || !taken {
+			t.Errorf("email %q taken %v, want true (%v)", c.address, taken, err)
 		}
 		_, err = recipients.GetByEmailLowerAndCompanyID(ctx, vo.NewEmailMust(c.address), &companyID)
 		if got := err == nil; got != c.found {

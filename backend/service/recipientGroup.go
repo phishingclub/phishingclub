@@ -181,6 +181,13 @@ func (r *RecipientGroup) Import(
 	if !model.UsableInCompany(companyID, companyIDPtr(group.CompanyID)) {
 		return nil, validate.WrapErrorWithField(errors.New("company id does not match group id"), "recipient")
 	}
+	// an import without a company into a group of a company is an import into
+	// that company: the rows match and create recipients of the company, and
+	// the recipients without a company are still matched. the lock of the
+	// group company is already held above
+	if companyID == nil {
+		companyID = companyIDPtr(group.CompanyID)
+	}
 	result, err := r.RecipientService.Import(
 		ctx,
 		session,

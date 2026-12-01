@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"sync"
 
 	"github.com/go-errors/errors"
 	"github.com/oapi-codegen/nullable"
@@ -63,32 +64,53 @@ func (r *Recipient) Create(
 	}
 	defer unlockCompany()
 	email := recipient.Email.MustGet()
-	// check if recipient already exists to avoid a unique constraint error
-	// and gorm does not return a unique constraint error but a string error depending on DB
-	// the match is case insensitive so the same address in a different casing is rejected
-	_, err = r.RecipientRepository.GetByEmailLower(
-		ctx,
-		&email,
-	)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		r.Logger.Errorw("failed to create recipient - failed to get recipient by any identifier", "error", err)
-		return nil, errs.Wrap(err)
-	}
-	if err == nil {
-		r.Logger.Debugw("email is already taken", "email", email.String())
-		return nil, validate.WrapErrorWithField(errors.New("not unique"), "email")
-	}
-	id, err := r.RecipientRepository.Insert(
-		ctx,
-		recipient,
-	)
+	id, err := r.insertWithFreeEmail(ctx, recipient, &email)
 	if err != nil {
-		r.Logger.Errorw("failed to create recipient - failed to insert recipient", "error", err)
-		return nil, errs.Wrap(err)
+		return nil, err
 	}
 	ae.Details["id"] = id.String()
 	r.AuditLogAuthorized(ae)
 
+	return id, nil
+}
+
+// recipientEmailMu is held from the check that an email is free until the
+// recipient with it is saved. No index spans the recipients of a company and
+// the recipients without a company, and the index of a company does not
+// ignore case, so two saves of one address could both pass the check. Only
+// one server runs against a database, see database/instanceLock.go, so a
+// lock in this process is enough. It is held only around the check and the
+// write, never around a network call or inside a database transaction.
+var recipientEmailMu sync.Mutex
+
+// insertWithFreeEmail inserts the recipient when no recipient holds its
+// email, see repository.Recipient.IsEmailTaken
+func (r *Recipient) insertWithFreeEmail(
+	ctx context.Context,
+	recipient *model.Recipient,
+	email *vo.Email,
+) (*uuid.UUID, error) {
+	recipientEmailMu.Lock()
+	defer recipientEmailMu.Unlock()
+	// check if the email is taken to avoid a unique constraint error, as gorm
+	// does not return a unique constraint error but a string error depending
+	// on DB. the email is unique within the company, and a recipient without a
+	// company shares its email with no other recipient. the match is case
+	// insensitive so the same address in a different casing is rejected
+	taken, err := r.RecipientRepository.IsEmailTaken(ctx, email, optionalID(recipient.CompanyID))
+	if err != nil {
+		r.Logger.Errorw("failed to create recipient - failed to check the email", "error", err)
+		return nil, errs.Wrap(err)
+	}
+	if taken {
+		r.Logger.Debugw("email is already taken", "email", email.String())
+		return nil, validate.WrapErrorWithField(errors.New("not unique"), "email")
+	}
+	id, err := r.RecipientRepository.Insert(ctx, recipient)
+	if err != nil {
+		r.Logger.Errorw("failed to create recipient - failed to insert recipient", "error", err)
+		return nil, errs.Wrap(err)
+	}
 	return id, nil
 }
 
@@ -672,13 +694,16 @@ func (r *Recipient) Import(
 			continue
 		}
 
-		// check if the recipient exists, case insensitively so the same address
-		// in a different casing updates the existing recipient instead of creating
-		// a duplicate
+		// check if the recipient exists in the company or among the recipients
+		// without a company, case insensitively so the same address in a
+		// different casing updates the existing recipient instead of creating
+		// a duplicate. a recipient of another company is never matched, the
+		// row creates a recipient of its own in this company
 		email := incoming.Email.MustGet()
-		current, err := r.RecipientRepository.GetByEmailLower(
+		current, err := r.RecipientRepository.GetByEmailLowerInCompanyContext(
 			ctx,
 			&email,
+			companyID,
 			"id", "email", "company_id",
 		)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {

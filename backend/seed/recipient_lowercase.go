@@ -2,10 +2,12 @@ package seed
 
 import (
 	"github.com/go-errors/errors"
+	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/errs"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // RecipientLowercaseReport summarises a lowercase-recipient-emails run.
@@ -14,16 +16,26 @@ type RecipientLowercaseReport struct {
 	DuplicateGroups  int
 	RecipientsMerged int
 	EmailsLowercased int
+	// ScopeConflicts counts the recipients left as they are because their
+	// lowered email is the email of a recipient in the other scope, a
+	// recipient without a company against a recipient of a company. Each is
+	// logged as a warning, to fix by hand.
+	ScopeConflicts int
 }
 
 // LowercaseRecipientEmails normalises every recipient email to lowercase and
-// merges recipients that are the same address apart from casing into one
-// canonical lowercased recipient. for each group the already lowercased row is
+// merges recipients of the same company that are the same address apart from
+// casing into one canonical lowercased recipient. recipients of different
+// companies are never merged, and the recipients without a company form a
+// group of their own. for each group the already lowercased row is
 // kept, otherwise the oldest row is kept and lowercased. every reference to a
 // merged recipient (campaign membership, group membership, events, device
 // codes) is repointed to the survivor, and any membership that would become a
-// duplicate is collapsed to one. the whole run is one transaction and is safe
-// to run more than once.
+// duplicate is collapsed to one. a recipient without a company is never
+// merged with a recipient of a company, and a recipient whose lowered email
+// is the email of one in the other scope, apart from ASCII case, is not
+// lowered but counted and logged as a conflict to fix by hand. the whole run
+// is one transaction and is safe to run more than once.
 //
 // when dryRun is true the work is performed in a transaction that is rolled
 // back, so the report reflects exactly what would change without writing any
@@ -45,6 +57,7 @@ func LowercaseRecipientEmails(db *gorm.DB, logger *zap.SugaredLogger, dryRun boo
 			"duplicateGroups", report.DuplicateGroups,
 			"recipientsToMerge", report.RecipientsMerged,
 			"emailsToLowercase", report.EmailsLowercased,
+			"scopeConflicts", report.ScopeConflicts,
 		)
 		return report, nil
 	}
@@ -56,22 +69,32 @@ func LowercaseRecipientEmails(db *gorm.DB, logger *zap.SugaredLogger, dryRun boo
 		"duplicateGroups", report.DuplicateGroups,
 		"recipientsMerged", report.RecipientsMerged,
 		"emailsLowercased", report.EmailsLowercased,
+		"scopeConflicts", report.ScopeConflicts,
 	)
 	return report, nil
 }
 
-// recipientLowercaseGroupsPostgres and recipientLowercaseGroupPostgres are
-// the postgres forms of the two group reads below. postgres lowers under the
-// C collation, where only the ASCII letters change, as sqlite LOWER does, so
-// two addresses sqlite keeps apart are not merged. The id tie break is cast
-// to text, the order sqlite gives the text ids.
+// the group reads of lowercaseRecipientEmailsInTx. A group is the recipients
+// of one company, or those without a company, whose emails are equal after
+// lowering. postgres lowers under the C collation, where only the ASCII
+// letters change, as sqlite LOWER does, so two addresses sqlite keeps apart
+// are not merged. The id tie break is cast to text on postgres, the order
+// sqlite gives the text ids. A null company matches a null company: IS on
+// sqlite, IS NOT DISTINCT FROM on postgres.
 const (
-	recipientLowercaseGroupsPostgres = `SELECT LOWER(email COLLATE "C") AS lower_email FROM recipients
+	recipientLowercaseGroupsSQLite = `SELECT company_id, LOWER(email) AS lower_email FROM recipients
 		WHERE email IS NOT NULL AND email != ''
-		GROUP BY LOWER(email COLLATE "C")
+		GROUP BY company_id, LOWER(email)
+		HAVING COUNT(*) > 1 OR SUM(CASE WHEN email = LOWER(email) THEN 1 ELSE 0 END) < COUNT(*)`
+	recipientLowercaseGroupSQLite = `SELECT id, email FROM recipients
+		WHERE email IS NOT NULL AND email != '' AND company_id IS ? AND LOWER(email) = ?
+		ORDER BY CASE WHEN email = LOWER(email) THEN 0 ELSE 1 END ASC, created_at ASC, id ASC`
+	recipientLowercaseGroupsPostgres = `SELECT company_id, LOWER(email COLLATE "C") AS lower_email FROM recipients
+		WHERE email IS NOT NULL AND email != ''
+		GROUP BY company_id, LOWER(email COLLATE "C")
 		HAVING COUNT(*) > 1 OR SUM(CASE WHEN email = LOWER(email COLLATE "C") THEN 1 ELSE 0 END) < COUNT(*)`
 	recipientLowercaseGroupPostgres = `SELECT id, email FROM recipients
-		WHERE email IS NOT NULL AND email != '' AND LOWER(email COLLATE "C") = ?
+		WHERE email IS NOT NULL AND email != '' AND company_id IS NOT DISTINCT FROM ? AND LOWER(email COLLATE "C") = ?
 		ORDER BY CASE WHEN email = LOWER(email COLLATE "C") THEN 0 ELSE 1 END ASC, created_at ASC, CAST(id AS TEXT) COLLATE "C" ASC`
 )
 
@@ -82,12 +105,10 @@ func lowercaseRecipientEmailsInTx(tx *gorm.DB, logger *zap.SugaredLogger, report
 	// one recipient shares it or because the single recipient is not stored
 	// lowercased
 	var keys []struct {
-		LowerEmail string `gorm:"column:lower_email"`
+		CompanyID  *uuid.UUID `gorm:"column:company_id"`
+		LowerEmail string     `gorm:"column:lower_email"`
 	}
-	groupsSQL := "SELECT LOWER(email) AS lower_email FROM " + database.RECIPIENT_TABLE +
-		" WHERE email IS NOT NULL AND email != ''" +
-		" GROUP BY LOWER(email)" +
-		" HAVING COUNT(*) > 1 OR SUM(CASE WHEN email = LOWER(email) THEN 1 ELSE 0 END) < COUNT(*)"
+	groupsSQL := recipientLowercaseGroupsSQLite
 	if database.IsPostgres(tx) {
 		groupsSQL = recipientLowercaseGroupsPostgres
 	}
@@ -104,13 +125,11 @@ func lowercaseRecipientEmailsInTx(tx *gorm.DB, logger *zap.SugaredLogger, report
 			ID    string `gorm:"column:id"`
 			Email string `gorm:"column:email"`
 		}
-		groupSQL := "SELECT id, email FROM " + database.RECIPIENT_TABLE +
-			" WHERE email IS NOT NULL AND email != '' AND LOWER(email) = ?" +
-			" ORDER BY CASE WHEN email = LOWER(email) THEN 0 ELSE 1 END ASC, created_at ASC, id ASC"
+		groupSQL := recipientLowercaseGroupSQLite
 		if database.IsPostgres(tx) {
 			groupSQL = recipientLowercaseGroupPostgres
 		}
-		err := tx.Raw(groupSQL, k.LowerEmail).Scan(&rows).Error
+		err := tx.Raw(groupSQL, k.CompanyID, k.LowerEmail).Scan(&rows).Error
 		if err != nil {
 			return errs.Wrap(err)
 		}
@@ -128,10 +147,23 @@ func lowercaseRecipientEmailsInTx(tx *gorm.DB, logger *zap.SugaredLogger, report
 			report.RecipientsMerged++
 		}
 		if survivor.Email != k.LowerEmail {
-			if err := tx.Exec(
-				"UPDATE "+database.RECIPIENT_TABLE+" SET email = ? WHERE id = ?",
-				k.LowerEmail, survivor.ID,
-			).Error; err != nil {
+			other, err := recipientInOtherScope(tx, k.CompanyID, k.LowerEmail)
+			if err != nil {
+				return errs.Wrap(err)
+			}
+			if other != "" {
+				report.ScopeConflicts++
+				logger.Warnw("recipient email not lowercased, a recipient in the other scope has the same email, fix by hand",
+					"recipient", survivor.ID,
+					"email", survivor.Email,
+					"companyID", k.CompanyID,
+					"otherRecipient", other,
+				)
+				continue
+			}
+			if err := tx.Table(database.RECIPIENT_TABLE).
+				Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: survivor.ID}).
+				Update("email", k.LowerEmail).Error; err != nil {
 				return errs.Wrap(err)
 			}
 			report.EmailsLowercased++
@@ -143,6 +175,36 @@ func lowercaseRecipientEmailsInTx(tx *gorm.DB, logger *zap.SugaredLogger, report
 		)
 	}
 	return nil
+}
+
+// recipientInOtherScope returns the id of a recipient in the other scope
+// whose email is lowerEmail apart from ASCII case, or empty when there is
+// none. The other scope of a recipient without a company (companyID nil) is
+// every recipient of a company, the other scope of a recipient of a company
+// is the recipients without a company. postgres lowers under the C
+// collation, as the group reads do.
+func recipientInOtherScope(tx *gorm.DB, companyID *uuid.UUID, lowerEmail string) (string, error) {
+	email := clause.Column{Name: "email"}
+	match := clause.Expr{SQL: "LOWER(?) = ?", Vars: []any{email, lowerEmail}}
+	if database.IsPostgres(tx) {
+		match = clause.Expr{SQL: `LOWER(? COLLATE "C") = ?`, Vars: []any{email, lowerEmail}}
+	}
+	company := clause.Column{Name: "company_id"}
+	var scope clause.Expression = clause.Eq{Column: company, Value: nil}
+	if companyID == nil {
+		scope = clause.Neq{Column: company, Value: nil}
+	}
+	var ids []string
+	err := tx.Table(database.RECIPIENT_TABLE).
+		Where(match).
+		Where(scope).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "created_at"}}).
+		Limit(1).
+		Pluck("id", &ids).Error
+	if err != nil || len(ids) == 0 {
+		return "", err
+	}
+	return ids[0], nil
 }
 
 // mergeRecipient repoints every reference from fromID to toID, collapsing any

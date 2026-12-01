@@ -522,12 +522,7 @@ func (c *Scim) CreateUser(g *gin.Context) {
 	base := scimBaseURL(g, companyID)
 	created, err := c.ScimService.CreateUser(g.Request.Context(), companyID, result.Config, &req, base)
 	if err != nil {
-		if isConflictError(err) {
-			scimError(g, http.StatusConflict, err.Error(), "uniqueness")
-			return
-		}
-		if isValidationError(err) {
-			scimError(g, http.StatusBadRequest, err.Error(), "invalidValue")
+		if scimUserWriteError(g, err) {
 			return
 		}
 		c.Logger.Errorw("scim create user: error", "error", err)
@@ -566,8 +561,7 @@ func (c *Scim) ReplaceUser(g *gin.Context) {
 			scimError(g, http.StatusNotFound, "user not found")
 			return
 		}
-		if isValidationError(err) {
-			scimError(g, http.StatusBadRequest, err.Error(), "invalidValue")
+		if scimUserWriteError(g, err) {
 			return
 		}
 		c.Logger.Errorw("scim replace user: error", "error", err)
@@ -606,8 +600,7 @@ func (c *Scim) PatchUser(g *gin.Context) {
 			scimError(g, http.StatusNotFound, "user not found")
 			return
 		}
-		if isValidationError(err) {
-			scimError(g, http.StatusBadRequest, err.Error(), "invalidValue")
+		if scimUserWriteError(g, err) {
 			return
 		}
 		c.Logger.Errorw("scim patch user: error", "error", err)
@@ -646,6 +639,21 @@ func (c *Scim) DeleteUser(g *gin.Context) {
 	go c.ScimService.UpdateLastSync(context.Background(), result.Config)
 	// RFC 7644 §3.6, successful DELETE returns 204 No Content
 	g.Status(http.StatusNoContent)
+}
+
+// scimUserWriteError writes the response of a user create, replace or patch
+// that failed on a taken email or userName (409 uniqueness) or on an invalid
+// value (400), and reports whether it wrote one
+func scimUserWriteError(g *gin.Context, err error) bool {
+	if isConflictError(err) {
+		scimError(g, http.StatusConflict, err.Error(), "uniqueness")
+		return true
+	}
+	if isValidationError(err) {
+		scimError(g, http.StatusBadRequest, err.Error(), "invalidValue")
+		return true
+	}
+	return false
 }
 
 // isValidationError returns true when the error wraps an errs.ValidationError

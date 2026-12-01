@@ -2,6 +2,7 @@ package seed
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/app"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -196,5 +198,158 @@ func TestLureCodeDuplicatesReleased(t *testing.T) {
 	}
 	if ok, err := testdb.HasIndex(db, "idx_campaign_recipients_lure_code"); err != nil || !ok {
 		t.Fatalf("unique index must exist again: %v %v", ok, err)
+	}
+}
+
+// recipientIndexes returns the definition of every index of the recipients
+// table by name
+func recipientIndexes(t *testing.T, db *gorm.DB) map[string]string {
+	t.Helper()
+	var rows []struct {
+		Name string `gorm:"column:name"`
+		Def  string `gorm:"column:def"`
+	}
+	query := `SELECT name, COALESCE(sql, '') AS def FROM sqlite_master WHERE type = 'index' AND tbl_name = 'recipients'`
+	if testdb.IsPostgres() {
+		query = `SELECT indexname AS name, indexdef AS def FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'recipients'`
+	}
+	if err := db.Raw(query).Scan(&rows).Error; err != nil {
+		t.Fatalf("indexes: %v", err)
+	}
+	out := map[string]string{}
+	for _, r := range rows {
+		out[r.Name] = r.Def
+	}
+	return out
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// TestRecipientEmailIndexUpgrade starts from the schema where the email was
+// unique across every company, with data, and runs the migration. The old
+// index is gone, the per company and the shared indexes exist, the indexes
+// are exactly those of a new install, and the rows keep their rules.
+func TestRecipientEmailIndexUpgrade(t *testing.T) {
+	log := zap.NewNop().Sugar()
+
+	fresh, err := testdb.Open(t, filepath.Join(t.TempDir(), "fresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateSchema(fresh, log); err != nil {
+		t.Fatalf("fresh migrate: %v", err)
+	}
+	want := recipientIndexes(t, fresh)
+
+	db, err := testdb.Open(t, filepath.Join(t.TempDir(), "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateSchema(db, log); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	// the schema before: one unique index on the email, named by gorm
+	for _, stmt := range []string{
+		`DROP INDEX idx_recipients_company_id_email`,
+		`DROP INDEX idx_recipients_email_shared`,
+		`CREATE UNIQUE INDEX idx_recipients_email ON recipients (email)`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if testdb.IsPostgres() {
+		if err := db.Exec(`DELETE FROM schema_index_versions WHERE name = ?`, "idx_recipients_email_shared").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	a, b := uuid.New(), uuid.New()
+	for _, id := range []uuid.UUID{a, b} {
+		if err := db.Create(&database.Company{ID: id, CreatedAt: &now, UpdatedAt: &now, Name: id.String(), AssetsKey: id.String()}).Error; err != nil {
+			t.Fatalf("company: %v", err)
+		}
+	}
+	insert := func(email *string, companyID *uuid.UUID) error {
+		id := uuid.New()
+		return db.Create(&database.Recipient{ID: &id, CreatedAt: &now, UpdatedAt: &now, Email: email, CompanyID: companyID}).Error
+	}
+	str := func(s string) *string { return &s }
+	for _, r := range []struct {
+		email     *string
+		companyID *uuid.UUID
+	}{
+		{str("kate@corp.test"), &a},
+		{str("Bob@corp.test"), &b},
+		{str("bob@corp.test"), &a},
+		{str("shared@corp.test"), nil},
+		{nil, nil},
+		{nil, nil},
+		{nil, &a},
+		{nil, &a},
+	} {
+		if err := insert(r.email, r.companyID); err != nil {
+			t.Fatalf("old data: %v", err)
+		}
+	}
+	if err := insert(str("kate@corp.test"), &b); !repository.IsUniqueViolation(err, repository.AnyUniqueKey) {
+		t.Fatalf("the old index must refuse the email in another company, got %v", err)
+	}
+
+	if err := MigrateSchema(db, log); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	got := recipientIndexes(t, db)
+	if strings.Join(sortedKeys(got), ",") != strings.Join(sortedKeys(want), ",") {
+		t.Fatalf("indexes after the upgrade\n%v\nwant those of a new install\n%v", sortedKeys(got), sortedKeys(want))
+	}
+	if _, ok := got["idx_recipients_email"]; ok {
+		t.Fatal("the old unique index is still there")
+	}
+	perCompany := got["idx_recipients_company_id_email"]
+	if !strings.Contains(perCompany, "UNIQUE") || !strings.Contains(perCompany, "company_id") || !strings.Contains(perCompany, "email") {
+		t.Fatalf("per company index %q", perCompany)
+	}
+	shared := got["idx_recipients_email_shared"]
+	if !strings.Contains(shared, "UNIQUE") || !strings.Contains(shared, "company_id IS NULL") {
+		t.Fatalf("shared index %q", shared)
+	}
+	if testdb.IsPostgres() {
+		var n int64
+		if err := db.Raw(`SELECT COUNT(*) FROM schema_index_versions WHERE name = ?`, "idx_recipients_email_shared").Scan(&n).Error; err != nil || n != 1 {
+			t.Fatalf("shared index record %d %v", n, err)
+		}
+	}
+
+	// the rules after the upgrade
+	if err := insert(str("kate@corp.test"), &b); err != nil {
+		t.Fatalf("the email in another company: %v", err)
+	}
+	if err := insert(str("kate@corp.test"), &a); !repository.IsUniqueViolation(err, repository.AnyUniqueKey) {
+		t.Fatalf("the email twice in a company: want a unique violation, got %v", err)
+	}
+	if err := insert(str("shared@corp.test"), nil); !repository.IsUniqueViolation(err, repository.AnyUniqueKey) {
+		t.Fatalf("two shared recipients with one email: want a unique violation, got %v", err)
+	}
+	if err := insert(nil, nil); err != nil {
+		t.Fatalf("recipients without an email: %v", err)
+	}
+
+	// a second start keeps the indexes as they are
+	if err := MigrateSchema(db, log); err != nil {
+		t.Fatalf("second start: %v", err)
+	}
+	again := recipientIndexes(t, db)
+	for name, def := range got {
+		if again[name] != def {
+			t.Errorf("index %s changed on the second start: %q, was %q", name, again[name], def)
+		}
 	}
 }

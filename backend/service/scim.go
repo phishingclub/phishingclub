@@ -1088,7 +1088,9 @@ func (s *Scim) GetUser(
 }
 
 // CreateUser provisions a new recipient from a SCIM User resource.
-// duplicate userName within the same company returns a 409 ConflictError.
+// duplicate userName within the same company returns a 409 ConflictError, as
+// does the email of a recipient without a company, which every company shares.
+// a recipient of another company is not seen and does not conflict.
 // group membership from the groups array is applied after the recipient is persisted.
 func (s *Scim) CreateUser(
 	ctx context.Context,
@@ -1112,12 +1114,9 @@ func (s *Scim) CreateUser(
 		return nil, errs.NewValidationError(fmt.Errorf("invalid email %q: %w", email, err))
 	}
 
-	// reject duplicate userName, rfc 7644 requires 409 for uniqueness conflicts.
-	// the lookup is case-insensitive so John@X.com and john@x.com collide.
-	existingByEmail, err := s.RecipientRepository.GetByEmailLowerAndCompanyID(ctx, emailVO, companyID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		s.Logger.Errorw("scim create user: lookup by email failed", "error", err, "email", email)
-		return nil, errs.Wrap(err)
+	existingByEmail, recipientID, err := s.findOrInsertUser(ctx, companyID, emailVO, scimUser)
+	if err != nil {
+		return nil, err
 	}
 	if existingByEmail != nil {
 		// if the existing recipient was SCIM soft-deleted, the IdP is re-provisioning
@@ -1145,19 +1144,6 @@ func (s *Scim) CreateUser(
 		return nil, errs.NewConflictError(fmt.Errorf("a user with userName %q already exists", scimUserNameFrom(scimUser)))
 	}
 
-	// create new recipient
-	var recipientID *uuid.UUID
-	r := scimUserToRecipient(scimUser, companyID)
-	id, err := s.RecipientRepository.Insert(ctx, r)
-	if err != nil {
-		if isScimUniqueConflict(err) {
-			return nil, errs.NewConflictError(fmt.Errorf("a user with userName %q already exists", scimUserNameFrom(scimUser)))
-		}
-		s.Logger.Errorw("scim create user: failed to insert recipient", "error", err)
-		return nil, errs.Wrap(err)
-	}
-	recipientID = id
-
 	// add to any groups specified in the request
 	if err := s.syncUserGroupMembership(ctx, companyID, recipientID, scimUser.Groups); err != nil {
 		s.Logger.Warnw("scim create user: failed to sync group membership", "error", err)
@@ -1174,6 +1160,50 @@ func (s *Scim) CreateUser(
 	s.auditScim("Scim.CreateUser", config, map[string]any{"recipientId": recipientID.String()})
 	u := recipientToScimUser(created, baseURL)
 	return &u, nil
+}
+
+// findOrInsertUser returns the recipient of the company that holds the email
+// of the SCIM user, or else inserts a new recipient and returns its id. A
+// conflict is returned when the email is taken by a recipient without a
+// company. recipientEmailMu is held from the lookup to the insert.
+func (s *Scim) findOrInsertUser(
+	ctx context.Context,
+	companyID *uuid.UUID,
+	email *vo.Email,
+	scimUser *ScimUser,
+) (*model.Recipient, *uuid.UUID, error) {
+	recipientEmailMu.Lock()
+	defer recipientEmailMu.Unlock()
+	// reject duplicate userName, rfc 7644 requires 409 for uniqueness conflicts.
+	// the lookup is case insensitive so John@X.com and john@x.com collide.
+	existing, err := s.RecipientRepository.GetByEmailLowerAndCompanyID(ctx, email, companyID)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		s.Logger.Errorw("scim create user: lookup by email failed", "error", err, "email", email.String())
+		return nil, nil, errs.Wrap(err)
+	}
+	if existing != nil {
+		return existing, nil, nil
+	}
+	// a recipient without a company is shared with every company, its email
+	// may not be used by a recipient of the company. only such a recipient is
+	// left to find here, the recipients of other companies are not checked
+	taken, err := s.RecipientRepository.IsEmailTaken(ctx, email, companyID)
+	if err != nil {
+		s.Logger.Errorw("scim create user: email check failed", "error", err)
+		return nil, nil, errs.Wrap(err)
+	}
+	if taken {
+		return nil, nil, errs.NewConflictError(fmt.Errorf("a user with userName %q already exists", scimUserNameFrom(scimUser)))
+	}
+	id, err := s.RecipientRepository.Insert(ctx, scimUserToRecipient(scimUser, companyID))
+	if err != nil {
+		if isScimUniqueConflict(err) {
+			return nil, nil, errs.NewConflictError(fmt.Errorf("a user with userName %q already exists", scimUserNameFrom(scimUser)))
+		}
+		s.Logger.Errorw("scim create user: failed to insert recipient", "error", err)
+		return nil, nil, errs.Wrap(err)
+	}
+	return nil, id, nil
 }
 
 // deprovisionedUserResponse builds the SCIM body returned after a user has been
@@ -1929,6 +1959,7 @@ func (s *Scim) applyScimUserToRecipient(
 	// PUT is a full replace (RFC 7644 §3.5.1): attributes absent from the
 	// request are cleared. email is the one exception, it is required, so an
 	// absent or invalid email leaves the existing address untouched.
+	storedEmail := recipientEmailString(existing)
 	existing.ScimUserName.Set(*vo.NewOptionalString127Must(truncate(scimUserNameFrom(scimUser), 127)))
 	// email, stored lowercased for case-insensitive matching
 	if email, err := canonicalEmailLower(scimUser); err == nil && email != "" {
@@ -1964,9 +1995,50 @@ func (s *Scim) applyScimUserToRecipient(
 	// language from preferredLanguage, or locale when that is absent or not known
 	existing.Language.Set(scimLanguageFrom(scimUser))
 
+	return s.saveRecipient(ctx, existing, storedEmail)
+}
+
+// recipientEmailString returns the email of a recipient, empty when it has none
+func recipientEmailString(r *model.Recipient) string {
+	if email, err := r.Email.Get(); err == nil {
+		return email.String()
+	}
+	return ""
+}
+
+// sameStoredEmail reports whether email is the stored address apart from case:
+// equal with the ASCII letters lowered, the way the database compares, either
+// as given or lowered as a new recipient is stored
+func sameStoredEmail(stored, email string) bool {
+	return asciiLower(email) == asciiLower(stored) ||
+		asciiLower(strings.ToLower(email)) == asciiLower(stored)
+}
+
+// saveRecipient updates the recipient. When its email is no longer
+// storedEmail, a conflict is returned if another recipient of its company, or
+// a recipient without a company, holds the email, and recipientEmailMu is held
+// from that check to the update. A unique index error of the update is also
+// returned as a conflict.
+func (s *Scim) saveRecipient(ctx context.Context, existing *model.Recipient, storedEmail string) error {
 	id := existing.ID.MustGet()
+	email, err := existing.Email.Get()
+	if err == nil && !sameStoredEmail(storedEmail, email.String()) {
+		recipientEmailMu.Lock()
+		defer recipientEmailMu.Unlock()
+		taken, err := s.RecipientRepository.IsEmailTaken(ctx, &email, optionalID(existing.CompanyID))
+		if err != nil {
+			s.Logger.Errorw("scim update user: email check failed", "error", err)
+			return errs.Wrap(err)
+		}
+		if taken {
+			return errs.NewConflictError(fmt.Errorf("a user with email %q already exists", email.String()))
+		}
+	}
 	if err := s.RecipientRepository.UpdateByID(ctx, &id, existing); err != nil {
-		s.Logger.Errorw("scim apply user: failed to update recipient", "error", err)
+		if isScimUniqueConflict(err) {
+			return errs.NewConflictError(fmt.Errorf("a user with email %q already exists", recipientEmailString(existing)))
+		}
+		s.Logger.Errorw("scim update user: failed to update recipient", "error", err)
 		return errs.Wrap(err)
 	}
 	return nil
@@ -2013,6 +2085,7 @@ func (s *Scim) applyPatchOperation(
 	language string,
 ) (bool, error) {
 	path := strings.ToLower(op.Path)
+	storedEmail := recipientEmailString(existing)
 
 	// handle active flag, false means deprovision the recipient
 	if path == "active" {
@@ -2041,11 +2114,7 @@ func (s *Scim) applyPatchOperation(
 				return false, err
 			}
 		}
-		id := existing.ID.MustGet()
-		if err := s.RecipientRepository.UpdateByID(ctx, &id, existing); err != nil {
-			return false, errs.Wrap(err)
-		}
-		return false, nil
+		return false, s.saveRecipient(ctx, existing, storedEmail)
 	}
 
 	// single attribute path, only apply values that map to our data model
@@ -2099,11 +2168,7 @@ func (s *Scim) applyPatchOperation(
 		existing.Language.Set(language)
 	}
 
-	id := existing.ID.MustGet()
-	if err := s.RecipientRepository.UpdateByID(ctx, &id, existing); err != nil {
-		return false, errs.Wrap(err)
-	}
-	return false, nil
+	return false, s.saveRecipient(ctx, existing, storedEmail)
 }
 
 // applyAttributeMap applies a flat attribute map from a no-path PatchOp.
