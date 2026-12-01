@@ -3591,13 +3591,15 @@ export class API {
 		 * @param {Object[]} import.recipients // TODO define type for recipients
 		 * @param {string} import.companyID
 		 * @param {boolean} import.ignoreOverwriteEmptyFields existing recipient data for empty fields
+		 * @param {Array<{file: string, line: number}>} [import.notUTF8] lines of the files that are not UTF-8
 		 * @returns {Promise<ApiResponse>}
 		 */
-		import: async ({ recipients, companyID, ignoreOverwriteEmptyFields = false }) => {
+		import: async ({ recipients, companyID, ignoreOverwriteEmptyFields = false, notUTF8 = [] }) => {
 			return await postJSON(this.getPath(`/recipient/import`), {
 				recipients: recipients,
 				ignoreOverwriteEmptyFields: ignoreOverwriteEmptyFields,
-				companyID: companyID
+				companyID: companyID,
+				notUTF8: notUTF8
 			});
 		},
 
@@ -3609,18 +3611,21 @@ export class API {
 		 * @param {string} import.groupID
 		 * @param {string} import.companyID
 		 * @param {boolean} import.ignoreOverwriteEmptyFields existing recipient data for empty fields
+		 * @param {Array<{file: string, line: number}>} [import.notUTF8] lines of the files that are not UTF-8
 		 * @returns {Promise<ApiResponse>}
 		 */
 		importToGroup: async ({
 			recipients,
 			groupID,
 			companyID,
-			ignoreOverwriteEmptyFields = false
+			ignoreOverwriteEmptyFields = false,
+			notUTF8 = []
 		}) => {
 			return await putJSON(this.getPath(`/recipient/group/${groupID}/import`), {
 				recipients: recipients,
 				ignoreOverwriteEmptyFields: ignoreOverwriteEmptyFields,
-				companyID: companyID
+				companyID: companyID,
+				notUTF8: notUTF8
 			});
 		},
 

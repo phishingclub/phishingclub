@@ -2,13 +2,13 @@
 // the postgres dialector. It imports no package of the application, so the
 // database package, the repositories and the test helper can all use it.
 //
-// The repository helpers that return SQL text without a *gorm.DB at hand,
-// such as TableColumn, quote through the engine set here. The process opens
-// one database, so the engine is set once when it opens: by
-// database.FromConfig in the application and by testdb.Open in the tests,
-// which pick one engine per test process. A second engine in the same
-// process is refused, as those helpers would quote for the wrong one. Before
-// it is set the engine is sqlite.
+// Code without a *gorm.DB at hand asks IsPostgres for the engine set here.
+// The process opens one database, so the engine is set once when it opens:
+// by database.FromConfig in the application and by testdb.Open in the
+// tests, which pick one engine per test process. A second engine in the
+// same process is refused, as that code would answer for the wrong one.
+// Before it is set the engine is sqlite. SQL quoting never uses it: gorm
+// quotes with the dialector of the statement.
 package dbengine
 
 import (
@@ -19,6 +19,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -90,9 +91,37 @@ func NewPostgres(config postgres.Config) gorm.Dialector {
 }
 
 // translatingDialector is the postgres dialector with a translation that
-// keeps the driver error, see NewPostgres
+// keeps the driver error, see NewPostgres. It also cleans every bound text
+// value, see BindVarTo, and migrates varchar columns as text, see Migrator.
 type translatingDialector struct {
 	*postgres.Dialector
+}
+
+// BindVarTo writes the placeholder of the value gorm just added to the
+// statement. Before that the value is cleaned with CleanValue, as postgres
+// refuses a NUL and invalid UTF-8 in text that sqlite stores. gorm adds every
+// bound value of every statement through here, writes, WHERE values, IN
+// lists and raw SQL alike, so a lookup cleans its value the same way the
+// write did. Only the bound copy in the statement is changed, never the
+// memory of the caller.
+func (d translatingDialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v any) {
+	if n := len(stmt.Vars); n > 0 {
+		if cleaned, changed := CleanValue(v); changed && sameVar(stmt.Vars[n-1], v) {
+			stmt.Vars[n-1] = cleaned
+		}
+	}
+	d.Dialector.BindVarTo(writer, stmt, v)
+}
+
+// Migrator returns the postgres migrator that creates and migrates varchar
+// columns as text, see widenMigrator. The inner migrator keeps the gorm
+// postgres dialector value, which its column type probe needs.
+func (d translatingDialector) Migrator(db *gorm.DB) gorm.Migrator {
+	inner, ok := d.Dialector.Migrator(db).(postgres.Migrator)
+	if !ok {
+		return d.Dialector.Migrator(db)
+	}
+	return widenMigrator{Migrator: inner}
 }
 
 // Translate maps a driver error onto the gorm error of the same kind and

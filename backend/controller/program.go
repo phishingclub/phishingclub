@@ -14,12 +14,12 @@ import (
 
 // programColumns maps the frontend sort names to backend columns.
 var programColumns = map[string]string{
-	"created_at": repository.TableColumn(database.PROGRAM_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.PROGRAM_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.PROGRAM_TABLE, "name"),
-	"start_at":   repository.TableColumn(database.PROGRAM_TABLE, "start_at"),
-	"started_at": repository.TableColumn(database.PROGRAM_TABLE, "started_at"),
-	"paused_at":  repository.TableColumn(database.PROGRAM_TABLE, "paused_at"),
+	"created_at": repository.ColumnRef(database.PROGRAM_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.PROGRAM_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.PROGRAM_TABLE, "name"),
+	"start_at":   repository.ColumnRef(database.PROGRAM_TABLE, "start_at"),
+	"started_at": repository.ColumnRef(database.PROGRAM_TABLE, "started_at"),
+	"paused_at":  repository.ColumnRef(database.PROGRAM_TABLE, "paused_at"),
 }
 
 // programCompanyIDQuery reads the optional companyID query of a program

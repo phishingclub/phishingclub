@@ -14,9 +14,9 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var PageColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.PAGE_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.PAGE_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.PAGE_TABLE, "name"),
+	"created_at": repository.ColumnRef(database.PAGE_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.PAGE_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.PAGE_TABLE, "name"),
 }
 
 // Page is a Page controller

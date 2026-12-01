@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
+	"github.com/phishingclub/phishingclub/database/dbengine"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/vo"
@@ -21,11 +22,39 @@ func contentHash(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// fpText is s as the database gives it back after a write. Postgres keeps a
+// NUL and invalid UTF-8 cleaned (dbengine.CleanText), sqlite keeps s as is.
+// A fingerprint of package content is compared with one of the stored
+// entity, so both sides clean the same way and a page with Latin-1 bytes
+// does not read as changed. Text read from the database is already clean, so
+// its fingerprint stays the same.
+func fpText(s string) string {
+	if raw := fpSQLiteText.Load(); raw != nil {
+		if r, ok := (*raw)[s]; ok {
+			return r
+		}
+		return s
+	}
+	if dbengine.IsPostgres() {
+		return dbengine.CleanText(s)
+	}
+	return s
+}
+
+// declName is a name a package declares as the database gives it back as a
+// stored SourceName: trimmed and cleaned like fpText. The package side of every
+// compare with a stored SourceName or entity name uses it, so a declared name
+// with a NUL (a YAML "\0" escape) still finds its resource on postgres. On
+// sqlite it is the trimmed name.
+func declName(s string) string {
+	return fpText(strings.TrimSpace(s))
+}
+
 // pageFingerprint and emailFingerprint cover the name as well as the content, so
 // a rename reads as drift too; the entity is still matched by its source name.
 // A NUL joins the fields so values cannot run together.
 func pageFingerprint(p *model.Page) string {
-	return contentHash(nullableString64(p.Name) + "\x00" + pageContentOf(p))
+	return contentHash(fpText(nullableString64(p.Name)) + "\x00" + fpText(pageContentOf(p)))
 }
 
 func emailMetaOf(e *model.Email) (subject, from, envelope string) {
@@ -43,9 +72,7 @@ func emailMetaOf(e *model.Email) (subject, from, envelope string) {
 
 func emailFingerprint(e *model.Email) string {
 	subject, from, envelope := emailMetaOf(e)
-	return contentHash(strings.Join([]string{
-		nullableString64(e.Name), subject, from, envelope, emailContentOf(e),
-	}, "\x00"))
+	return hashParts(nullableString64(e.Name), subject, from, envelope, emailContentOf(e))
 }
 
 // The fingerprints below cover the meaningful content fields of each type. They
@@ -53,9 +80,14 @@ func emailFingerprint(e *model.Email) string {
 // hash and a later drift hash are comparable.
 
 // hashParts joins the fields with a NUL and hashes them, so values cannot run
-// together into a false match.
+// together into a false match. Each field is cleaned as the database stores
+// it, see fpText.
 func hashParts(parts ...string) string {
-	return contentHash(strings.Join(parts, "\x00"))
+	cleaned := make([]string, len(parts))
+	for i, p := range parts {
+		cleaned[i] = fpText(p)
+	}
+	return contentHash(strings.Join(cleaned, "\x00"))
 }
 
 // optStr reads any nullable vo value that has a String method, returning the
@@ -174,7 +206,9 @@ func smtpFieldsFingerprint(m *model.SMTPConfiguration) string {
 
 // smtpFingerprint hashes the fields plus the custom headers in a stable order.
 // A configuration with no headers hashes the same as the fields alone, so a
-// baseline recorded before headers were part of the hash still matches.
+// baseline recorded before headers were part of the hash still matches. Each
+// header is cleaned before the sort, as cleaning can change the order, so the
+// package side sorts the same way as the stored side.
 func smtpFingerprint(m *model.SMTPConfiguration) string {
 	if len(m.Headers) == 0 {
 		return smtpFieldsFingerprint(m)
@@ -184,7 +218,7 @@ func smtpFingerprint(m *model.SMTPConfiguration) string {
 		if h == nil {
 			continue
 		}
-		hs = append(hs, optStr(h.Key)+"\x01"+optStr(h.Value))
+		hs = append(hs, fpText(optStr(h.Key))+"\x01"+fpText(optStr(h.Value)))
 	}
 	sort.Strings(hs)
 	return hashParts(smtpFieldsFingerprint(m), strings.Join(hs, "\x02"))

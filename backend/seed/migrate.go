@@ -17,14 +17,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// InitialInstallAndSeed installs the initial database migrations
-func initialInstallAndSeed(
-	db *gorm.DB,
-	repositories *app.Repositories,
-	logger *zap.SugaredLogger,
-	usingSystemd bool,
-) error {
-	tables := []any{
+// SchemaTables are the tables the install migrates, in migration order. The
+// sqlite to postgres copy reads its table list from them too.
+func SchemaTables() []any {
+	return []any{
 		&database.Asset{},
 		&database.AssetHeader{},
 		&database.Option{},
@@ -87,55 +83,28 @@ func initialInstallAndSeed(
 		&database.ProgramWebhook{},
 		&database.ProgramLanguageRoute{},
 	}
+}
 
-	// disable foreign key constraints temporarily for sqlite to allow table
-	// recreation. postgres alters tables in place and needs no such step.
-	isSQLite := database.IsSQLite(db)
-	if isSQLite {
-		logger.Debug("disabling foreign key constraints for migration")
-		if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
-			return errs.Wrap(errors.Errorf("failed to disable foreign keys: %w", err))
-		}
-	}
+// StartupMigration runs the schema build, the seeds and the data migrations
+// that a server start of a production build runs, and nothing else: no
+// development data and no exit of the process on an error, in every build.
+// The sqlite to postgres copy runs it on the target after the commit.
+func StartupMigration(db *gorm.DB, repositories *app.Repositories, logger *zap.SugaredLogger) error {
+	return initialInstallAndSeed(db, repositories, logger, false)
+}
 
-	// create tables
-	logger.Debug("migrating tables")
-	err := db.AutoMigrate(
-		tables...,
-	)
-	if err != nil {
-		// re-enable foreign keys before returning error
-		if isSQLite {
-			db.Exec("PRAGMA foreign_keys = ON")
-		}
-		return errs.Wrap(
-			errors.Errorf("failed to migrate database: %w", err),
-		)
-	}
-
-	// re-enable foreign key constraints
-	if isSQLite {
-		logger.Debug("re-enabling foreign key constraints after migration")
-		if err := db.Exec("PRAGMA foreign_keys = ON").Error; err != nil {
-			return errs.Wrap(errors.Errorf("failed to re-enable foreign keys: %w", err))
-		}
-	}
-	for _, table := range tables {
-		t, ok := table.(database.Migrater)
-		if !ok {
-			// logger.Debugw("table has no extra migration", "table", table)
-			continue
-		}
-		// logger.Debugw("running extra migration for table", "table", table)
-		err := t.Migrate(db)
-		if err != nil {
-			return errs.Wrap(
-				errors.Errorf("failed to run extra migration for table %T: %w", table, err),
-			)
-		}
+// InitialInstallAndSeed installs the initial database migrations
+func initialInstallAndSeed(
+	db *gorm.DB,
+	repositories *app.Repositories,
+	logger *zap.SugaredLogger,
+	usingSystemd bool,
+) error {
+	if err := MigrateSchema(db, logger); err != nil {
+		return err
 	}
 	// seed settings levels default values
-	err = SeedSettings(db, usingSystemd)
+	err := SeedSettings(db, usingSystemd)
 	if err != nil {
 		return errs.Wrap(
 			errors.Errorf("failed to seed log levels: %w", err),
@@ -175,6 +144,73 @@ func initialInstallAndSeed(
 		return errs.Wrap(
 			errors.Errorf("failed to run data migrations: %w", err),
 		)
+	}
+	return nil
+}
+
+// MigrateSchema makes the tables, columns and indexes of the install and
+// runs the extra migration of each table, without seeding any row. The
+// install runs it first; the sqlite to postgres copy runs it alone on the
+// empty target before it copies the rows.
+func MigrateSchema(db *gorm.DB, logger *zap.SugaredLogger) error {
+	tables := SchemaTables()
+
+	// disable foreign key constraints temporarily for sqlite to allow table
+	// recreation. postgres alters tables in place and needs no such step.
+	isSQLite := database.IsSQLite(db)
+	if isSQLite {
+		logger.Debug("disabling foreign key constraints for migration")
+		if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+			return errs.Wrap(errors.Errorf("failed to disable foreign keys: %w", err))
+		}
+	}
+
+	// create tables
+	logger.Debug("migrating tables")
+	err := db.AutoMigrate(
+		tables...,
+	)
+	if err != nil {
+		// re-enable foreign keys before returning error
+		if isSQLite {
+			db.Exec("PRAGMA foreign_keys = ON")
+		}
+		return errs.Wrap(
+			errors.Errorf("failed to migrate database: %w", err),
+		)
+	}
+
+	// postgres only: the table of index ddl hashes is made by the first
+	// ensureIndex, migrate it on every start like the tables above so an
+	// existing one follows its entity too
+	if database.IsPostgres(db) {
+		if err := db.AutoMigrate(&database.SchemaIndexVersion{}); err != nil {
+			return errs.Wrap(
+				errors.Errorf("failed to migrate database: %w", err),
+			)
+		}
+	}
+
+	// re-enable foreign key constraints
+	if isSQLite {
+		logger.Debug("re-enabling foreign key constraints after migration")
+		if err := db.Exec("PRAGMA foreign_keys = ON").Error; err != nil {
+			return errs.Wrap(errors.Errorf("failed to re-enable foreign keys: %w", err))
+		}
+	}
+	for _, table := range tables {
+		t, ok := table.(database.Migrater)
+		if !ok {
+			// logger.Debugw("table has no extra migration", "table", table)
+			continue
+		}
+		// logger.Debugw("running extra migration for table", "table", table)
+		err := t.Migrate(db)
+		if err != nil {
+			return errs.Wrap(
+				errors.Errorf("failed to run extra migration for table %T: %w", table, err),
+			)
+		}
 	}
 	return nil
 }

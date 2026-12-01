@@ -590,6 +590,7 @@ func (c *Campaign) ProcessReportedCSV(
 	rows []ReportedCSVRow,
 	emailColumnIndex int,
 	dateColumnIndex int,
+	notUTF8 []ImportTextIssue,
 ) (_ *ReportedCSVResult, err error) {
 	ae := NewAuditEvent("Campaign.ProcessReportedCSV", session)
 	defer c.auditDone(ae, &err)
@@ -604,6 +605,10 @@ func (c *Campaign) ProcessReportedCSV(
 	if !isAuthorized {
 		c.AuditLogNotAuthorized(ae)
 		return nil, errs.ErrAuthorizationFailed
+	}
+	// on postgres a file that is not UTF-8 is refused, see importTextIssuesErr
+	if err := importTextIssuesErr(notUTF8); err != nil {
+		return nil, errs.NewValidationError(err)
 	}
 
 	campaign, err := c.CampaignRepository.GetByID(ctx, campaignID, &repository.CampaignOption{})

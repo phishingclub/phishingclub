@@ -27,13 +27,9 @@ func (rg *RecipientGroup) IsRecipientInGroup(
 	res := rg.DB.
 		Model(&database.RecipientGroupRecipient{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ? AND %s = ?",
-				TableColumn(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_group_id"),
-				TableColumn(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_id"),
-			),
-			groupID.String(),
-			recipientID.String(),
+			"? = ? AND ? = ?",
+			col(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_group_id"), groupID.String(),
+			col(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_id"), recipientID.String(),
 		).
 		Count(&count)
 	if res.Error != nil {
@@ -289,7 +285,7 @@ func (rg *RecipientGroup) GetRecipientCount(
 	// fetch the group to determine whether it is dynamic
 	var group database.RecipientGroup
 	res := rg.DB.
-		Where(TableColumnID(database.RECIPIENT_GROUP_TABLE)+" = ?", groupID.String()).
+		Where("? = ?", idCol(database.RECIPIENT_GROUP_TABLE), groupID.String()).
 		First(&group)
 	if res.Error != nil {
 		return 0, res.Error
@@ -310,18 +306,9 @@ func (rg *RecipientGroup) countStaticRecipients(
 	result := rg.DB.
 		Model(&database.RecipientGroupRecipient{}).
 		// active-only count: SCIM-disabled (soft-deleted) members are not counted
-		Joins(fmt.Sprintf(
-			"JOIN %s ON %s.id = %s.recipient_id AND %s.scim_soft_deleted_at IS NULL",
-			database.RECIPIENT_TABLE,
-			database.RECIPIENT_TABLE,
-			database.RECIPIENT_GROUP_RECIPIENT_TABLE,
-			database.RECIPIENT_TABLE,
-		)).
+		Joins("JOIN recipients ON recipients.id = recipient_group_recipients.recipient_id AND recipients.scim_soft_deleted_at IS NULL").
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_group_id"),
-			),
+			"? = ?", col(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_group_id"),
 			groupID.String(),
 		).
 		Count(&count)
@@ -333,7 +320,7 @@ func (rg *RecipientGroup) countStaticRecipients(
 
 // recipientColumnIsNull matches a recipient whose column is null
 func recipientColumnIsNull(column string) clause.Expression {
-	return clause.Eq{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: column}, Value: nil}
+	return clause.Eq{Column: col(database.RECIPIENT_TABLE, column), Value: nil}
 }
 
 // countDynamicRecipients counts recipients that match a dynamic group's filter
@@ -366,10 +353,7 @@ func (rg *RecipientGroup) GetByID(
 	db := rg.preload(options, rg.DB)
 	result := db.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.RECIPIENT_GROUP_TABLE),
-			),
+			"? = ?", idCol(database.RECIPIENT_GROUP_TABLE),
 			id.String(),
 		).
 		First(&rows)
@@ -450,7 +434,7 @@ func (rg *RecipientGroup) GetRecipientsByGroupID(
 	// fetch the group to determine whether it is dynamic
 	var group database.RecipientGroup
 	res := rg.DB.
-		Where(TableColumnID(database.RECIPIENT_GROUP_TABLE)+" = ?", id.String()).
+		Where("? = ?", idCol(database.RECIPIENT_GROUP_TABLE), id.String()).
 		First(&group)
 	if res.Error != nil {
 		return result, res.Error
@@ -476,10 +460,7 @@ func (rg *RecipientGroup) GetRecipientsByGroupID(
 		Model(&database.Recipient{}).
 		Joins("JOIN recipient_group_recipients ON recipient_group_recipients.recipient_id = recipients.id").
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_group_id"),
-			),
+			"? = ?", col(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_group_id"),
 			id.String(),
 		), options.QueryArgs).
 		Find(&recipients)
@@ -594,10 +575,7 @@ func (rg *RecipientGroup) UpdateByID(
 	res := rg.DB.
 		Model(&database.RecipientGroup{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.RECIPIENT_GROUP_TABLE),
-			),
+			"? = ?", idCol(database.RECIPIENT_GROUP_TABLE),
 			id.String(),
 		).
 		Updates(row)
@@ -615,10 +593,7 @@ func (rg *RecipientGroup) RemoveRecipientByIDFromAllGroups(
 ) error {
 	result := rg.DB.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_id"),
-			),
+			"? = ?", col(database.RECIPIENT_GROUP_RECIPIENT_TABLE, "recipient_id"),
 			recipientID.String(),
 		).
 		Delete(&database.RecipientGroupRecipient{})

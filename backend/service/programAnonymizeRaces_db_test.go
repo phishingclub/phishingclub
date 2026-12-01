@@ -328,7 +328,7 @@ func TestProgramReportedImportHoldsAnonymizeClaim(t *testing.T) {
 	if !f.svc.claimAnonymizing(f.programID) {
 		t.Fatal("claim")
 	}
-	_, err := f.svc.ProcessReportedCSV(f.ctx, session, &f.programID, header, rows, 0, -1)
+	_, err := f.svc.ProcessReportedCSV(f.ctx, session, &f.programID, header, rows, 0, -1, nil)
 	var v errs.ValidationError
 	if !errors.As(err, &v) || v.Err != errProgramAnonymizing {
 		t.Fatalf("an import during an anonymize must be refused, got %v", err)
@@ -365,7 +365,7 @@ func TestProgramReportedImportHoldsAnonymizeClaim(t *testing.T) {
 		t.Fatalf("register: %v", err)
 	}
 	t.Cleanup(func() { _ = f.db.Callback().Create().Remove("reported_claim") })
-	out, err := f.svc.ProcessReportedCSV(f.ctx, session, &f.programID, header, rows, 0, -1)
+	out, err := f.svc.ProcessReportedCSV(f.ctx, session, &f.programID, header, rows, 0, -1, nil)
 	if err != nil || out.Processed != 1 {
 		t.Fatalf("import: %+v %v", out, err)
 	}

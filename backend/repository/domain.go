@@ -159,10 +159,7 @@ func (r *Domain) GetAllSubset(
 
 	var dbDomains []database.Domain
 	res := withPeek(db.
-		Omit(
-			TableColumn(database.DOMAIN_TABLE, "page_content"),
-			TableColumn(database.DOMAIN_TABLE, "page_not_found_content"),
-		), options.QueryArgs).
+		Omit("page_content", "page_not_found_content"), options.QueryArgs).
 		Find(&dbDomains)
 
 	if res.Error != nil {
@@ -191,7 +188,7 @@ func (r *Domain) GetByID(
 	}
 	result := db.
 		Model(&database.Domain{}).
-		Where(TableColumnID(database.DOMAIN_TABLE)+" = ?", id.String()).
+		Where("? = ?", idCol(database.DOMAIN_TABLE), id.String()).
 		First(&dbDomain)
 	if result.Error != nil {
 		return nil, result.Error
@@ -233,7 +230,7 @@ func (r *Domain) UpdateByID(
 	res := r.DB.
 		Model(&database.Domain{}).
 		Where(
-			TableColumnID(database.DOMAIN_TABLE)+" = ?", domain.ID.MustGet()).
+			"? = ?", idCol(database.DOMAIN_TABLE), domain.ID.MustGet()).
 		Updates(row)
 
 	if res.Error != nil {
@@ -249,7 +246,7 @@ func (r *Domain) DeleteByID(
 ) error {
 	result := r.DB.
 		Where(
-			TableColumnID(database.DOMAIN_TABLE)+" = ?", id.String()).
+			"? = ?", idCol(database.DOMAIN_TABLE), id.String()).
 		Delete(&database.Domain{})
 
 	if result.Error != nil {

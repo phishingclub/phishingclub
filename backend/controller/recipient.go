@@ -22,28 +22,28 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var recipientColumnByMap = map[string]string{
-	"created_at":       repository.TableColumn(database.RECIPIENT_TABLE, "created_at"),
-	"updated_at":       repository.TableColumn(database.RECIPIENT_TABLE, "updated_at"),
-	"email":            repository.TableColumn(database.RECIPIENT_TABLE, "email"),
-	"phone":            repository.TableColumn(database.RECIPIENT_TABLE, "phone"),
-	"extra identifier": repository.TableColumn(database.RECIPIENT_TABLE, "extra_identifier"),
-	"first_name":       repository.TableColumn(database.RECIPIENT_TABLE, "first_name"),
-	"last_name":        repository.TableColumn(database.RECIPIENT_TABLE, "last_name"),
-	"position":         repository.TableColumn(database.RECIPIENT_TABLE, "position"),
-	"department":       repository.TableColumn(database.RECIPIENT_TABLE, "department"),
-	"city":             repository.TableColumn(database.RECIPIENT_TABLE, "city"),
-	"country":          repository.TableColumn(database.RECIPIENT_TABLE, "country"),
-	"misc":             repository.TableColumn(database.RECIPIENT_TABLE, "misc"),
-	"language":         repository.TableColumn(database.RECIPIENT_TABLE, "language"),
-	"repeat_offender":  "is_repeat_offender", // Special case - don't use TableColumn
+	"created_at":       repository.ColumnRef(database.RECIPIENT_TABLE, "created_at"),
+	"updated_at":       repository.ColumnRef(database.RECIPIENT_TABLE, "updated_at"),
+	"email":            repository.ColumnRef(database.RECIPIENT_TABLE, "email"),
+	"phone":            repository.ColumnRef(database.RECIPIENT_TABLE, "phone"),
+	"extra identifier": repository.ColumnRef(database.RECIPIENT_TABLE, "extra_identifier"),
+	"first_name":       repository.ColumnRef(database.RECIPIENT_TABLE, "first_name"),
+	"last_name":        repository.ColumnRef(database.RECIPIENT_TABLE, "last_name"),
+	"position":         repository.ColumnRef(database.RECIPIENT_TABLE, "position"),
+	"department":       repository.ColumnRef(database.RECIPIENT_TABLE, "department"),
+	"city":             repository.ColumnRef(database.RECIPIENT_TABLE, "city"),
+	"country":          repository.ColumnRef(database.RECIPIENT_TABLE, "country"),
+	"misc":             repository.ColumnRef(database.RECIPIENT_TABLE, "misc"),
+	"language":         repository.ColumnRef(database.RECIPIENT_TABLE, "language"),
+	"repeat_offender":  "is_repeat_offender", // a computed column, sorted on its own path
 }
 
 var recipientCampaignEventColumnMap = utils.MergeStringMaps(
 	campaignEventColumns,
 	map[string]string{
-		"event":    repository.TableColumn(database.EVENT_TABLE, "name"),
-		"created":  repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"),
-		"campaign": repository.TableColumn(database.CAMPAIGN_TABLE, "name"),
+		"event":    repository.ColumnRef(database.EVENT_TABLE, "name"),
+		"created":  repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"),
+		"campaign": repository.ColumnRef(database.CAMPAIGN_TABLE, "name"),
 	},
 )
 
@@ -606,6 +606,9 @@ func (r *Recipient) Import(g *gin.Context) {
 		Recipients                 []*model.Recipient      `json:"recipients"`
 		CompanyID                  *uuid.UUID              `json:"companyID"`
 		IgnoreOverwriteEmptyFields nullable.Nullable[bool] `json:"ignoreOverwriteEmptyFields"`
+		// lines of the uploaded files that are not UTF-8, as the browser found
+		// them, see service.ImportTextIssue
+		NotUTF8 []service.ImportTextIssue `json:"notUTF8"`
 	}
 	if ok := r.handleParseRequest(g, &req); !ok {
 		return
@@ -620,6 +623,7 @@ func (r *Recipient) Import(g *gin.Context) {
 		req.Recipients,
 		req.IgnoreOverwriteEmptyFields.MustGet(),
 		req.CompanyID,
+		req.NotUTF8,
 	)
 	if ok := r.handleErrors(g, err); !ok {
 		return

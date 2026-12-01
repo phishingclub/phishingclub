@@ -19,9 +19,9 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var RecipientGroupColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.RECIPIENT_GROUP_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.RECIPIENT_GROUP_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.RECIPIENT_GROUP_TABLE, "name"),
+	"created_at": repository.ColumnRef(database.RECIPIENT_GROUP_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.RECIPIENT_GROUP_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.RECIPIENT_GROUP_TABLE, "name"),
 }
 
 // AddRecipientRequest is a request to add recipients to a recipient group
@@ -214,6 +214,9 @@ func (r *RecipientGroup) Import(g *gin.Context) {
 		Recipients                 []*model.Recipient      `json:"recipients"`
 		CompanyID                  *uuid.UUID              `json:"companyID"`
 		IgnoreOverwriteEmptyFields nullable.Nullable[bool] `json:"ignoreOverwriteEmptyFields"`
+		// lines of the uploaded files that are not UTF-8, as the browser found
+		// them, see service.ImportTextIssue
+		NotUTF8 []service.ImportTextIssue `json:"notUTF8"`
 	}
 	if ok := r.handleParseRequest(g, &req); !ok {
 		return
@@ -230,6 +233,7 @@ func (r *RecipientGroup) Import(g *gin.Context) {
 		req.IgnoreOverwriteEmptyFields.MustGet(),
 		groupID,
 		req.CompanyID,
+		req.NotUTF8,
 	)
 	if ok := r.handleErrors(g, err); !ok {
 		return

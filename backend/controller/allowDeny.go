@@ -13,11 +13,11 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var AllowDenyColumnsMap = map[string]string{
-	"created_at":      repository.TableColumn(database.ALLOW_DENY_TABLE, "created_at"),
-	"updated_at":      repository.TableColumn(database.ALLOW_DENY_TABLE, "updated_at"),
-	"name":            repository.TableColumn(database.ALLOW_DENY_TABLE, "name"),
-	"hosting_website": repository.TableColumn(database.ALLOW_DENY_TABLE, "host_website"),
-	"redirects":       repository.TableColumn(database.ALLOW_DENY_TABLE, "redirect_url"),
+	"created_at":      repository.ColumnRef(database.ALLOW_DENY_TABLE, "created_at"),
+	"updated_at":      repository.ColumnRef(database.ALLOW_DENY_TABLE, "updated_at"),
+	"name":            repository.ColumnRef(database.ALLOW_DENY_TABLE, "name"),
+	"hosting_website": repository.ColumnRef(database.ALLOW_DENY_TABLE, "host_website"),
+	"redirects":       repository.ColumnRef(database.ALLOW_DENY_TABLE, "redirect_url"),
 }
 
 // AllowDeny is a controller

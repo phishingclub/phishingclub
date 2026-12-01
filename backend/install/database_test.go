@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"text/template"
 
@@ -138,27 +139,19 @@ func TestApplyDatabaseConfig(t *testing.T) {
 }
 
 func TestInstallStepsPerEngine(t *testing.T) {
-	t.Setenv(config.EnvDatabaseDSN, "")
-	hasSQLiteStep := func(conf *config.Config) bool {
-		for _, s := range installSteps(conf) {
+	hasSQLiteStep := func(postgres bool) bool {
+		for _, s := range installSteps(postgres, &layout{}) {
 			if s.name == "check sqlite dependency" {
 				return true
 			}
 		}
 		return false
 	}
-	if !hasSQLiteStep(nil) {
-		t.Fatal("no config must install sqlite")
+	if !hasSQLiteStep(false) {
+		t.Fatal("sqlite must install sqlite")
 	}
-	if !hasSQLiteStep(config.NewProductionDefaultConfig()) {
-		t.Fatal("sqlite config must install sqlite")
-	}
-	conf := config.NewProductionDefaultConfig()
-	if err := applyDatabaseConfig(conf, "postgres", "postgres://pc@db/pc?sslmode=verify-full", ""); err != nil {
-		t.Fatal(err)
-	}
-	if hasSQLiteStep(conf) {
-		t.Fatal("postgres config must not install sqlite")
+	if hasSQLiteStep(true) {
+		t.Fatal("postgres must not install sqlite")
 	}
 }
 
@@ -250,13 +243,15 @@ func TestDSNWithPasswordTypos(t *testing.T) {
 }
 
 // TestRestrictInstallModes checks a folder and config placed with the
-// default umask are made private, and a symlink config is refused
+// default umask are made private, and a symlink, FIFO or hard linked config
+// of another user keeps its mode without an error
 func TestRestrictInstallModes(t *testing.T) {
+	uid := os.Getuid()
 	dir := filepath.Join(t.TempDir(), "install")
 	if err := os.Mkdir(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := restrictInstallModes(dir); err != nil {
+	if err := restrictInstallModes(dir, uid, false); err != nil {
 		t.Fatalf("no config: %v", err)
 	}
 	path := filepath.Join(dir, "config.json")
@@ -266,7 +261,7 @@ func TestRestrictInstallModes(t *testing.T) {
 	if err := os.Chmod(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := restrictInstallModes(dir); err != nil {
+	if err := restrictInstallModes(dir, uid, false); err != nil {
 		t.Fatalf("restrict: %v", err)
 	}
 	for p, want := range map[string]os.FileMode{dir: 0750, path: 0600} {
@@ -278,6 +273,14 @@ func TestRestrictInstallModes(t *testing.T) {
 			t.Fatalf("%s: mode %o, want %o", p, info.Mode().Perm(), want)
 		}
 	}
+	targetMode := func(target string) os.FileMode {
+		t.Helper()
+		info, err := os.Stat(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
 	target := filepath.Join(t.TempDir(), "target")
 	if err := os.WriteFile(target, []byte("x"), 0644); err != nil {
 		t.Fatal(err)
@@ -288,11 +291,51 @@ func TestRestrictInstallModes(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := restrictInstallModes(dir); err == nil {
-		t.Fatal("symlink config accepted")
+	if err := restrictInstallModes(dir, uid, false); err != nil {
+		t.Fatalf("symlink config: %v", err)
 	}
-	if info, _ := os.Stat(target); info.Mode().Perm() != 0644 {
-		t.Fatalf("symlink target mode changed to %o", info.Mode().Perm())
+	if m := targetMode(target); m != 0644 {
+		t.Fatalf("symlink target mode changed to %o", m)
+	}
+	// a FIFO in place of the config keeps its mode without blocking
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := restrictInstallModes(dir, uid, false); err != nil {
+		t.Fatalf("FIFO config: %v", err)
+	}
+	// a hard linked config of another user keeps its mode, also through
+	// the other name
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := restrictInstallModes(dir, uid+1, false); err != nil {
+		t.Fatalf("hard linked config: %v", err)
+	}
+	if m := targetMode(target); m != 0644 {
+		t.Fatalf("hard link target mode changed to %o", m)
+	}
+	// of the service user, or on a first install, it is made private
+	if err := restrictInstallModes(dir, uid, false); err != nil {
+		t.Fatalf("own hard linked config: %v", err)
+	}
+	if m := targetMode(target); m != 0600 {
+		t.Fatalf("own hard linked config mode %o", m)
+	}
+	if err := os.Chmod(target, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := restrictInstallModes(dir, uid+1, true); err != nil {
+		t.Fatalf("first install hard linked config: %v", err)
+	}
+	if m := targetMode(target); m != 0600 {
+		t.Fatalf("first install hard linked config mode %o", m)
 	}
 }
 

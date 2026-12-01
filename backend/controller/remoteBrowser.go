@@ -227,9 +227,9 @@ func (s *streamInfo) getInputCoords(vx, vy float64) (float64, float64, bool) {
 }
 
 var RemoteBrowserColumnsMap = map[string]string{
-	"name":       repository.TableColumn(database.REMOTE_BROWSER_TABLE, "name"),
-	"updated_at": repository.TableColumn(database.REMOTE_BROWSER_TABLE, "updated_at"),
-	"created_at": repository.TableColumn(database.REMOTE_BROWSER_TABLE, "created_at"),
+	"name":       repository.ColumnRef(database.REMOTE_BROWSER_TABLE, "name"),
+	"updated_at": repository.ColumnRef(database.REMOTE_BROWSER_TABLE, "updated_at"),
+	"created_at": repository.ColumnRef(database.REMOTE_BROWSER_TABLE, "created_at"),
 }
 
 var wsUpgrader = websocket.Upgrader{

@@ -50,7 +50,7 @@ func TestGetEventsByCampaignID(t *testing.T) {
 	}
 	// sorted by recipient email descending, first page of two
 	page, err := r.GetEventsByCampaignID(ctx, camp, &CampaignEventOption{
-		QueryArgs: &vo.QueryArgs{OrderBy: TableColumn(database.RECIPIENT_TABLE, "email"), Desc: true, Limit: 2},
+		QueryArgs: &vo.QueryArgs{OrderBy: ColumnRef(database.RECIPIENT_TABLE, "email"), Desc: true, Limit: 2},
 	}, nil)
 	if err != nil {
 		t.Fatalf("sorted events: %v", err)

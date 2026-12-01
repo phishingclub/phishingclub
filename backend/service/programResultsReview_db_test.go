@@ -258,8 +258,8 @@ func TestProgramEventsSortedByTimeOnly(t *testing.T) {
 	p.sentWithEvent(programID, stepID, zed, 0, now, data.EVENT_CAMPAIGN_RECIPIENT_PAGE_VISITED, now.Add(-time.Minute))
 	p.sentWithEvent(programID, stepID, abe, 1, now, data.EVENT_CAMPAIGN_RECIPIENT_PAGE_VISITED, now)
 	for _, column := range []string{
-		repository.TableColumn(database.RECIPIENT_TABLE, "email"),
-		repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "ip_address"),
+		repository.ColumnRef(database.RECIPIENT_TABLE, "email"),
+		repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "ip_address"),
 		"",
 	} {
 		q := &vo.QueryArgs{OrderBy: column, Limit: 10}
@@ -299,7 +299,7 @@ func TestProcessReportedCSVClosedProgram(t *testing.T) {
 		{"alice@example.com", "2026-03-01 10:00:00"}, // after the close
 		{"bob@example.com", "2026-01-20 10:00:00"},   // before the close
 	})
-	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1)
+	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil)
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}

@@ -619,6 +619,7 @@ func (r *Recipient) Import(
 	recipients []*model.Recipient,
 	ignoreOverwriteEmptyFields bool,
 	companyID *uuid.UUID,
+	notUTF8 []ImportTextIssue,
 ) (_ *RecipientImportResult, err error) {
 	ae := NewAuditEvent("Recipient.Import", session)
 	defer r.auditDone(ae, &err)
@@ -644,6 +645,10 @@ func (r *Recipient) Import(
 	if !isAuthorized {
 		r.AuditLogNotAuthorized(ae)
 		return result, errs.ErrAuthorizationFailed
+	}
+	// on postgres a file that is not UTF-8 is refused, see importTextIssuesErr
+	if err := importTextIssuesErr(notUTF8); err != nil {
+		return result, errs.NewValidationError(err)
 	}
 	if len(recipients) == 0 {
 		return result, validate.WrapErrorWithField(errors.New("no recipients"), "add recipients")
@@ -869,6 +874,13 @@ func (r *Recipient) deleteRecipientByID(
 			r.Logger.Errorw("failed to unlink program enrollments of recipient", "error", err)
 			return err
 		}
+	}
+	// on postgres an event of the person that committed meanwhile is
+	// anonymized too, its recipient id would make the delete fail
+	err = r.CampaignRepository.AnonymizeLateEventsOfRecipient(ctx, id, &anonymizedID)
+	if err != nil {
+		r.Logger.Errorw("failed to anonymize late campaign events", "error", err)
+		return err
 	}
 	// delete recipient
 	err = r.RecipientRepository.DeleteByID(

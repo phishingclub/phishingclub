@@ -1,6 +1,9 @@
 # Runs Phishing Club on PostgreSQL in its own container. It is added to the
 # compose file that runs phishingclub, the production file or your own.
 #
+# PostgreSQL support is experimental. SQLite is the default and the
+# recommended engine.
+#
 # Before the first start, next to the compose files:
 #
 # 1. Make every docker compose command (up, pull, logs, exec) use both files:

@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
@@ -79,8 +78,7 @@ func (m *Proxy) GetAll(
 		return result, errs.Wrap(err)
 	}
 	if options.Fields != nil {
-		fields := assignTableToColumns(database.PROXY_TABLE, options.Fields)
-		db = db.Select(strings.Join(fields, ","))
+		db = selectTableColumns(db, database.PROXY_TABLE, options.Fields)
 	}
 	dbRes := withPeek(db, options.QueryArgs).
 		Find(&dbProxies)
@@ -156,8 +154,7 @@ func (m *Proxy) GetAllByCompanyID(
 		return result, errs.Wrap(err)
 	}
 	if options.Fields != nil {
-		fields := assignTableToColumns(database.PROXY_TABLE, options.Fields)
-		db = db.Select(strings.Join(fields, ","))
+		db = selectTableColumns(db, database.PROXY_TABLE, options.Fields)
 	}
 	dbRes := withPeek(db, options.QueryArgs).
 		Find(&dbProxies)
@@ -188,7 +185,7 @@ func (m *Proxy) GetByID(
 	dbProxy := database.Proxy{}
 	db := m.load(options, m.DB)
 	result := db.
-		Where(TableColumnID(database.PROXY_TABLE)+" = ?", id).
+		Where("? = ?", idCol(database.PROXY_TABLE), id).
 		First(&dbProxy)
 
 	if result.Error != nil {

@@ -32,28 +32,27 @@ type regFixture struct {
 	ipID    *uuid.UUID
 }
 
-func newRegFixture(t *testing.T) *regFixture {
+func newRegFixture(t *testing.T, more ...testdb.Step) *regFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "reconcile.db") + "?_foreign_keys=OFF"
-	db, err := testdb.Open(t, dsn)
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
 	// migrate the tables the page reconcile and its delete path touch. Foreign keys
 	// stay off so AutoMigrate order and empty related tables never block an insert.
-	if err := db.AutoMigrate(
-		&database.Page{},
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignTemplatePool{},
-		&database.CampaignRecipient{},
-		&database.CampaignTemplate{},
-		&database.CampaignTemplateLanguage{},
-		&database.Registry{},
-		&database.InstalledPackage{},
-		&database.InstalledResource{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Page{},
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignTemplatePool{},
+			&database.CampaignRecipient{},
+			&database.CampaignTemplate{},
+			&database.CampaignTemplateLanguage{},
+			&database.Registry{},
+			&database.InstalledPackage{},
+			&database.InstalledResource{},
+		),
+	}}.With(more...))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
 	}
 	logg := zap.NewNop().Sugar()
 	common := Common{Logger: logg}

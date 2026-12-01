@@ -72,7 +72,7 @@ func TestDashboardEventScope(t *testing.T) {
 
 	// the event list uses the same scope
 	page, err := repo.GetAllEvents(ctx, companyA, &CampaignEventAllOption{
-		QueryArgs:           &vo.QueryArgs{Limit: 50, OrderBy: TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at")},
+		QueryArgs:           &vo.QueryArgs{Limit: 50, OrderBy: ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at")},
 		WithCampaign:        true,
 		ProgramEventTypeIDs: programTypes,
 	})
@@ -90,7 +90,7 @@ func TestDashboardEventScope(t *testing.T) {
 	}
 	// newest first gives the same events in the reverse order
 	newest, err := repo.GetAllEvents(ctx, companyA, &CampaignEventAllOption{
-		QueryArgs:           &vo.QueryArgs{Limit: 50, OrderBy: TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: true},
+		QueryArgs:           &vo.QueryArgs{Limit: 50, OrderBy: ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: true},
 		WithCampaign:        true,
 		ProgramEventTypeIDs: programTypes,
 	})

@@ -139,11 +139,10 @@ func (a *APISender) GetAllOverview(
 		return result, errs.Wrap(err)
 	}
 	dbAPISenders := []*database.APISender{}
-	res := withPeek(db.
-		Select(
-			TableColumn(database.API_SENDER_TABLE, "id"),
-			TableColumn(database.API_SENDER_TABLE, "name"),
-		), option.QueryArgs).
+	res := withPeek(selectColumns(db,
+		selectCol(database.API_SENDER_TABLE, "id"),
+		selectCol(database.API_SENDER_TABLE, "name"),
+	), option.QueryArgs).
 		Find(&dbAPISenders)
 
 	if res.Error != nil {

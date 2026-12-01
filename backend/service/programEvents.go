@@ -67,7 +67,7 @@ func programEventWindow(program *model.Program) (*time.Time, *time.Time) {
 // sorted by. A page sorted by any other column reads and sorts every event of
 // the program, which takes seconds on a large program, while a page sorted by
 // time walks the created_at index and stops after one page.
-var programEventSortColumn = repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at")
+var programEventSortColumn = repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at")
 
 // programEventsQuery returns the query args of a page of program events,
 // sorted by time whatever column was asked for

@@ -244,9 +244,7 @@ func (m *Email) GetOverviews(
 		return result, errs.Wrap(err)
 	}
 	dbRes := withPeek(db.
-		Omit(
-			TableColumn(database.EMAIL_TABLE, "content"),
-		), options.QueryArgs).
+		Omit("content"), options.QueryArgs).
 		Find(&dbEmails)
 	if dbRes.Error != nil {
 		return result, dbRes.Error

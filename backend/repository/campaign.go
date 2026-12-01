@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,37 +23,37 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var allowedCampaignColumns = []string{
-	TableColumn(database.CAMPAIGN_TABLE, "created_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "updated_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "close_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "closed_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "anonymize_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "anonymized_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "data_anonymize_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "data_anonymized_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "send_start_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "send_end_at"),
-	TableColumn(database.CAMPAIGN_TABLE, "notable_event_id"),
-	TableColumn(database.CAMPAIGN_TABLE, "name"),
-	TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
+var allowedCampaignColumns = []clause.Column{
+	col(database.CAMPAIGN_TABLE, "created_at"),
+	col(database.CAMPAIGN_TABLE, "updated_at"),
+	col(database.CAMPAIGN_TABLE, "close_at"),
+	col(database.CAMPAIGN_TABLE, "closed_at"),
+	col(database.CAMPAIGN_TABLE, "anonymize_at"),
+	col(database.CAMPAIGN_TABLE, "anonymized_at"),
+	col(database.CAMPAIGN_TABLE, "data_anonymize_at"),
+	col(database.CAMPAIGN_TABLE, "data_anonymized_at"),
+	col(database.CAMPAIGN_TABLE, "send_start_at"),
+	col(database.CAMPAIGN_TABLE, "send_end_at"),
+	col(database.CAMPAIGN_TABLE, "notable_event_id"),
+	col(database.CAMPAIGN_TABLE, "name"),
+	col(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
 }
 
-var allowedCampaginEventColumns = []string{
-	TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"),
-	TableColumn(database.CAMPAIGN_EVENT_TABLE, "updated_at"),
-	TableColumn(database.CAMPAIGN_EVENT_TABLE, "ip_address"),
-	TableColumn(database.CAMPAIGN_EVENT_TABLE, "user_agent"),
-	TableColumn(database.CAMPAIGN_EVENT_TABLE, "data"),
+var allowedCampaginEventColumns = []clause.Column{
+	col(database.CAMPAIGN_EVENT_TABLE, "created_at"),
+	col(database.CAMPAIGN_EVENT_TABLE, "updated_at"),
+	col(database.CAMPAIGN_EVENT_TABLE, "ip_address"),
+	col(database.CAMPAIGN_EVENT_TABLE, "user_agent"),
+	col(database.CAMPAIGN_EVENT_TABLE, "data"),
 }
 
-var allowedCampaginEventViewColumns = utils.MergeStringSlices(
+var allowedCampaginEventViewColumns = slices.Concat(
 	allowedCampaginEventColumns,
-	[]string{
-		TableColumn(database.RECIPIENT_TABLE, "email"),
-		TableColumn(database.RECIPIENT_TABLE, "first_name"),
-		TableColumn(database.RECIPIENT_TABLE, "last_name"),
-		TableColumn(database.EVENT_TABLE, "name"),
+	[]clause.Column{
+		col(database.RECIPIENT_TABLE, "email"),
+		col(database.RECIPIENT_TABLE, "first_name"),
+		col(database.RECIPIENT_TABLE, "last_name"),
+		col(database.EVENT_TABLE, "name"),
 	})
 
 // CampaignOption is options for preloading
@@ -602,13 +603,7 @@ func (r *Campaign) GetByAllowDenyID(
 	)
 	res := db.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(
-					database.CAMPAIGN_ALLOW_DENY_TABLE,
-					"allow_deny_id",
-				),
-			),
+			"? = ?", col(database.CAMPAIGN_ALLOW_DENY_TABLE, "allow_deny_id"),
 			allowDenyID.String(),
 		).
 		Find(&rows)
@@ -636,7 +631,7 @@ func (r *Campaign) GetByDenyPageID(
 	models := []*model.Campaign{}
 	res := r.DB.
 		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_TABLE, "deny_page_id")),
+			"? = ?", col(database.CAMPAIGN_TABLE, "deny_page_id"),
 			pageID.String(),
 		).
 		Find(&rows)
@@ -695,7 +690,7 @@ func (r *Campaign) GetByScriptID(
 			),
 		).
 		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_SCRIPT_TABLE, "script_id")),
+			"? = ?", col(database.CAMPAIGN_SCRIPT_TABLE, "script_id"),
 			scriptID.String(),
 		).
 		Find(&rows)
@@ -1946,7 +1941,7 @@ func (r *Campaign) programHasFewEvents(ctx context.Context, programID *uuid.UUID
 // eventsSortedByCreatedAt reports whether a page of events is sorted by when
 // the event was created
 func eventsSortedByCreatedAt(q *vo.QueryArgs) bool {
-	return q != nil && sameColumnToken(activeDialect(), q.OrderBy, TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"))
+	return q != nil && isColumn(q.OrderBy, col(database.CAMPAIGN_EVENT_TABLE, "created_at"))
 }
 
 // GetAll gets all campaigns with pagination
@@ -2502,10 +2497,7 @@ func (r *Campaign) GetByNameAndCompanyID(
 	var dbCampaign database.Campaign
 	res := db.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.CAMPAIGN_TABLE, "name"),
-			),
+			"? = ?", col(database.CAMPAIGN_TABLE, "name"),
 			name,
 		).
 		First(&dbCampaign)
@@ -3353,6 +3345,11 @@ func (r *Campaign) AnonymizeCampaignEventsByRecipientID(
 	if anonymizedID == nil {
 		return errs.Wrap(errors.New("anonymized id is nil"))
 	}
+	// on postgres an event insert of the person that is in flight commits
+	// first, so the update below also reaches its row. sqlite runs nothing.
+	if err := waitForEventInserts(ctx, r.DB); err != nil {
+		return errs.Wrap(err)
+	}
 	sendPseudonym := r.DB.Session(&gorm.Session{NewDB: true}).
 		Model(&database.CampaignRecipient{}).
 		Select("?", clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "anonymized_id"}).
@@ -3376,6 +3373,23 @@ func (r *Campaign) AnonymizeCampaignEventsByRecipientID(
 		return res.Error
 	}
 	return nil
+}
+
+// AnonymizeLateEventsOfRecipient runs the event anonymize of a recipient
+// again right before the recipient row is deleted, on postgres only. An event
+// insert that loaded the person before the delete started can commit after
+// the first anonymize, and its recipient_id would then make the row delete
+// fail. Its send no longer names the person, so such an event takes
+// anonymizedID. sqlite has one writer and runs nothing here.
+func (r *Campaign) AnonymizeLateEventsOfRecipient(
+	ctx context.Context,
+	recipientID *uuid.UUID,
+	anonymizedID *uuid.UUID,
+) error {
+	if !dialectOf(r.DB).IsPostgres() {
+		return nil
+	}
+	return r.AnonymizeCampaignEventsByRecipientID(ctx, recipientID, anonymizedID)
 }
 
 // ActiveCounts are the open campaigns that started, are self managed or are paused
@@ -3814,13 +3828,11 @@ func ToRecipientCampaignEvent(row *database.RecipientCampaignEventView) (*model.
 
 func appendWhereCampaignIsActive(db *gorm.DB) *gorm.DB {
 	return db.Where(
-		fmt.Sprintf(
-			"((%s <= ? OR %s IS NULL) AND %s IS NULL)",
-			TableColumn(database.CAMPAIGN_TABLE, "send_start_at"),
-			TableColumn(database.CAMPAIGN_TABLE, "send_start_at"),
-			TableColumn(database.CAMPAIGN_TABLE, "closed_at"),
-		),
+		"((? <= ? OR ? IS NULL) AND ? IS NULL)",
+		col(database.CAMPAIGN_TABLE, "send_start_at"),
 		utils.NowRFC3339UTC(),
+		col(database.CAMPAIGN_TABLE, "send_start_at"),
+		col(database.CAMPAIGN_TABLE, "closed_at"),
 	)
 }
 
@@ -4057,9 +4069,9 @@ func (r *Campaign) GetReportRecipients(
 
 // groupedStatColumns is the fixed allowlist of snapshot columns a grouped stats
 // query may group on. Never group on a raw column taken from user input.
-var groupedStatColumns = map[string]bool{
-	"position":   true,
-	"department": true,
+var groupedStatColumns = map[string]string{
+	"position":   "position",
+	"department": "department",
 }
 
 // GroupedStatByTemplate groups results by each recipient's template
@@ -4089,7 +4101,8 @@ func (r *Campaign) GetGroupedResultStats(
 	if groupColumn == GroupedStatByLanguage {
 		return r.getGroupedResultStatsByLanguage(ctx, campaignID)
 	}
-	if !groupedStatColumns[groupColumn] {
+	column, ok := groupedStatColumns[groupColumn]
+	if !ok {
 		return nil, fmt.Errorf("invalid group column: %s", groupColumn)
 	}
 	beforeID := cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_BEFORE_PAGE_VISITED]
@@ -4116,8 +4129,8 @@ func (r *Campaign) GetGroupedResultStats(
 	// one row per person first, then joined once to the recipients so the join key is
 	// a plain column the database can index; joining the raw event rows on the
 	// COALESCE expression scans every recipient against every event and is quadratic.
-	// groupColumn is allowlisted above, so its interpolation is safe.
-	query := fmt.Sprintf(`
+	// the group column is the allowlisted name, written quoted by gorm
+	query := `
 	SELECT
 		p.grp AS grp,
 		COUNT(DISTINCT p.person) AS total,
@@ -4129,7 +4142,7 @@ func (r *Campaign) GetGroupedResultStats(
 	FROM (
 		SELECT
 			COALESCE(cr.anonymized_id, cr.recipient_id) AS person,
-			COALESCE(NULLIF(cr.%[1]s, ''), r.%[1]s) AS grp
+			COALESCE(NULLIF(?, ''), ?) AS grp
 		FROM campaign_recipients cr
 		LEFT JOIN recipients r ON r.id = cr.recipient_id
 		WHERE cr.campaign_id = ? AND COALESCE(cr.anonymized_id, cr.recipient_id) IS NOT NULL
@@ -4148,9 +4161,11 @@ func (r *Campaign) GetGroupedResultStats(
 	) AS ev ON ev.person = p.person
 	GROUP BY p.grp
 	ORDER BY total DESC
-	`, groupColumn)
+	`
 
 	res := r.DB.WithContext(ctx).Raw(query,
+		clause.Column{Table: "cr", Name: column},
+		clause.Column{Table: "r", Name: column},
 		campaignID,
 		beforeID, pageID, afterID,
 		submitID,

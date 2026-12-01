@@ -28,13 +28,13 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var AttachmentColumnsMap = map[string]string{
-	"created_at":       repository.TableColumn(database.ATTACHMENT_TABLE, "created_at"),
-	"updated_at":       repository.TableColumn(database.ATTACHMENT_TABLE, "updated_at"),
-	"name":             repository.TableColumn(database.ATTACHMENT_TABLE, "name"),
-	"description":      repository.TableColumn(database.ATTACHMENT_TABLE, "description"),
-	"embedded content": repository.TableColumn(database.ATTACHMENT_TABLE, "embedded_content"),
-	"send as calendar": repository.TableColumn(database.ATTACHMENT_TABLE, "send_as_calendar"),
-	"filename":         repository.TableColumn(database.ATTACHMENT_TABLE, "filename"),
+	"created_at":       repository.ColumnRef(database.ATTACHMENT_TABLE, "created_at"),
+	"updated_at":       repository.ColumnRef(database.ATTACHMENT_TABLE, "updated_at"),
+	"name":             repository.ColumnRef(database.ATTACHMENT_TABLE, "name"),
+	"description":      repository.ColumnRef(database.ATTACHMENT_TABLE, "description"),
+	"embedded content": repository.ColumnRef(database.ATTACHMENT_TABLE, "embedded_content"),
+	"send as calendar": repository.ColumnRef(database.ATTACHMENT_TABLE, "send_as_calendar"),
+	"filename":         repository.ColumnRef(database.ATTACHMENT_TABLE, "filename"),
 }
 
 // Attachment is an static Attachment controller

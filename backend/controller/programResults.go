@@ -189,11 +189,11 @@ func (c *Program) UploadReportedCSV(g *gin.Context) {
 			return
 		}
 	}
-	header, rows, ok := readReportedCSVUpload(g, c.Response)
+	header, rows, notUTF8, ok := readReportedCSVUpload(g, c.Response)
 	if !ok {
 		return
 	}
-	result, err := c.ProgramService.ProcessReportedCSV(g.Request.Context(), session, id, header, rows, emailColumn, dateColumn)
+	result, err := c.ProgramService.ProcessReportedCSV(g.Request.Context(), session, id, header, rows, emailColumn, dateColumn, notUTF8)
 	if ok := c.handleErrors(g, err); !ok {
 		return
 	}

@@ -158,21 +158,20 @@ func TestUpdateLocksAnonymousZoneOnceStarted(t *testing.T) {
 
 // newProgramSenderTest is a lifecycle test whose campaign service sends
 // through the template service and plans program sends through the program
-func newProgramSenderTest(t *testing.T) *programTest {
+func newProgramSenderTest(t *testing.T, more ...testdb.Step) *programTest {
 	t.Helper()
-	p := newProgramLifecycleTest(t)
-	if err := p.db.AutoMigrate(
-		&database.Domain{},
-		&database.Proxy{},
-		&database.Page{},
-		&database.Email{},
-		&database.SMTPConfiguration{},
-		&database.APISender{},
-		&database.Identifier{},
-		&database.Company{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	p := newProgramLifecycleTest(t, append([]testdb.Step{
+		testdb.AutoMigrate(
+			&database.Domain{},
+			&database.Proxy{},
+			&database.Page{},
+			&database.Email{},
+			&database.SMTPConfiguration{},
+			&database.APISender{},
+			&database.Identifier{},
+			&database.Company{},
+		),
+	}, more...)...)
 	p.svc.CampaignService.CampaignTemplateService = &CampaignTemplate{
 		Common:                     p.svc.Common,
 		CampaignTemplateRepository: &repository.CampaignTemplate{DB: p.db},

@@ -13,9 +13,9 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var APISenderColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.API_SENDER_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.API_SENDER_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.API_SENDER_TABLE, "name"),
+	"created_at": repository.ColumnRef(database.API_SENDER_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.API_SENDER_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.API_SENDER_TABLE, "name"),
 }
 
 // APISender is a API sender controller

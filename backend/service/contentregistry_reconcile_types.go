@@ -79,7 +79,7 @@ func (s *ContentRegistry) buildPageReconcile(
 	var items []reconcileItem
 	for _, doc := range docs {
 		for _, p := range doc.dy.Pages {
-			name := strings.TrimSpace(p.Name)
+			name := declName(p.Name)
 			body, ok := pkg.Files[doc.prefix+p.File]
 			fp := ""
 			var create func() (*uuid.UUID, error)
@@ -142,7 +142,7 @@ func (s *ContentRegistry) buildEmailReconcile(
 	var decls []emailDecl
 	for _, doc := range docs {
 		for _, e := range doc.dy.Emails {
-			name := strings.TrimSpace(e.Name)
+			name := declName(e.Name)
 			body, ok := pkg.Files[doc.prefix+e.File]
 			ec := emailContent{
 				content:      substitute(string(body), effective),
@@ -257,7 +257,7 @@ func (s *ContentRegistry) buildReportTemplateReconcile(
 	declErr := s.reportTemplateDeclsValid([]*registry.VerifiedPackage{pkg})
 	for _, doc := range docs {
 		for _, rt := range doc.dy.ReportTemplates {
-			name := strings.TrimSpace(rt.Name)
+			name := declName(rt.Name)
 			body, ok := pkg.Files[doc.prefix+rt.File]
 			fp := ""
 			var create func() (*uuid.UUID, error)
@@ -390,7 +390,7 @@ func installedSMTPHeaders(
 					if herr != nil {
 						continue
 					}
-					byName[strings.TrimSpace(sm.Name)] = hs
+					byName[declName(sm.Name)] = hs
 				}
 			}
 		}
@@ -407,7 +407,7 @@ func smtpHeaderSet(headers []*model.SMTPHeader) []string {
 		if h == nil {
 			continue
 		}
-		out = append(out, optStr(h.Key)+"\x01"+optStr(h.Value))
+		out = append(out, fpText(optStr(h.Key))+"\x01"+fpText(optStr(h.Value)))
 	}
 	sort.Strings(out)
 	return out
@@ -494,7 +494,7 @@ func (s *ContentRegistry) buildAPISenderReconcile(
 	var items []reconcileItem
 	for _, doc := range docs {
 		for _, as := range doc.dy.APISenders {
-			name := strings.TrimSpace(as.Name)
+			name := declName(as.Name)
 			oauthRef := binding.oauthRef(as.OAuthProvider, effective)
 			buildWith := func(oauthID *uuid.UUID) (*model.APISender, error) {
 				return apiSenderModel(as, effective, oauthID)
@@ -678,7 +678,7 @@ func (s *ContentRegistry) markOAuthURLChanges(
 	declared := map[string]urls{}
 	for _, doc := range docs {
 		for _, op := range doc.dy.OAuthProviders {
-			declared[strings.TrimSpace(op.Name)] = urls{
+			declared[declName(op.Name)] = urls{
 				strings.TrimSpace(substitute(op.AuthURL, effective)),
 				strings.TrimSpace(substitute(op.TokenURL, effective)),
 			}
@@ -830,7 +830,7 @@ func (s *ContentRegistry) buildCampaignTemplateReconcile(
 	var items []reconcileItem
 	for _, doc := range docs {
 		for _, ct := range doc.dy.CampaignTemplates {
-			name := strings.TrimSpace(ct.Name)
+			name := declName(ct.Name)
 			cc := ct
 			fp := campaignTemplateDeclFingerprint(cc, effective)
 			create := func() (*uuid.UUID, error) {
@@ -950,7 +950,7 @@ func (s *ContentRegistry) reconcileIdentifiers(
 	}
 	for _, doc := range docs {
 		for _, idn := range doc.dy.Identifiers {
-			name := strings.TrimSpace(idn.Name)
+			name := declName(idn.Name)
 			if owned[name] {
 				continue
 			}
@@ -995,7 +995,7 @@ func (s *ContentRegistry) attachmentsChanged(
 		if !ok {
 			return
 		}
-		declared[strings.TrimSpace(a.Name)] = contentHash(string(body))
+		declared[declName(a.Name)] = contentHash(string(body))
 	}
 	for _, doc := range docs {
 		for _, e := range doc.dy.Emails {

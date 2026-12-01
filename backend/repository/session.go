@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
@@ -86,15 +85,10 @@ func (r *Session) GetByID(
 	db := r.with(options, r.DB)
 	result := db.First(
 		&dbSession,
-		fmt.Sprintf(
-			"%s = ? AND %s > ? AND %s > ?",
-			TableColumnID(database.SESSION_TABLE),
-			TableColumn(database.SESSION_TABLE, "expires_at"),
-			TableColumn(database.SESSION_TABLE, "max_age_at"),
-		),
-		id.String(),
-		now,
-		now,
+		"? = ? AND ? > ? AND ? > ?",
+		idCol(database.SESSION_TABLE), id.String(),
+		col(database.SESSION_TABLE, "expires_at"), now,
+		col(database.SESSION_TABLE, "max_age_at"), now,
 	)
 	if result.Error != nil {
 		return nil, result.Error
@@ -118,14 +112,10 @@ func (r *Session) GetAllActiveSessionByUserID(
 	}
 	dbRes := withPeek(db, options.QueryArgs).Find(
 		&dbSessions,
-		fmt.Sprintf(
-			"%s = ? AND (expires_at > ? OR %s > ?)",
-			TableColumn(database.SESSION_TABLE, "user_id"),
-			TableColumn(database.SESSION_TABLE, "max_age_at"),
-		),
-		userID.String(),
+		"? = ? AND (expires_at > ? OR ? > ?)",
+		col(database.SESSION_TABLE, "user_id"), userID.String(),
 		now,
-		now,
+		col(database.SESSION_TABLE, "max_age_at"), now,
 	)
 
 	if dbRes.Error != nil {

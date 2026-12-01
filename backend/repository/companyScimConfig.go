@@ -63,10 +63,7 @@ func (r *CompanyScimConfig) GetByCompanyID(
 	var row database.CompanyScimConfig
 	res := r.DB.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.COMPANY_SCIM_CONFIG_TABLE, "company_id"),
-			),
+			"? = ?", col(database.COMPANY_SCIM_CONFIG_TABLE, "company_id"),
 			companyID.String(),
 		).
 		First(&row)
@@ -85,10 +82,7 @@ func (r *CompanyScimConfig) GetByID(
 	var row database.CompanyScimConfig
 	res := r.DB.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.COMPANY_SCIM_CONFIG_TABLE),
-			),
+			"? = ?", idCol(database.COMPANY_SCIM_CONFIG_TABLE),
 			id.String(),
 		).
 		First(&row)
@@ -111,10 +105,7 @@ func (r *CompanyScimConfig) UpdateByID(
 	res := r.DB.
 		Model(&database.CompanyScimConfig{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.COMPANY_SCIM_CONFIG_TABLE),
-			),
+			"? = ?", idCol(database.COMPANY_SCIM_CONFIG_TABLE),
 			id.String(),
 		).
 		Updates(row)
@@ -141,10 +132,7 @@ func (r *CompanyScimConfig) UpdateTokenByID(
 	res := r.DB.
 		Model(&database.CompanyScimConfig{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.COMPANY_SCIM_CONFIG_TABLE),
-			),
+			"? = ?", idCol(database.COMPANY_SCIM_CONFIG_TABLE),
 			id.String(),
 		).
 		Updates(row)
@@ -169,10 +157,7 @@ func (r *CompanyScimConfig) UpdateLastSyncAt(
 	res := r.DB.
 		Model(&database.CompanyScimConfig{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.COMPANY_SCIM_CONFIG_TABLE),
-			),
+			"? = ?", idCol(database.COMPANY_SCIM_CONFIG_TABLE),
 			id.String(),
 		).
 		Updates(row)
@@ -192,10 +177,7 @@ func (r *CompanyScimConfig) GetWithTokenHashByCompanyID(
 	var row database.CompanyScimConfig
 	res := r.DB.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.COMPANY_SCIM_CONFIG_TABLE, "company_id"),
-			),
+			"? = ?", col(database.COMPANY_SCIM_CONFIG_TABLE, "company_id"),
 			companyID.String(),
 		).
 		First(&row)
@@ -213,10 +195,7 @@ func (r *CompanyScimConfig) DeleteByCompanyID(
 ) error {
 	res := r.DB.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.COMPANY_SCIM_CONFIG_TABLE, "company_id"),
-			),
+			"? = ?", col(database.COMPANY_SCIM_CONFIG_TABLE, "company_id"),
 			companyID.String(),
 		).
 		Delete(&database.CompanyScimConfig{})

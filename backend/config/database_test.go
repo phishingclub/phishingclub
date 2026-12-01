@@ -390,3 +390,24 @@ func TestPostgresQueryExecMode(t *testing.T) {
 		t.Errorf("environment DSN: want ErrUnsupportedQueryExecMode, got %v", err)
 	}
 }
+
+func TestClearDatabaseSecretsFromEnv(t *testing.T) {
+	t.Setenv(EnvDatabaseDSN, "")
+	t.Setenv(EnvDatabasePasswordFile, "")
+	conf := NewProductionDefaultConfig()
+	t.Setenv("PGPASSWORD", "pw")
+	// sqlite leaves the environment as it is
+	ClearDatabaseSecretsFromEnv(conf)
+	if os.Getenv("PGPASSWORD") != "pw" {
+		t.Fatal("sqlite cleared the environment")
+	}
+	conf.SetDatabaseEngine(DatabaseEnginePostgres)
+	t.Setenv(EnvDatabaseDSN, "postgres://pc:pw@db/pc")
+	t.Setenv("PGSSLPASSWORD", "keypass")
+	ClearDatabaseSecretsFromEnv(conf)
+	for _, key := range []string{"PGPASSWORD", "PGSSLPASSWORD", EnvDatabaseDSN} {
+		if _, set := os.LookupEnv(key); set {
+			t.Fatalf("%s still set", key)
+		}
+	}
+}

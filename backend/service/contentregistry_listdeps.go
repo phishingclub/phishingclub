@@ -57,7 +57,8 @@ func (s *ContentRegistry) checkReusedDep(
 	if ex.PackageType != "allowdeny" {
 		return nil, nil
 	}
-	dp, err := fetch(ex.PackageID)
+	// the reused list package is only read here, none of its content is written
+	dp, err := manifestReadable(fetch(ex.PackageID))
 	if errors.Is(err, errNotDownloaded) || (err == nil && manifestOnly(dp)) {
 		return nil, errs.NewValidationError(errNotDownloaded)
 	}
@@ -203,7 +204,7 @@ func (s *ContentRegistry) scopedList(ctx context.Context, sc *listScope, ref lis
 	}
 	var listID *uuid.UUID
 	for _, r := range rows {
-		if r.ResourceType == "allowdeny" && r.ResourceID != nil && strings.TrimSpace(r.SourceName) == name {
+		if r.ResourceType == "allowdeny" && r.ResourceID != nil && strings.TrimSpace(r.SourceName) == declName(name) {
 			listID = r.ResourceID
 			break
 		}

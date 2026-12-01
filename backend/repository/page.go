@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
@@ -78,9 +77,7 @@ func (pa *Page) GetAll(
 		return result, errs.Wrap(err)
 	}
 	if options.Fields != nil {
-		// TODO potential issue with inner join selects
-		fields := assignTableToColumns(database.PAGE_TABLE, options.Fields)
-		db = db.Select(strings.Join(fields, ","))
+		db = selectTableColumns(db, database.PAGE_TABLE, options.Fields)
 	}
 	dbRes := withPeek(db, options.QueryArgs).
 		Find(&dbPages)
@@ -117,9 +114,7 @@ func (pa *Page) GetAllByCompanyID(
 		return result, errs.Wrap(err)
 	}
 	if options.Fields != nil {
-		// TODO potential issue with inner join selects
-		fields := assignTableToColumns(database.PAGE_TABLE, options.Fields)
-		db = db.Select(strings.Join(fields, ","))
+		db = selectTableColumns(db, database.PAGE_TABLE, options.Fields)
 	}
 	dbRes := withPeek(db, options.QueryArgs).
 		Find(&dbPages)
@@ -150,7 +145,7 @@ func (pa *Page) GetByID(
 	dbPage := database.Page{}
 	db := pa.load(options, pa.DB)
 	result := db.
-		Where(TableColumnID(database.PAGE_TABLE)+" = ?", id).
+		Where("? = ?", idCol(database.PAGE_TABLE), id).
 		First(&dbPage)
 
 	if result.Error != nil {

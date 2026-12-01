@@ -2,8 +2,6 @@ package repository
 
 import (
 	"context"
-	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
@@ -16,24 +14,25 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var allowdCampaignTemplatesColumns = []string{
-	TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "created_at"),
-	TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "updated_at"),
-	TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
-	TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "after_landing_page_redirect_url"),
-	TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
-	TableColumn(database.DOMAIN_TABLE, "name"),
-	TableColumn("before_landing_page", "name"),
-	TableColumn("landing_page", "name"),
-	TableColumn("after_landing_page", "name"),
-	TableColumn(database.EMAIL_TABLE, "name"),
-	TableColumn(database.SMTP_CONFIGURATION_TABLE, "name"),
-	TableColumn(database.API_SENDER_TABLE, "name"),
+var allowdCampaignTemplatesColumns = []clause.Column{
+	col(database.CAMPAIGN_TEMPLATE_TABLE, "created_at"),
+	col(database.CAMPAIGN_TEMPLATE_TABLE, "updated_at"),
+	col(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
+	col(database.CAMPAIGN_TEMPLATE_TABLE, "after_landing_page_redirect_url"),
+	col(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
+	col(database.DOMAIN_TABLE, "name"),
+	col("before_landing_page", "name"),
+	col("landing_page", "name"),
+	col("after_landing_page", "name"),
+	col(database.EMAIL_TABLE, "name"),
+	col(database.SMTP_CONFIGURATION_TABLE, "name"),
+	col(database.API_SENDER_TABLE, "name"),
 }
 
 type CampaignTemplateOption struct {
 	*vo.QueryArgs
-	Columns []string
+	// Columns are the selected columns, see selectColumns
+	Columns []SelectColumn
 
 	UsableOnly bool
 
@@ -221,7 +220,7 @@ func (r *CampaignTemplate) GetByID(
 	var tmpl database.CampaignTemplate
 	res := db.
 		Where(
-			TableColumnID(database.CAMPAIGN_TEMPLATE_TABLE)+" = ?",
+			"? = ?", idCol(database.CAMPAIGN_TEMPLATE_TABLE),
 			id.String(),
 		).
 		First(&tmpl)
@@ -291,10 +290,7 @@ func (r *CampaignTemplate) GetByNameAndCompanyID(
 	db = withCompanyIncludingNullContext(db, companyID, database.CAMPAIGN_TEMPLATE_TABLE)
 	res := db.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
 			name,
 		).
 		First(&tmpl)
@@ -314,7 +310,7 @@ func (r *CampaignTemplate) GetAll(
 	result := model.NewEmptyResult[model.CampaignTemplate]()
 	db := r.DB
 	if options.Columns != nil && len(options.Columns) > 0 {
-		db = db.Select(strings.Join(options.Columns, ","))
+		db = selectColumns(db, options.Columns...)
 	}
 	db = r.load(options, db)
 	db = withCompanyIncludingNullContext(db, companyID, database.CAMPAIGN_TEMPLATE_TABLE)
@@ -324,12 +320,7 @@ func (r *CampaignTemplate) GetAll(
 	}
 	if options.UsableOnly {
 		db.Where(
-			fmt.Sprintf("%s = ?",
-				TableColumn(
-					database.CAMPAIGN_TEMPLATE_TABLE,
-					"is_usable",
-				),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
 			true,
 		)
 	}
@@ -395,7 +386,7 @@ func (r *CampaignTemplate) GetAllByCompanyID(
 	result := model.NewEmptyResult[model.CampaignTemplate]()
 	db := r.DB
 	if options.Columns != nil && len(options.Columns) > 0 {
-		db = db.Select(strings.Join(options.Columns, ","))
+		db = selectColumns(db, options.Columns...)
 	}
 	db = r.load(options, db)
 	db = whereCompany(db, database.CAMPAIGN_TEMPLATE_TABLE, companyID)
@@ -410,12 +401,7 @@ func (r *CampaignTemplate) GetAllByCompanyID(
 	}
 	if options.UsableOnly {
 		db.Where(
-			fmt.Sprintf("%s = ?",
-				TableColumn(
-					database.CAMPAIGN_TEMPLATE_TABLE,
-					"is_usable",
-				),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
 			true,
 		)
 	}
@@ -448,7 +434,7 @@ func (r *CampaignTemplate) GetBySmtpID(
 ) ([]*model.CampaignTemplate, error) {
 	db := r.DB
 	if options.Columns != nil && len(options.Columns) > 0 {
-		db = db.Select(strings.Join(options.Columns, ","))
+		db = selectColumns(db, options.Columns...)
 	}
 	db = r.load(options, db)
 	db, err := useQuery(db, database.CAMPAIGN_TEMPLATE_TABLE, options.QueryArgs, allowdCampaignTemplatesColumns...)
@@ -456,20 +442,12 @@ func (r *CampaignTemplate) GetBySmtpID(
 		return nil, errs.Wrap(err)
 	}
 	db = db.Where(
-		fmt.Sprintf(
-			"%s = ?",
-			TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "smtp_configuration_id"),
-		),
+		"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "smtp_configuration_id"),
 		smtpID.String(),
 	)
 	if options.UsableOnly {
 		db.Where(
-			fmt.Sprintf("%s = ?",
-				TableColumn(
-					database.CAMPAIGN_TEMPLATE_TABLE,
-					"is_usable",
-				),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
 			true,
 		)
 	}
@@ -499,7 +477,7 @@ func (r *CampaignTemplate) GetByAPISenderID(
 ) ([]*model.CampaignTemplate, error) {
 	db := r.DB
 	if options.Columns != nil && len(options.Columns) > 0 {
-		db = db.Select(strings.Join(options.Columns, ","))
+		db = selectColumns(db, options.Columns...)
 	}
 	db = r.load(options, db)
 	db, err := useQuery(db, database.CAMPAIGN_TEMPLATE_TABLE, options.QueryArgs, allowdCampaignTemplatesColumns...)
@@ -507,20 +485,12 @@ func (r *CampaignTemplate) GetByAPISenderID(
 		return nil, errs.Wrap(err)
 	}
 	db = db.Where(
-		fmt.Sprintf(
-			"%s = ?",
-			TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "api_sender_id"),
-		),
+		"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "api_sender_id"),
 		apiSenderID.String(),
 	)
 	if options.UsableOnly {
 		db.Where(
-			fmt.Sprintf("%s = ?",
-				TableColumn(
-					database.CAMPAIGN_TEMPLATE_TABLE,
-					"is_usable",
-				),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
 			true,
 		)
 	}
@@ -549,7 +519,7 @@ func (r *CampaignTemplate) GetByDomainID(
 ) ([]*model.CampaignTemplate, error) {
 	db := r.DB
 	if options.Columns != nil && len(options.Columns) > 0 {
-		db = db.Select(strings.Join(options.Columns, ","))
+		db = selectColumns(db, options.Columns...)
 	}
 	db = r.load(options, db)
 	db, err := useQuery(db, database.CAMPAIGN_TEMPLATE_TABLE, options.QueryArgs, allowdCampaignTemplatesColumns...)
@@ -557,20 +527,12 @@ func (r *CampaignTemplate) GetByDomainID(
 		return nil, errs.Wrap(err)
 	}
 	db = db.Where(
-		fmt.Sprintf(
-			"%s = ?",
-			TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "domain_id"),
-		),
+		"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "domain_id"),
 		domainID.String(),
 	)
 	if options.UsableOnly {
 		db.Where(
-			fmt.Sprintf("%s = ?",
-				TableColumn(
-					database.CAMPAIGN_TEMPLATE_TABLE,
-					"is_usable",
-				),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
 			true,
 		)
 	}
@@ -600,7 +562,7 @@ func (r *CampaignTemplate) GetByPageID(
 ) ([]*model.CampaignTemplate, error) {
 	db := r.DB
 	if options.Columns != nil && len(options.Columns) > 0 {
-		db = db.Select(strings.Join(options.Columns, ","))
+		db = selectColumns(db, options.Columns...)
 	}
 	db = r.load(options, db)
 	db, err := useQuery(db, database.CAMPAIGN_TEMPLATE_TABLE, options.QueryArgs, allowdCampaignTemplatesColumns...)
@@ -646,10 +608,7 @@ func (r *CampaignTemplate) RemoveDomainIDFromAll(
 	res := r.DB.
 		Model(&database.CampaignTemplate{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "domain_id"),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "domain_id"),
 			domainID.String(),
 		).
 		Updates(row)
@@ -672,10 +631,7 @@ func (r *CampaignTemplate) RemoveAPISenderIDFromAll(
 	res := r.DB.
 		Model(&database.CampaignTemplate{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "api_sender_id"),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "api_sender_id"),
 			domainID.String(),
 		).
 		Updates(row)
@@ -698,10 +654,7 @@ func (r *CampaignTemplate) RemoveSmtpIDFromAll(
 	res := r.DB.
 		Model(&database.CampaignTemplate{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "smtp_configuration_id"),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "smtp_configuration_id"),
 			domainID.String(),
 		).
 		Updates(row)
@@ -721,7 +674,7 @@ func (r *CampaignTemplate) GetByEmailID(
 ) ([]*model.CampaignTemplate, error) {
 	db := r.DB
 	if options.Columns != nil && len(options.Columns) > 0 {
-		db = db.Select(strings.Join(options.Columns, ","))
+		db = selectColumns(db, options.Columns...)
 	}
 	db = r.load(options, db)
 	db, err := useQuery(db, database.CAMPAIGN_TEMPLATE_TABLE, options.QueryArgs, allowdCampaignTemplatesColumns...)
@@ -1212,7 +1165,7 @@ func (r *CampaignTemplate) GetByProxyID(
 ) ([]*model.CampaignTemplate, error) {
 	db := r.DB
 	if options.Columns != nil && len(options.Columns) > 0 {
-		db = db.Select(strings.Join(options.Columns, ","))
+		db = selectColumns(db, options.Columns...)
 	}
 	db = r.load(options, db)
 	db, err := useQuery(db, database.CAMPAIGN_TEMPLATE_TABLE, options.QueryArgs, allowdCampaignTemplatesColumns...)
@@ -1220,22 +1173,14 @@ func (r *CampaignTemplate) GetByProxyID(
 		return nil, errs.Wrap(err)
 	}
 	db = db.Where(
-		fmt.Sprintf(
-			"(%s = ? OR %s = ? OR %s = ?)",
-			TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "before_landing_proxy_id"),
-			TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "landing_proxy_id"),
-			TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "after_landing_proxy_id"),
-		),
-		proxyID.String(),
-		proxyID.String(),
-		proxyID.String(),
+		"(? = ? OR ? = ? OR ? = ?)",
+		col(database.CAMPAIGN_TEMPLATE_TABLE, "before_landing_proxy_id"), proxyID.String(),
+		col(database.CAMPAIGN_TEMPLATE_TABLE, "landing_proxy_id"), proxyID.String(),
+		col(database.CAMPAIGN_TEMPLATE_TABLE, "after_landing_proxy_id"), proxyID.String(),
 	)
 	if options.UsableOnly {
 		db = db.Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
-			),
+			"? = ?", col(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
 			true,
 		)
 	}

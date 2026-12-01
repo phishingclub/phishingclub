@@ -54,9 +54,9 @@ func openDialectDBs(t *testing.T) []*gorm.DB {
 	}
 	dbs := []*gorm.DB{db}
 	if testdb.IsPostgres() {
-		// a second engine for the comparison, it does not change the engine
-		// the process quotes for, the expressions here pick their SQL from
-		// the statement
+		// a second engine for the comparison, opened without testdb so the
+		// engine of the process stays postgres. The expressions here pick
+		// their SQL and quoting from the statement.
 		other, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "dialect_sqlite.db")), &gorm.Config{
 			Logger: logger.Default.LogMode(logger.Silent),
 		})
@@ -287,8 +287,10 @@ func TestDialectNullSafeAndLike(t *testing.T) {
 // and puts nulls first ascending and last descending on each engine, and a
 // search matches text and time columns without letter case
 func TestDialectOrderBy(t *testing.T) {
-	name := "`dialect_rows`.`name`"
-	at := "`dialect_rows`.`seen_at`"
+	name := col("dialect_rows", "name")
+	at := col("dialect_rows", "seen_at")
+	nameRef := ColumnRef("dialect_rows", "name")
+	atRef := ColumnRef("dialect_rows", "seen_at")
 	for _, db := range openDialectDBs(t) {
 		order := func(column string, desc bool) []int {
 			q, err := WithOrderBy(db.Table("dialect_rows"), column, desc, name, at)
@@ -301,33 +303,30 @@ func TestDialectOrderBy(t *testing.T) {
 			}
 			return ids
 		}
-		if got, want := order(name, false), []int{3, 6, 2, 4, 1, 5, 7}; !reflect.DeepEqual(got, want) {
+		if got, want := order(nameRef, false), []int{3, 6, 2, 4, 1, 5, 7}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: name asc %v, want %v", db.Dialector.Name(), got, want)
 		}
-		if got, want := order(name, true), []int{7, 5, 1, 4, 2, 3, 6}; !reflect.DeepEqual(got, want) {
+		if got, want := order(nameRef, true), []int{7, 5, 1, 4, 2, 3, 6}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: name desc %v, want %v", db.Dialector.Name(), got, want)
 		}
-		if got, want := order(at, false), []int{7, 5, 4, 1, 2, 3, 6}; !reflect.DeepEqual(got, want) {
+		if got, want := order(atRef, false), []int{7, 5, 4, 1, 2, 3, 6}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: at asc %v, want %v", db.Dialector.Name(), got, want)
 		}
-		if got, want := order(at, true), []int{6, 3, 2, 1, 4, 5, 7}; !reflect.DeepEqual(got, want) {
+		if got, want := order(atRef, true), []int{6, 3, 2, 1, 4, 5, 7}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: at desc %v, want %v", db.Dialector.Name(), got, want)
 		}
-		if dialectOf(db).IsPostgres() {
-			// a column quoted for postgres matches its allowlist entry made
-			// for sqlite when the program started
-			if got, want := order(`"dialect_rows"."seen_at"`, true), []int{6, 3, 2, 1, 4, 5, 7}; !reflect.DeepEqual(got, want) {
+		// a name is compared by its table and column, however it is quoted
+		for _, quoted := range []string{`"dialect_rows"."seen_at"`, "`dialect_rows`.`seen_at`"} {
+			if got, want := order(quoted, true), []int{6, 3, 2, 1, 4, 5, 7}; !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s: quoted at desc %v, want %v", db.Dialector.Name(), got, want)
 			}
-		} else if _, err := WithOrderBy(db, `"dialect_rows"."seen_at"`, false, name, at); err == nil {
-			t.Fatalf("sqlite compares the allowlist text as it is")
 		}
-		if _, err := WithOrderBy(db, "`dialect_rows`.`ref`", false, name, at); err == nil {
+		if _, err := WithOrderBy(db, ColumnRef("dialect_rows", "ref"), false, name, at); err == nil {
 			t.Fatalf("%s: a column off the allowlist must be refused", db.Dialector.Name())
 		}
 		search := func(text string) []int {
 			ids := []int{}
-			q := db.Table("dialect_rows").Where(searchCondition(dialectOf(db), []string{name}, "%"+text+"%"))
+			q := db.Table("dialect_rows").Where(searchCondition(dialectOf(db), []clause.Column{name}, "%"+text+"%"))
 			if err := q.Order("id").Pluck("id", &ids).Error; err != nil {
 				t.Fatalf("%s: %v", db.Dialector.Name(), err)
 			}
@@ -338,7 +337,7 @@ func TestDialectOrderBy(t *testing.T) {
 			t.Fatalf("%s: search %v, want %v", db.Dialector.Name(), got, want)
 		}
 		ids := []int{}
-		q := db.Table("dialect_rows").Where(searchCondition(dialectOf(db), []string{at}, "%2026-12-31%"))
+		q := db.Table("dialect_rows").Where(searchCondition(dialectOf(db), []clause.Column{at}, "%2026-12-31%"))
 		if err := q.Pluck("id", &ids).Error; err != nil {
 			t.Fatalf("%s: %v", db.Dialector.Name(), err)
 		}

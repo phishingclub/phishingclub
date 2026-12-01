@@ -1347,7 +1347,7 @@ func (s *ContentRegistry) memberVarsFor(
 		}
 		var mpkg *registry.VerifiedPackage
 		if fetch != nil {
-			p, ferr := fetch(mp.PackageID)
+			p, ferr := manifestReadable(fetch(mp.PackageID))
 			switch {
 			case ferr == nil:
 				mpkg = p
@@ -1485,7 +1485,7 @@ func (c *packageCache) get(id string) (*registry.VerifiedPackage, error) {
 // package whose files are never read. A later get answers with the manifest
 // only, which has no files map (see manifestOnly).
 func (c *packageCache) getManifest(id string) (*registry.VerifiedPackage, error) {
-	p, err := c.get(id)
+	p, err := manifestReadable(c.get(id))
 	if err != nil || p == nil || manifestOnly(p) {
 		return p, err
 	}

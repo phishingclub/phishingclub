@@ -104,7 +104,7 @@ func (c *Campaign) languageSendGroups(
 			"campaignID", campaignID.String(),
 			"reason", closeReason,
 		)
-		closeErr := c.closeCampaign(ctx, session, &campaignID, campaign, closeReason)
+		closeErr := alreadyClosedIsDone(c.closeCampaign(ctx, session, &campaignID, campaign, closeReason))
 		if quiet {
 			if closeErr != nil {
 				return true, errs.Wrap(errors.Join(cause, closeErr))

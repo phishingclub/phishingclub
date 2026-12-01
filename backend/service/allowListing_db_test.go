@@ -35,29 +35,28 @@ type allowListingFixture struct {
 func newAllowListingFixture(t *testing.T) *allowListingFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "allowlisting.db") + "?_foreign_keys=OFF"
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Company{},
+			&database.Domain{},
+			&database.Proxy{},
+			&database.Identifier{},
+			&database.Email{},
+			&database.SMTPConfiguration{},
+			&database.SMTPHeader{},
+			&database.APISender{},
+			&database.CampaignTemplate{},
+			&database.CampaignTemplateLanguage{},
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignTemplatePool{},
+			&database.Program{},
+			&database.ProgramLanguageRoute{},
+			&database.ProgramStep{},
+		),
+	}})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Company{},
-		&database.Domain{},
-		&database.Proxy{},
-		&database.Identifier{},
-		&database.Email{},
-		&database.SMTPConfiguration{},
-		&database.SMTPHeader{},
-		&database.APISender{},
-		&database.CampaignTemplate{},
-		&database.CampaignTemplateLanguage{},
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignTemplatePool{},
-		&database.Program{},
-		&database.ProgramLanguageRoute{},
-		&database.ProgramStep{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	common := Common{Logger: zap.NewNop().Sugar()}
 	smtpRepo := &repository.SMTPConfiguration{DB: db}

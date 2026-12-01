@@ -689,6 +689,11 @@ func (s *ContentRegistry) DeleteRegistry(ctx context.Context, session *model.Ses
 }
 
 // fetchPackage fetches and verifies one package at the Bait Box current version.
+// On postgres a package whose stored text is not UTF-8 comes back together with
+// a packageTextError, see textChecked: a package the install or update writes
+// is refused, while a caller that reads only the manifest or the variables
+// takes the package through manifestReadable. An installed older version is
+// read without the check.
 func (s *ContentRegistry) fetchPackage(
 	ctx context.Context, client *registry.Client, id string,
 ) (*registry.VerifiedPackage, error) {
@@ -700,7 +705,7 @@ func (s *ContentRegistry) fetchPackage(
 	if err != nil {
 		return nil, err
 	}
-	return pkg, nil
+	return textChecked(pkg)
 }
 
 // registryLookupConcurrency is how many version lookups run at once against one

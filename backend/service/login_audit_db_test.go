@@ -49,21 +49,17 @@ const (
 func newLoginAuditFixture(t *testing.T) *loginAuditFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "login.db") + "?_busy_timeout=5000"
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{ForeignKeysOff: true, Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Role{},
+			&database.Company{},
+			&database.User{},
+			&database.Session{},
+			&database.CompanyScimConfig{},
+		),
+	}})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := testdb.SetForeignKeys(db, false); err != nil {
-		t.Fatalf("pragma: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Role{},
-		&database.Company{},
-		&database.User{},
-		&database.Session{},
-		&database.CompanyScimConfig{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 
 	roleID := uuid.New()
@@ -110,7 +106,8 @@ func newLoginAuditFixture(t *testing.T) *loginAuditFixture {
 		Logger: zap.NewNop().Sugar(),
 		AuditLogger: zap.New(zapcore.NewCore(
 			zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),
-			zapcore.AddSync(buf),
+			// locked, tests write audit events from many goroutines at once
+			zapcore.Lock(zapcore.AddSync(buf)),
 			zapcore.InfoLevel,
 		)).Sugar(),
 	}

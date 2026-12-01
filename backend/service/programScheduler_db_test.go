@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,43 +27,34 @@ type programTest struct {
 	svc *Program
 }
 
-func newProgramServiceTest(t *testing.T) *programTest {
+func newProgramServiceTest(t *testing.T, more ...testdb.Step) *programTest {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "program.db") + "?_foreign_keys=OFF&_busy_timeout=5000"
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignRecipient{},
+			&database.CampaignEvent{},
+			&database.CampaignTemplate{},
+			&database.CampaignTemplateLanguage{},
+			&database.CampaignTemplatePool{},
+			&database.Recipient{},
+			&database.Event{},
+			&database.Program{},
+			&database.ProgramLanguageRoute{},
+			&database.ProgramStep{},
+			&database.ProgramCampaign{},
+			&database.ProgramRecipientGroup{},
+			&database.ProgramEnrollment{},
+			&database.ProgramAllowDeny{},
+			&database.ProgramWebhook{},
+			&database.MicrosoftDeviceCode{},
+		),
+		testdb.Func(addCampaignWebhookSettingColumns),
+	}}.With(more...))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignRecipient{},
-		&database.CampaignEvent{},
-		&database.CampaignTemplate{},
-		&database.CampaignTemplateLanguage{},
-		&database.CampaignTemplatePool{},
-		&database.Recipient{},
-		&database.Event{},
-		&database.Program{},
-		&database.ProgramLanguageRoute{},
-		&database.ProgramStep{},
-		&database.ProgramCampaign{},
-		&database.ProgramRecipientGroup{},
-		&database.ProgramEnrollment{},
-		&database.ProgramAllowDeny{},
-		&database.ProgramWebhook{},
-		&database.MicrosoftDeviceCode{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	// the many to many join of the campaign makes the webhook table without
-	// its settings columns, as the scheduler reads them they are added here
-	for _, field := range []string{"WebhookIncludeData", "WebhookEvents"} {
-		if !db.Migrator().HasColumn(&database.CampaignWebhook{}, field) {
-			if err := db.Migrator().AddColumn(&database.CampaignWebhook{}, field); err != nil {
-				t.Fatalf("add webhook column: %v", err)
-			}
-		}
 	}
 	for _, name := range []string{
 		data.EVENT_CAMPAIGN_RECIPIENT_SCHEDULED,
@@ -95,6 +87,20 @@ func newProgramServiceTest(t *testing.T) *programTest {
 		_ = svc.settle(ctx)
 	})
 	return &programTest{t: t, ctx: context.Background(), db: db, svc: svc}
+}
+
+// addCampaignWebhookSettingColumns adds the settings columns of the webhook
+// table. The many to many join of the campaign makes that table without
+// them, and the scheduler reads them.
+func addCampaignWebhookSettingColumns(db *gorm.DB) error {
+	for _, field := range []string{"WebhookIncludeData", "WebhookEvents"} {
+		if !db.Migrator().HasColumn(&database.CampaignWebhook{}, field) {
+			if err := db.Migrator().AddColumn(&database.CampaignWebhook{}, field); err != nil {
+				return fmt.Errorf("add webhook column: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func (p *programTest) create(row any) {

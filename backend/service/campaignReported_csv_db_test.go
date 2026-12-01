@@ -86,7 +86,7 @@ func TestProcessReportedCSV_ReportsFailedRows(t *testing.T) {
 		{Line: 9, Fields: []string{"no-at-sign", "2024-03-05"}},
 		{Line: 10, Fields: []string{"alice@c1.example", strings.Repeat("x", 200)}},
 	}
-	res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, session, &camp, header, rows, 0, 1)
+	res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, session, &camp, header, rows, 0, 1, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestProcessReportedCSV_ReportsFailedRows(t *testing.T) {
 	}
 
 	// importing the same rows again records nothing new and lists no duplicates
-	res, err = f.svc.CampaignService.ProcessReportedCSV(f.ctx, session, &camp, header, rows[:3], 0, 1)
+	res, err = f.svc.CampaignService.ProcessReportedCSV(f.ctx, session, &camp, header, rows[:3], 0, 1, nil)
 	if err != nil {
 		t.Fatalf("second import: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestProcessReportedCSV_LongValueIsCut(t *testing.T) {
 	camp := f.campaign(&f.c1, false)
 	f.recipient(camp, "alice@c1.example", "")
 	rows := []ReportedCSVRow{{Line: 2, Fields: []string{"alice@c1.example", strings.Repeat("x", 200)}}}
-	res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1)
+	res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestProcessReportedCSV_ListsOnlyFirstFiveErrors(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		rows = append(rows, ReportedCSVRow{Line: i + 2, Fields: []string{"x@c1.example", "bad"}})
 	}
-	res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1)
+	res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestProcessReportedCSV_AmbiguousCaseIsNotGuessed(t *testing.T) {
 	f.recipient(camp, "Dave@c1.example", "")
 	f.recipient(camp, "DAVE@c1.example", "")
 	rows := []ReportedCSVRow{{Line: 2, Fields: []string{"dave@c1.example", "2024-03-05"}}}
-	res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1)
+	res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -180,7 +180,7 @@ func TestProcessReportedCSV_AmbiguousCaseIsNotGuessed(t *testing.T) {
 	}
 	// an exact match still wins over the other case
 	rows[0].Fields[0] = "DAVE@c1.example"
-	res, err = f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1)
+	res, err = f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1, nil)
 	if err != nil || res.Processed != 1 {
 		t.Fatalf("exact match: %+v %v", res, err)
 	}
@@ -200,7 +200,7 @@ func TestProcessReportedCSV_AnonymousHidesWhoReported(t *testing.T) {
 	session := sessionWithRole(data.RoleSuperAdministrator)
 	rows := []ReportedCSVRow{{Line: 2, Fields: []string{"alice@c1.example", "2024-03-05"}}}
 	for i := 0; i < 2; i++ {
-		res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, session, &camp, []string{"e", "d"}, rows, 0, 1)
+		res, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, session, &camp, []string{"e", "d"}, rows, 0, 1, nil)
 		if err != nil {
 			t.Fatalf("import %d: %v", i, err)
 		}
@@ -225,13 +225,13 @@ func TestProcessReportedCSV_RejectsAnonymizedAndUnauthorized(t *testing.T) {
 	f := newReportInboxFixture(t)
 	camp := f.campaign(&f.c1, false)
 	rows := []ReportedCSVRow{{Line: 2, Fields: []string{"alice@c1.example", "2024-03-05"}}}
-	if _, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleCompanyUser), &camp, []string{"e", "d"}, rows, 0, 1); err == nil {
+	if _, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleCompanyUser), &camp, []string{"e", "d"}, rows, 0, 1, nil); err == nil {
 		t.Fatalf("company user was allowed")
 	}
 	if err := f.db.Model(&database.Campaign{}).Where("id = ?", camp).Update("anonymized_at", utils.NowRFC3339UTC()).Error; err != nil {
 		t.Fatalf("anonymize: %v", err)
 	}
-	_, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1)
+	_, err := f.svc.CampaignService.ProcessReportedCSV(f.ctx, sessionWithRole(data.RoleSuperAdministrator), &camp, []string{"e", "d"}, rows, 0, 1, nil)
 	if !isValidationError(err) {
 		t.Fatalf("anonymized campaign: %v", err)
 	}

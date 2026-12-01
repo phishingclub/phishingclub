@@ -35,7 +35,7 @@ func TestProcessReportedCSVRefusesAnonymousProgram(t *testing.T) {
 	p.send(campaign, alice, true)
 
 	header, rows := reportedRows([][]string{{"email"}, {"alice@example.com"}})
-	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, -1)
+	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, -1, nil)
 	var validation errs.ValidationError
 	if out != nil || !errors.As(err, &validation) {
 		t.Fatalf("expected a validation error, got %+v %v", out, err)
@@ -95,7 +95,7 @@ func TestProcessReportedCSVNamedProgram(t *testing.T) {
 		{"alice@example.com"},                 // line 12, short row, the picked date column is missing
 		{"alice@example.com", " "},            // line 13, the picked date column is empty
 	})
-	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1)
+	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil)
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}
@@ -129,11 +129,11 @@ func TestProcessReportedCSVNamedProgram(t *testing.T) {
 	}
 
 	// unauthorized sessions are refused
-	if _, err := p.svc.ProcessReportedCSV(p.ctx, unauthorizedSession(t), &programID, header, rows, 0, 1); err == nil {
+	if _, err := p.svc.ProcessReportedCSV(p.ctx, unauthorizedSession(t), &programID, header, rows, 0, 1, nil); err == nil {
 		t.Fatal("expected an unauthorized session to be refused")
 	}
 	// a column outside the header is refused
-	if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 5); err == nil {
+	if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 5, nil); err == nil {
 		t.Fatal("expected a bad date column to be refused")
 	}
 }
@@ -164,7 +164,7 @@ func TestProcessReportedCSVSkipsClosedSends(t *testing.T) {
 		{"alice@example.com", "2026-01-20"}, // line 2, before the send closed
 		{"bob@example.com", "2026-02-10"},   // line 3, after the send closed
 	})
-	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1)
+	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil)
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestProcessReportedCSVSkipsClosedSends(t *testing.T) {
 		{"email", "reported"},
 		{"bob@example.com", "2026-02-10"},
 	})
-	out, err = p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1)
+	out, err = p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil)
 	if err != nil || out.Processed != 1 || out.Failed != 0 {
 		t.Fatalf("closing program: %+v %v", out, err)
 	}
@@ -227,21 +227,21 @@ func TestProcessReportedCSVReimportKeepsOneReport(t *testing.T) {
 
 	undated := func() {
 		header, rows := reportedRows([][]string{{"email"}, {"alice@example.com"}})
-		if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, -1); err != nil {
+		if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, -1, nil); err != nil {
 			t.Fatalf("process: %v", err)
 		}
 	}
 	undated()
 	// bob reported the January send in February, the report is recorded
 	header, rows := reportedRows([][]string{{"email", "reported"}, {"bob@example.com", "2026-02-01"}})
-	if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1); err != nil {
+	if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil); err != nil {
 		t.Fatalf("process: %v", err)
 	}
 	// both get the March send, then the same files are imported again
 	sentAt(campaignB, alice, mar)
 	sentAt(campaignB, bob, mar)
 	undated()
-	if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1); err != nil {
+	if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil); err != nil {
 		t.Fatalf("process: %v", err)
 	}
 	reported := cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_REPORTED]
@@ -254,7 +254,7 @@ func TestProcessReportedCSVReimportKeepsOneReport(t *testing.T) {
 	}
 	// a dated row after the March send is a new report of that send
 	header, rows = reportedRows([][]string{{"email", "reported"}, {"bob@example.com", "2026-03-15"}})
-	if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1); err != nil {
+	if _, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil); err != nil {
 		t.Fatalf("process: %v", err)
 	}
 	var n int64
@@ -320,7 +320,7 @@ func TestProcessReportedCSVDatedRowRules(t *testing.T) {
 		{"bob@example.com", "2026-03-15"},
 		{"carol@example.com", "2026-03-20"},
 	})
-	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1)
+	out, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, 1, nil)
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}

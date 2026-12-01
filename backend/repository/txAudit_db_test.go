@@ -30,30 +30,29 @@ import (
 func newTxAuditDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "txaudit.db") + "?_foreign_keys=ON&_busy_timeout=5000"
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Company{},
+			&database.Domain{},
+			&database.AllowDeny{},
+			&database.Asset{},
+			&database.AssetAllowDeny{},
+			&database.AssetHeader{},
+			&database.Option{},
+			&database.CampaignTemplate{},
+			&database.Campaign{},
+			&database.CampaignTemplatePool{},
+			&database.CampaignLanguageRoute{},
+			&database.Recipient{},
+			&database.CampaignRecipient{},
+			&database.Event{},
+			&database.CampaignEvent{},
+			&database.Program{},
+			&database.CampaignStats{},
+		),
+	}})
 	if err != nil {
 		t.Fatalf("open: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Company{},
-		&database.Domain{},
-		&database.AllowDeny{},
-		&database.Asset{},
-		&database.AssetAllowDeny{},
-		&database.AssetHeader{},
-		&database.Option{},
-		&database.CampaignTemplate{},
-		&database.Campaign{},
-		&database.CampaignTemplatePool{},
-		&database.CampaignLanguageRoute{},
-		&database.Recipient{},
-		&database.CampaignRecipient{},
-		&database.Event{},
-		&database.CampaignEvent{},
-		&database.Program{},
-		&database.CampaignStats{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	if err := (database.CampaignRecipient{}).Migrate(db); err != nil {
 		t.Fatalf("migrate campaign recipients: %v", err)

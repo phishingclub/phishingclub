@@ -33,24 +33,23 @@ type closeReportSkipFixture struct {
 func newCloseReportSkipFixture(t *testing.T) *closeReportSkipFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "reportskip.db") + "?_busy_timeout=5000"
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Company{},
+			&database.Option{},
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignEvent{},
+			&database.Event{},
+			&database.Recipient{},
+			&database.RecipientGroup{},
+			&database.RecipientGroupRecipient{},
+			&database.CompanyReportConfig{},
+			&database.ReportSendLog{},
+		),
+	}})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Company{},
-		&database.Option{},
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignEvent{},
-		&database.Event{},
-		&database.Recipient{},
-		&database.RecipientGroup{},
-		&database.RecipientGroupRecipient{},
-		&database.CompanyReportConfig{},
-		&database.ReportSendLog{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	prev := cache.EventIDByName[data.EVENT_CAMPAIGN_INFO]
 	t.Cleanup(func() { cache.EventIDByName[data.EVENT_CAMPAIGN_INFO] = prev })

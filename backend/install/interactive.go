@@ -310,7 +310,7 @@ func (m *ConfigModel) createAdvancedInputs() []InputWithHelp {
 		{"ACME email", config.DefaultACMEEmail, config.DefaultACMEEmail, "email for Let's Encrypt notifications"},
 
 		// database configuration
-		{"Database engine", config.DefaultDatabase, "sqlite3 or postgres", "database engine: sqlite3 or postgres"},
+		{"Database engine", config.DefaultDatabase, "sqlite3 or postgres", "database engine: sqlite3 (default, recommended) or postgres (experimental)"},
 		{"Database DSN", config.DefaultAdministrationDSN, "postgres://phishingclub@localhost:5432/phishingclub?sslmode=verify-full", "sqlite3: a file DSN. postgres: a URL or key value DSN without the password, use sslmode=verify-full for a database on another host"},
 		{"Database password", "", "", "postgres only, added to the DSN, input is hidden"},
 
@@ -573,8 +573,15 @@ func RunInteractiveInstall() error {
 		return fmt.Errorf("installation must be run as root")
 	}
 
+	// every check that can refuse runs before anything is changed
+	l, err := checkLayout(false)
+	if err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
+	}
+	defer l.close()
+
 	// create installation directories first
-	if err := createDirectories(); err != nil {
+	if err := createDirectories(l); err != nil {
 		return fmt.Errorf("failed to create install directories: %w", err)
 	}
 
@@ -599,23 +606,16 @@ func RunInteractiveInstall() error {
 	}
 
 	// save the config to the installation directory
-	configPath := filepath.Join(installDir, "config.json")
+	configPath := filepath.Join(l.dir, "config.json")
 	err = finalModel.config.WriteToFile(configPath)
 	if err != nil {
 		return fmt.Errorf("failed to save configuration to %s: %w", configPath, err)
-	}
-	if err := os.Chmod(configPath, 0600); err != nil {
-		return fmt.Errorf("failed to set config file permissions: %w", err)
 	}
 
 	fmt.Printf("Configuration saved to %s\n", configPath)
 
 	// now run the actual installation
-	err = InstallWithConfig(finalModel.config)
-	if err != nil {
-		return err
-	}
-	return nil
+	return installWithConfig(l, finalModel.config)
 }
 
 // runInteractiveConfigOnly runs the interactive installer and saves config without installing
@@ -657,12 +657,9 @@ func RunInteractiveConfigOnly(configPath string) error {
 }
 
 // installWithConfig handles the installation using the provided configuration
-func InstallWithConfig(conf *config.Config) error {
-	for _, step := range installSteps(conf) {
-		fmt.Printf("Step: %s\n", step.name)
-		if err := step.fn(); err != nil {
-			return fmt.Errorf("%s: %w", step.name, err)
-		}
+func installWithConfig(l *layout, conf *config.Config) error {
+	if err := l.runInstallSteps(installSteps(usesPostgres(conf), l)); err != nil {
+		return err
 	}
 
 	fmt.Println()

@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -484,7 +483,7 @@ func TestProgramAllowedColumnsExist(t *testing.T) {
 	r := &Program{DB: db}
 	programID := createProgram(t, db, "columns", nil)
 	for _, col := range allowedProgramColumns {
-		bare := strings.Trim(col[strings.LastIndex(col, ".")+1:], "`")
+		bare := col.Name
 		if _, err := r.GetAll(ctx, nil, &ProgramOption{QueryArgs: &vo.QueryArgs{OrderBy: bare, Search: "x"}}, time.Now()); err != nil {
 			t.Fatalf("order by %s: %v", bare, err)
 		}

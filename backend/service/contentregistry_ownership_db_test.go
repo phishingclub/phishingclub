@@ -13,6 +13,7 @@ import (
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/registry"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/vo"
 )
 
@@ -25,20 +26,19 @@ type ownershipFixture struct {
 	attachmentRoot string
 }
 
-func newOwnershipFixture(t *testing.T) *ownershipFixture {
+func newOwnershipFixture(t *testing.T, more ...testdb.Step) *ownershipFixture {
 	t.Helper()
-	h := newRegFixture(t)
-	if err := h.db.AutoMigrate(
-		&database.Domain{},
-		&database.Asset{},
-		&database.AssetHeader{},
-		&database.AssetAllowDeny{},
-		&database.Email{},
-		&database.Attachment{},
-		&database.EmailAttachment{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	h := newRegFixture(t, append([]testdb.Step{
+		testdb.AutoMigrate(
+			&database.Domain{},
+			&database.Asset{},
+			&database.AssetHeader{},
+			&database.AssetAllowDeny{},
+			&database.Email{},
+			&database.Attachment{},
+			&database.EmailAttachment{},
+		),
+	}, more...)...)
 	common := h.s.Common
 	fileSvc := &File{Common: common}
 	assetRoot := filepath.Join(t.TempDir(), "assets")

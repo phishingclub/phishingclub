@@ -33,7 +33,7 @@
 	let isLoadingBackups = false;
 	let isClearBackupsAlertVisible = false;
 	// true on sqlite, false on postgres where a backup holds the files only,
-	// null when not known, then only the parts every backup holds are named
+	// null when not known, then the sqlite text is shown as it is the default
 	let backupIncludesDatabase = null;
 
 	// import
@@ -306,7 +306,7 @@
 
 	<SettingsCard
 		title="Backup"
-		description={backupIncludesDatabase === true
+		description={backupIncludesDatabase !== false
 			? 'Create a backup of database, assets, attachments and certificates.'
 			: 'Create a backup of assets, attachments and certificates.'}
 	>
@@ -626,7 +626,7 @@
 						<div class="bg-gray-50 dark:bg-gray-900/40 p-4 rounded-md">
 							<h3 class="font-semibold text-gray-900 dark:text-white mb-2">What will be backed up:</h3>
 							<ul class="text-sm text-gray-700 dark:text-gray-300 space-y-1">
-								{#if backupIncludesDatabase === true}
+								{#if backupIncludesDatabase !== false}
 									<li>• SQLite database (including WAL files)</li>
 								{/if}
 								<li>• Asset files</li>
@@ -644,7 +644,7 @@
 						<div class="bg-gray-50 dark:bg-gray-900/40 p-4 rounded-md">
 							<h3 class="font-semibold text-gray-900 dark:text-white mb-2">Important:</h3>
 							<ul class="text-sm text-gray-700 dark:text-gray-300 space-y-1">
-								{#if backupIncludesDatabase === true}
+								{#if backupIncludesDatabase !== false}
 									<li>• Large databases may take significant time to backup</li>
 								{/if}
 								<li>• Operations may be affected during the backup process</li>

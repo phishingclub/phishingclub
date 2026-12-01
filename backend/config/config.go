@@ -233,6 +233,33 @@ func NewConfig(
 	errLogPath string,
 	ipSecurity IPSecurityConfig,
 ) (*Config, error) {
+	return newConfig(
+		acmeEmail, tlsHost, tlsAuto, adminPublicCertPath, adminPrivateCertKey,
+		adminAddress, phishingHTTPAddress, phishingHTTPSAddress, database,
+		fileWriter, logPath, errLogPath, ipSecurity, readDatabasePasswordFile,
+	)
+}
+
+// PasswordFileReader returns the database password held in the file at path
+type PasswordFileReader func(path string) (string, error)
+
+// newConfig is NewConfig with the reader of the database password file
+func newConfig(
+	acmeEmail string,
+	tlsHost string,
+	tlsAuto bool,
+	adminPublicCertPath string,
+	adminPrivateCertKey string,
+	adminAddress string,
+	phishingHTTPAddress string,
+	phishingHTTPSAddress string,
+	database Database,
+	fileWriter file.Writer,
+	logPath string,
+	errLogPath string,
+	ipSecurity IPSecurityConfig,
+	readPasswordFile PasswordFileReader,
+) (*Config, error) {
 	if err := ValidateFileWriter(fileWriter); err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -273,7 +300,7 @@ func NewConfig(
 			if strings.TrimSpace(effective.DSN) == "" {
 				return nil, ErrMissingDatabaseDSN
 			}
-			password, err := readDatabasePasswordFile(passwordFile)
+			password, err := readPasswordFile(passwordFile)
 			if err != nil {
 				return nil, err
 			}
@@ -546,13 +573,14 @@ func (c *Config) WriteToFile(filepath string) error {
 // writeConfigFile writes the config file. It can hold a database password,
 // so only the owner may read it. The file is opened without following a
 // symlink, as the folder can be owned by the service user and the installer
-// writes as root. Its mode is set on the open file before the old content is
+// writes as root. A FIFO in place of the file does not block the open and
+// is refused. Its mode is set on the open file before the old content is
 // replaced, an existing file keeps its mode on open. The file is written in
 // place and not renamed over, as docker often mounts it as a single file. A
 // file owned by another user can not be changed, which is warned about.
 func writeConfigFile(path string, content []byte) error {
 	// #nosec G304 the path of the config file the operator gave
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return fmt.Errorf("failed to write config: %s is a symlink, refusing to write through it", path)
@@ -560,6 +588,13 @@ func writeConfigFile(path string, content []byte) error {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to write config: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("failed to write config: %s is not a regular file", path)
+	}
 	if err := f.Chmod(0600); err != nil {
 		if !errors.Is(err, fs.ErrPermission) {
 			return fmt.Errorf("failed to set config file permissions: %w", err)
@@ -599,9 +634,16 @@ func StringAddressToTCPAddr(address string) (*net.TCPAddr, error) {
 	}, nil
 }
 
-// FromMap creates a *Config from a DTO
+// FromDTO creates a *Config from a DTO
 func FromDTO(dto *ConfigDTO) (*Config, error) {
-	cfg, err := NewConfig(
+	return FromDTOWithPasswordReader(dto, readDatabasePasswordFile)
+}
+
+// FromDTOWithPasswordReader is FromDTO with the reader of the database
+// password file. The installer passes a reader that only opens the file it
+// checked.
+func FromDTOWithPasswordReader(dto *ConfigDTO, readPasswordFile PasswordFileReader) (*Config, error) {
+	cfg, err := newConfig(
 		dto.ACME.Email,
 		dto.AdministrationServer.TLSHost,
 		dto.AdministrationServer.TLSAuto,
@@ -615,6 +657,7 @@ func FromDTO(dto *ConfigDTO) (*Config, error) {
 		dto.Log.Path,
 		dto.Log.ErrorPath,
 		dto.IPSecurity,
+		readPasswordFile,
 	)
 	if err != nil {
 		return nil, err

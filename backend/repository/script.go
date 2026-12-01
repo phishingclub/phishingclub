@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
@@ -110,10 +109,7 @@ func (r *Script) GetByID(
 	var row database.Script
 	res := r.DB.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.SCRIPT_TABLE),
-			),
+			"? = ?", idCol(database.SCRIPT_TABLE),
 			id.String(),
 		).
 		First(&row)
@@ -173,7 +169,7 @@ func (r *Script) GetByIDs(
 	var rows []*database.Script
 	res := r.DB.
 		Where(
-			fmt.Sprintf("%s IN ?", TableColumnID(database.SCRIPT_TABLE)),
+			"? IN ?", idCol(database.SCRIPT_TABLE),
 			idStrings,
 		).
 		Find(&rows)

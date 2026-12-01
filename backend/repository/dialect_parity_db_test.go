@@ -98,22 +98,23 @@ func openParityDBs(t *testing.T) []*gorm.DB {
 // engines: a backslash is a plain character, a boolean reads as 1 or 0 and a
 // time as the RFC 3339 text sqlite holds
 func TestDialectParitySearch(t *testing.T) {
-	name := "`parity_rows`.`name`"
-	flag := "`parity_rows`.`is_test`"
-	at := "`parity_rows`.`seen_at`"
+	name := col("parity_rows", "name")
+	flag := col("parity_rows", "is_test")
+	at := col("parity_rows", "seen_at")
 	for _, db := range openParityDBs(t) {
 		engine := db.Dialector.Name()
-		search := func(column, text string) []int {
+		search := func(column clause.Column, text string) []int {
 			ids := []int{}
-			q := db.Table("parity_rows").Where(searchCondition(dialectOf(db), []string{column}, "%"+text+"%"))
+			q := db.Table("parity_rows").Where(searchCondition(dialectOf(db), []clause.Column{column}, "%"+text+"%"))
 			if err := q.Order("id").Pluck("id", &ids).Error; err != nil {
 				t.Fatalf("%s: %v", engine, err)
 			}
 			return ids
 		}
 		cases := []struct {
-			column, text string
-			want         []int
+			column clause.Column
+			text   string
+			want   []int
 		}{
 			{name, `CORP\jdoe`, []int{1}},
 			{name, `corp\j`, []int{1}},
@@ -128,7 +129,7 @@ func TestDialectParitySearch(t *testing.T) {
 		}
 		for _, c := range cases {
 			if got := search(c.column, c.text); !reflect.DeepEqual(got, c.want) {
-				t.Errorf("%s: search %s for %q gave %v, want %v", engine, c.column, c.text, got, c.want)
+				t.Errorf("%s: search %v for %q gave %v, want %v", engine, c.column, c.text, got, c.want)
 			}
 		}
 		// the audience search builds its own pattern through like
@@ -146,10 +147,10 @@ func TestDialectParitySearch(t *testing.T) {
 // order: the case insensitive sort as sqlite NOCASE, ASCII letters folded and
 // then bytes, and the stored sort in byte order
 func TestDialectParitySort(t *testing.T) {
-	name := "`parity_rows`.`name`"
+	name := col("parity_rows", "name")
 	for _, db := range openParityDBs(t) {
 		engine := db.Dialector.Name()
-		q, err := WithOrderBy(db.Table("parity_rows"), name, false, name)
+		q, err := WithOrderBy(db.Table("parity_rows"), ColumnRef("parity_rows", "name"), false, name)
 		if err != nil {
 			t.Fatalf("%s: %v", engine, err)
 		}
@@ -160,10 +161,7 @@ func TestDialectParitySort(t *testing.T) {
 		if want := []int{3, 5, 4, 8, 1, 2, 6, 7, 9}; !reflect.DeepEqual(ids, want) {
 			t.Errorf("%s: case insensitive sort %v, want %v", engine, ids, want)
 		}
-		term, err := orderByColumnTerm(dialectOf(db), name, true)
-		if err != nil {
-			t.Fatal(err)
-		}
+		term := orderByColumnTerm(dialectOf(db), name, true)
 		ids = []int{}
 		if err := db.Raw("SELECT id FROM parity_rows ORDER BY ?", term).Scan(&ids).Error; err != nil {
 			t.Fatalf("%s: %v", engine, err)
@@ -171,7 +169,7 @@ func TestDialectParitySort(t *testing.T) {
 		if want := []int{9, 7, 6, 4, 5, 3, 2, 1, 8}; !reflect.DeepEqual(ids, want) {
 			t.Errorf("%s: stored sort desc %v, want %v", engine, ids, want)
 		}
-		if _, err := orderByColumnTerm(dialectOf(db), "LOWER(name)", false); err == nil {
+		if _, err := WithOrderBy(db, "LOWER(name)", false, name); err == nil {
 			t.Errorf("%s: a term that is no plain column must be refused", engine)
 		}
 	}
@@ -379,7 +377,7 @@ func TestGetOrphanedSort(t *testing.T) {
 	repo := &Recipient{DB: db}
 	names := func(desc bool) []string {
 		res, err := repo.GetOrphaned(context.Background(), nil, &RecipientOption{
-			QueryArgs: &vo.QueryArgs{OrderBy: TableColumn(database.RECIPIENT_TABLE, "first_name"), Desc: desc, Limit: 10},
+			QueryArgs: &vo.QueryArgs{OrderBy: ColumnRef(database.RECIPIENT_TABLE, "first_name"), Desc: desc, Limit: 10},
 		})
 		if err != nil {
 			t.Fatalf("orphaned: %v", err)

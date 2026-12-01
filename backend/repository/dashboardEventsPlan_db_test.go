@@ -133,7 +133,7 @@ func TestDashboardEventsBothPlans(t *testing.T) {
 				options := func() *CampaignEventAllOption {
 					o := &CampaignEventAllOption{
 						QueryArgs: &vo.QueryArgs{
-							OrderBy: TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"),
+							OrderBy: ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"),
 							Desc:    desc,
 						},
 						WithUser:            true,
@@ -168,7 +168,7 @@ func TestDashboardEventsBothPlans(t *testing.T) {
 	// plain campaign and its program events of the program types
 	all := dashboardPages(t, r, s.companyA, func() *CampaignEventAllOption {
 		return &CampaignEventAllOption{
-			QueryArgs:           &vo.QueryArgs{OrderBy: TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: true},
+			QueryArgs:           &vo.QueryArgs{OrderBy: ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: true},
 			ProgramEventTypeIDs: s.programTypes,
 		}
 	}, 1000)
@@ -194,13 +194,13 @@ func TestDashboardEventsSortedByEmail(t *testing.T) {
 	for _, company := range []*uuid.UUID{s.companyA, nil} {
 		byTime := dashboardPages(t, r, company, func() *CampaignEventAllOption {
 			return &CampaignEventAllOption{
-				QueryArgs:           &vo.QueryArgs{OrderBy: TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: true},
+				QueryArgs:           &vo.QueryArgs{OrderBy: ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: true},
 				WithUser:            true,
 				ProgramEventTypeIDs: s.programTypes,
 			}
 		}, dashboardEventsSortLimit)
 		res, err := r.GetAllEvents(context.Background(), company, &CampaignEventAllOption{
-			QueryArgs:           &vo.QueryArgs{OrderBy: TableColumn(database.RECIPIENT_TABLE, "email"), Limit: 1000},
+			QueryArgs:           &vo.QueryArgs{OrderBy: ColumnRef(database.RECIPIENT_TABLE, "email"), Limit: 1000},
 			WithUser:            true,
 			ProgramEventTypeIDs: s.programTypes,
 		})

@@ -61,6 +61,11 @@
 		ignoreOverwriteEmptyFields: true
 	};
 	let csvSkippedRows = [];
+	// the first line of each chosen file that is not UTF-8, sent with the import
+	let csvNotUTF8 = [];
+	// set when the server refused the chosen files as not UTF-8, the next file
+	// chosen starts the list again so the fixed file replaces the refused rows
+	let csvNotUTF8Refused = false;
 	let importResult = null;
 	let isImportResultModalVisible = false;
 	const tableImportParams = newTableParams({ sortBy: 'email' });
@@ -137,10 +142,12 @@
 			const res = await api.recipient.import({
 				recipients: importFormValues.recipients,
 				ignoreOverwriteEmptyFields: importFormValues.ignoreOverwriteEmptyFields,
-				companyID: contextCompanyID
+				companyID: contextCompanyID,
+				notUTF8: csvNotUTF8
 			});
 			if (!res.success) {
 				importModalError = res.error;
+				csvNotUTF8Refused = csvNotUTF8.length > 0 && String(res.error).includes('is not UTF-8');
 				return;
 			}
 
@@ -179,11 +186,21 @@
 	const onHandleCSVFile = async (event) => {
 		const target = /** @type {HTMLInputElement} */ (event.target);
 		const files = target.files;
+		if (csvNotUTF8Refused) {
+			csvNotUTF8Refused = false;
+			csvNotUTF8 = [];
+			csvSkippedRows = [];
+			importFormValues.recipients = [];
+			importModalError = '';
+		}
 		try {
 			showIsLoading();
 			for (let i = 0; i < files.length; i++) {
 				const file = files[i];
 				const result = await parseCSVToRecipients(file);
+				if (result.notUTF8Line) {
+					csvNotUTF8 = csvNotUTF8.concat([{ file: file.name, line: result.notUTF8Line }]);
+				}
 
 				// track skipped rows
 				if (result.skipped && result.skipped.length > 0) {
@@ -242,6 +259,8 @@
 
 	const openImportModal = () => {
 		csvSkippedRows = [];
+		csvNotUTF8 = [];
+		csvNotUTF8Refused = false;
 		importModalError = '';
 		importResult = null;
 		isImportModalVisible = true;

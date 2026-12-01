@@ -127,6 +127,17 @@ const lateEventsWindow = 15 * time.Minute
 // campaigns are cleared. It runs at most once per lateEventsEvery and writes
 // an audit event only when it changed something.
 func (c *Campaign) HandleLateEvents(ctx context.Context, session *model.Session) error {
+	ae := NewAuditEvent("Campaign.HandleLateEvents", session)
+	// check permissions
+	isAuthorized, err := IsAuthorized(session, data.PERMISSION_ALLOW_GLOBAL)
+	if err != nil && !errors.Is(err, errs.ErrAuthorizationFailed) {
+		c.LogAuthError(err)
+		return errs.Wrap(err)
+	}
+	if !isAuthorized {
+		c.AuditLogNotAuthorized(ae)
+		return errs.ErrAuthorizationFailed
+	}
 	now := time.Now()
 	c.lateEventsMu.Lock()
 	if !c.lateEventsRanAt.IsZero() && now.Sub(c.lateEventsRanAt) < lateEventsEvery {
@@ -143,8 +154,10 @@ func (c *Campaign) HandleLateEvents(ctx context.Context, session *model.Session)
 	}
 	var written int64
 	changed := []string{}
+	failed := []string{}
 	for _, campaign := range campaigns {
 		var n int64
+		var err error
 		switch {
 		case campaign.AnonymizedAt != nil:
 			n, err = c.CampaignRepository.AnonymizeLateEvents(ctx, campaign.ID, since)
@@ -154,8 +167,12 @@ func (c *Campaign) HandleLateEvents(ctx context.Context, session *model.Session)
 		default:
 			continue
 		}
+		// one failed campaign must not hold up the others, it is tried again
+		// on the next run
 		if err != nil {
-			return errs.Wrap(err)
+			c.Logger.Errorw("failed to anonymize late events of campaign", "campaignID", campaign.ID.String(), "error", err)
+			failed = append(failed, campaign.ID.String())
+			continue
 		}
 		if n > 0 {
 			written += n
@@ -163,13 +180,18 @@ func (c *Campaign) HandleLateEvents(ctx context.Context, session *model.Session)
 			c.clearProxySessions(campaign.ID)
 		}
 	}
+	// written only when something changed. A campaign that keeps failing is
+	// tried on every run and is in the error log, an event per run would fill
+	// the audit log
 	if written == 0 {
 		return nil
 	}
 	c.Logger.Warnw("events added after a close or anonymize were anonymized", "events", written, "campaigns", len(changed))
-	ae := NewAuditEvent("Campaign.HandleLateEvents", session)
 	ae.Details["campaignIds"] = changed
 	ae.Details["events"] = written
+	if len(failed) > 0 {
+		ae.Details["failedCampaignIds"] = failed
+	}
 	c.AuditLogAuthorized(ae)
 	return nil
 }
@@ -4011,13 +4033,13 @@ func (c *Campaign) sendCampaignMessagesWithTemplate(
 		if campaign.IsProgramManaged() {
 			return errs.Wrap(err)
 		}
-		closeErr := c.closeCampaign(
+		closeErr := alreadyClosedIsDone(c.closeCampaign(
 			ctx,
 			session,
 			&campaignID,
 			campaign,
 			"failed get email",
-		)
+		))
 		return errs.Wrap(errors.Join(err, closeErr))
 	}
 	// a program template must be usable and have a landing page or proxy. A
@@ -4037,13 +4059,13 @@ func (c *Campaign) sendCampaignMessagesWithTemplate(
 			return holdErr
 		}
 		// if the domain has been removed from the campaign template used in this campaign, close the campaign
-		closeErr := c.closeCampaign(
+		closeErr := alreadyClosedIsDone(c.closeCampaign(
 			ctx,
 			session,
 			&campaignID,
 			campaign,
 			"Campaign does not have a domain relation",
-		)
+		))
 		if closeErr != nil {
 			return errs.Wrap(errors.Join(err, closeErr))
 		}
@@ -4085,13 +4107,13 @@ func (c *Campaign) sendCampaignMessagesWithTemplate(
 			"campaignID", campaignID.String(),
 		)
 		// if there is no smtp config or api sender, then one of them has been removed from the campaigns template
-		return c.closeCampaign(
+		return alreadyClosedIsDone(c.closeCampaign(
 			ctx,
 			session,
 			&campaignID,
 			campaign,
 			"Campaign does not have a either an SMTP configuration or an API Sender",
-		)
+		))
 	}
 	if isAPISenderCampaign {
 		// send via API, each row with the email of its language
@@ -5675,9 +5697,19 @@ func (c *Campaign) closeUnschedulable(
 	if !campaignAnonymous(campaign) {
 		reason = "Campaign could not be scheduled: " + cause.reason
 	}
-	if err := c.closeCampaign(ctx, session, id, campaign, reason); err != nil {
+	if err := alreadyClosedIsDone(c.closeCampaign(ctx, session, id, campaign, reason)); err != nil {
 		c.Logger.Errorw("failed to close campaign that could not be scheduled", "campaignID", id.String(), "error", err)
 	}
+}
+
+// alreadyClosedIsDone returns nil for a close that another call made first.
+// A sender that closes with a model read before that close has nothing left
+// to do, the campaign is closed.
+func alreadyClosedIsDone(err error) error {
+	if errors.Is(err, errs.ErrCampaignAlreadyClosed) {
+		return nil
+	}
+	return err
 }
 
 // closeCampaign closes a campaign
@@ -7199,7 +7231,8 @@ func (c *Campaign) anonymizeByID(
 	if fromTask && !campaignAnonymizeDue(campaign, time.Now()) {
 		return errs.Wrap(errAnonymizeNotDue)
 	}
-	// check if campaign is active, cause then it should be closed before continueing
+	// check if campaign is active, cause then it should be closed before continueing.
+	// A close that another call made first is fine, the campaign is closed
 	if campaign.IsActive() {
 		err = c.closeCampaign(
 			ctx,
@@ -7208,10 +7241,10 @@ func (c *Campaign) anonymizeByID(
 			campaign,
 			"campaign is not active",
 		)
-	}
-	if err != nil {
-		c.Logger.Errorw("failed to close campaign by id before anonymization", "error", err)
-		return errs.Wrap(err)
+		if err != nil && !errors.Is(err, errs.ErrCampaignAlreadyClosed) {
+			c.Logger.Errorw("failed to close campaign by id before anonymization", "error", err)
+			return errs.Wrap(err)
+		}
 	}
 	if err := c.anonymizeCampaignRecipients(ctx, id); err != nil {
 		return errs.Wrap(err)

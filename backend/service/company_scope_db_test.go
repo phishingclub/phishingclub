@@ -32,46 +32,42 @@ type companyScopeFixture struct {
 func newCompanyScopeFixture(t *testing.T) *companyScopeFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "scope.db") + "?_busy_timeout=5000"
-	db, err := testdb.Open(t, dsn)
+	// rows reference each other only by id here, the scope check is what is tested
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{ForeignKeysOff: true, Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Company{},
+			&database.Identifier{},
+			&database.Domain{},
+			&database.Page{},
+			&database.Proxy{},
+			&database.Email{},
+			&database.SMTPConfiguration{},
+			&database.APISender{},
+			&database.Webhook{},
+			&database.Script{},
+			&database.RecipientGroup{},
+			&database.AllowDeny{},
+			&database.CampaignTemplate{},
+			&database.CampaignTemplateLanguage{},
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignTemplatePool{},
+			&database.CampaignRecipientGroup{},
+			&database.CampaignAllowDeny{},
+			&database.CampaignWebhook{},
+			&database.CampaignScript{},
+			&database.Attachment{},
+			&database.EmailAttachment{},
+			&database.OAuthProvider{},
+			&database.CompanyReportConfig{},
+			&database.RemoteBrowser{},
+			&database.ReportTemplate{},
+			&database.Recipient{},
+			&database.RecipientGroupRecipient{},
+		),
+	}})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	// rows reference each other only by id here, the scope check is what is tested
-	if err := testdb.SetForeignKeys(db, false); err != nil {
-		t.Fatalf("pragma: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Company{},
-		&database.Identifier{},
-		&database.Domain{},
-		&database.Page{},
-		&database.Proxy{},
-		&database.Email{},
-		&database.SMTPConfiguration{},
-		&database.APISender{},
-		&database.Webhook{},
-		&database.Script{},
-		&database.RecipientGroup{},
-		&database.AllowDeny{},
-		&database.CampaignTemplate{},
-		&database.CampaignTemplateLanguage{},
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignTemplatePool{},
-		&database.CampaignRecipientGroup{},
-		&database.CampaignAllowDeny{},
-		&database.CampaignWebhook{},
-		&database.CampaignScript{},
-		&database.Attachment{},
-		&database.EmailAttachment{},
-		&database.OAuthProvider{},
-		&database.CompanyReportConfig{},
-		&database.RemoteBrowser{},
-		&database.ReportTemplate{},
-		&database.Recipient{},
-		&database.RecipientGroupRecipient{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	f := &companyScopeFixture{
 		t:       t,

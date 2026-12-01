@@ -95,5 +95,8 @@ func SetupLogger(loggerType string, conf *config.Config) (*zap.SugaredLogger, *z
 		sgr = sgr.With("v-debug", version.Get())
 		auditSgr = auditSgr.With("v-debug", version.Get())
 	}
+	// the logger is made once at startup, before the stored log level is
+	// applied, so the warning is always shown
+	warnExperimentalEngine(sgr, conf)
 	return sgr, loggerAtom, auditSgr, nil
 }

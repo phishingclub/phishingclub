@@ -17,39 +17,38 @@ import (
 	"gorm.io/gorm"
 )
 
-func newProgramTestDB(t *testing.T) *gorm.DB {
+func newProgramTestDB(t *testing.T, more ...testdb.Step) *gorm.DB {
 	t.Helper()
-	return newProgramTestDBExecMode(t, "")
+	return newProgramTestDBExecMode(t, "", more...)
 }
 
 // newProgramTestDBExecMode is newProgramTestDB with the pgx query exec mode
 // on postgres, see testdb.OpenWithExecMode
-func newProgramTestDBExecMode(t *testing.T, execMode string) *gorm.DB {
+func newProgramTestDBExecMode(t *testing.T, execMode string, more ...testdb.Step) *gorm.DB {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "program.db") + "?_foreign_keys=OFF&_busy_timeout=5000"
-	db, err := testdb.OpenWithExecMode(t, dsn, execMode)
+	db, err := testdb.OpenMigratedWithExecMode(t, dsn, execMode, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignRecipient{},
+			&database.CampaignEvent{},
+			&database.Program{},
+			&database.ProgramLanguageRoute{},
+			&database.ProgramStep{},
+			&database.ProgramCampaign{},
+			&database.ProgramRecipientGroup{},
+			&database.ProgramEnrollment{},
+			&database.ProgramAllowDeny{},
+			&database.ProgramWebhook{},
+			&database.CampaignTemplate{},
+			&database.CampaignTemplateLanguage{},
+			&database.Recipient{},
+			&database.Event{},
+		),
+	}}.With(more...))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignRecipient{},
-		&database.CampaignEvent{},
-		&database.Program{},
-		&database.ProgramLanguageRoute{},
-		&database.ProgramStep{},
-		&database.ProgramCampaign{},
-		&database.ProgramRecipientGroup{},
-		&database.ProgramEnrollment{},
-		&database.ProgramAllowDeny{},
-		&database.ProgramWebhook{},
-		&database.CampaignTemplate{},
-		&database.CampaignTemplateLanguage{},
-		&database.Recipient{},
-		&database.Event{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	return db
 }
@@ -224,7 +223,7 @@ func TestGetEventsByProgramID(t *testing.T) {
 	}
 	// one event type and one page
 	clicks, err := r.GetEventsByProgramID(ctx, programID, &CampaignEventOption{
-		QueryArgs:    &vo.QueryArgs{OrderBy: TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"), Limit: 2},
+		QueryArgs:    &vo.QueryArgs{OrderBy: ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"), Limit: 2},
 		EventTypeIDs: []string{clickID.String()},
 	})
 	if err != nil {

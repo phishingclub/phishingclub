@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
@@ -102,7 +101,7 @@ func (r *Company) GetByID(
 	var dbCompany database.Company
 	result := r.DB.
 		Where(
-			fmt.Sprintf("%s = ?", TableColumnID(database.COMPANY_TABLE)),
+			"? = ?", idCol(database.COMPANY_TABLE),
 			id.String(),
 		).
 		First(&dbCompany)
@@ -124,7 +123,7 @@ func (r *Company) UpdateByID(
 	res := r.DB.
 		Model(&database.Company{}).
 		Where(
-			fmt.Sprintf("%s = ?", TableColumnID(database.COMPANY_TABLE)),
+			"? = ?", idCol(database.COMPANY_TABLE),
 			id.String(),
 		).
 		Updates(row)

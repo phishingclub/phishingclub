@@ -1,4 +1,4 @@
-# runs on sqlite, for postgres add docker-compose.postgres.yml (see that file)
+# runs on sqlite, for postgres (experimental) add docker-compose.postgres.yml (see that file)
 services:
   phishingclub:
     image: ghcr.io/phishingclub/phishingclub:latest

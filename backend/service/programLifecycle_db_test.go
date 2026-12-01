@@ -20,23 +20,22 @@ import (
 
 // newProgramLifecycleTest is a program service test with the tables and
 // repositories a resume and a delete use as well
-func newProgramLifecycleTest(t *testing.T) *programTest {
+func newProgramLifecycleTest(t *testing.T, more ...testdb.Step) *programTest {
 	t.Helper()
-	p := newProgramServiceTest(t)
-	if err := p.db.AutoMigrate(
-		&database.RecipientGroup{},
-		&database.RecipientGroupRecipient{},
-		&database.CampaignWebhook{},
-		&database.CampaignScript{},
-		&database.CampaignAllowDeny{},
-		&database.CampaignRecipientGroup{},
-		&database.MicrosoftDeviceCode{},
-		&database.ProgramAllowDeny{},
-		&database.ProgramWebhook{},
-		&database.CampaignStats{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	p := newProgramServiceTest(t, append([]testdb.Step{
+		testdb.AutoMigrate(
+			&database.RecipientGroup{},
+			&database.RecipientGroupRecipient{},
+			&database.CampaignWebhook{},
+			&database.CampaignScript{},
+			&database.CampaignAllowDeny{},
+			&database.CampaignRecipientGroup{},
+			&database.MicrosoftDeviceCode{},
+			&database.ProgramAllowDeny{},
+			&database.ProgramWebhook{},
+			&database.CampaignStats{},
+		),
+	}, more...)...)
 	p.svc.RecipientGroupRepository = &repository.RecipientGroup{DB: p.db}
 	p.svc.CampaignService.MicrosoftDeviceCodeRepository = &repository.MicrosoftDeviceCode{DB: p.db}
 	return p

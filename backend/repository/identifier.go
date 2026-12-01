@@ -14,7 +14,7 @@ import (
 )
 
 var identifierAllowedColumns = assignTableToColumns(database.IDENTIFIER_TABLE, []string{
-	TableColumn(database.IDENTIFIER_TABLE, "name"),
+	"name",
 })
 
 // IdentifierOption is options for loading

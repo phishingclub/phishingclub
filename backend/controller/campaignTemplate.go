@@ -13,18 +13,18 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var CampaignTemplateColumnsMap = map[string]string{
-	"created_at":                      repository.TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "created_at"),
-	"updated_at":                      repository.TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "updated_at"),
-	"name":                            repository.TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
-	"after_landing_page_redirect_url": repository.TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "after_landing_page_redirect_url"),
-	"is_complete":                     repository.TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
-	"domain":                          repository.TableColumn(database.DOMAIN_TABLE, "name"),
-	"before_landing_page":             repository.TableColumn("before_landing_page", "name"),
-	"landing_page":                    repository.TableColumn("landing_page", "name"),
-	"after_landing_page":              repository.TableColumn("after_landing_page", "name"),
-	"smtp":                            repository.TableColumn(database.SMTP_CONFIGURATION_TABLE, "name"),
-	"api_sender":                      repository.TableColumn(database.API_SENDER_TABLE, "name"),
-	"email":                           repository.TableColumn(database.EMAIL_TABLE, "name"),
+	"created_at":                      repository.ColumnRef(database.CAMPAIGN_TEMPLATE_TABLE, "created_at"),
+	"updated_at":                      repository.ColumnRef(database.CAMPAIGN_TEMPLATE_TABLE, "updated_at"),
+	"name":                            repository.ColumnRef(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
+	"after_landing_page_redirect_url": repository.ColumnRef(database.CAMPAIGN_TEMPLATE_TABLE, "after_landing_page_redirect_url"),
+	"is_complete":                     repository.ColumnRef(database.CAMPAIGN_TEMPLATE_TABLE, "is_usable"),
+	"domain":                          repository.ColumnRef(database.DOMAIN_TABLE, "name"),
+	"before_landing_page":             repository.ColumnRef("before_landing_page", "name"),
+	"landing_page":                    repository.ColumnRef("landing_page", "name"),
+	"after_landing_page":              repository.ColumnRef("after_landing_page", "name"),
+	"smtp":                            repository.ColumnRef(database.SMTP_CONFIGURATION_TABLE, "name"),
+	"api_sender":                      repository.ColumnRef(database.API_SENDER_TABLE, "name"),
+	"email":                           repository.ColumnRef(database.EMAIL_TABLE, "name"),
 }
 
 // CampaignTemplate is a campaign template controller

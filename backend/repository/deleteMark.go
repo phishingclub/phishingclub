@@ -37,7 +37,7 @@ func countRowsWhere(ctx context.Context, db *gorm.DB, row any, column string, id
 	var n int64
 	err := db.WithContext(ctx).
 		Model(row).
-		Where(clause.Eq{Column: clause.Column{Name: column}, Value: id}).
+		Where(clause.Eq{Column: col("", column), Value: id}).
 		Count(&n).Error
 	return n, errs.Wrap(err)
 }

@@ -23,10 +23,7 @@ func (txCounterRow) TableName() string { return "tx_counter_rows" }
 
 func newTxTestDB(t *testing.T) (*gorm.DB, string) {
 	t.Helper()
-	db := newProgramTestDB(t)
-	if err := db.AutoMigrate(&txCounterRow{}); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	db := newProgramTestDB(t, testdb.AutoMigrate(&txCounterRow{}))
 	id := uuid.NewString()
 	if err := db.Create(&txCounterRow{ID: id}).Error; err != nil {
 		t.Fatalf("row: %v", err)

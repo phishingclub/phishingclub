@@ -15,12 +15,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var sessionAllowedColumns = assignTableToColumns(database.SESSION_TABLE, []string{
-	"created_at",
-	"updated_at",
-	"ip_address",
-})
-
 var userAllowedColumns = assignTableToColumns(database.USER_TABLE, []string{
 	"created_at",
 	"updated_at",
@@ -419,10 +413,7 @@ func (r *User) GetByID(
 	dbUser := &database.User{}
 	result := r.with(options, r.DB).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.USER_TABLE),
-			),
+			"? = ?", idCol(database.USER_TABLE),
 			id.String(),
 		).
 		First(&dbUser)
@@ -442,10 +433,7 @@ func (r *User) GetByUsername(
 	dbUser := &database.User{}
 	result := r.with(options, r.DB).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.USER_TABLE, "username"),
-			),
+			"? = ?", col(database.USER_TABLE, "username"),
 			username.String(),
 		).
 		First(&dbUser)

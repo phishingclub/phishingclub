@@ -127,7 +127,7 @@ func (m *RemoteBrowser) GetByID(
 ) (*model.RemoteBrowser, error) {
 	row := database.RemoteBrowser{}
 	db := m.load(options, m.DB)
-	if res := db.Where(TableColumnID(database.REMOTE_BROWSER_TABLE)+" = ?", id).First(&row); res.Error != nil {
+	if res := db.Where("? = ?", idCol(database.REMOTE_BROWSER_TABLE), id).First(&row); res.Error != nil {
 		return nil, res.Error
 	}
 	return ToRemoteBrowser(&row)

@@ -127,7 +127,7 @@ func TestRecipientLanguageImport(t *testing.T) {
 		recipientWithLanguage("b@import.test", "Elvish"),
 		recipientWithLanguage("c@import.test", "german"),
 	}
-	result, err := svc.Import(f.ctx, f.session, rows, false, nil)
+	result, err := svc.Import(f.ctx, f.session, rows, false, nil, nil)
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -152,20 +152,20 @@ func TestRecipientLanguageImport(t *testing.T) {
 
 	// an empty language on an update keeps the stored one when empty fields
 	// are ignored, else it clears it, the same as the other fields
-	if _, err := svc.Import(f.ctx, f.session, []*model.Recipient{recipientWithLanguage("a@import.test", "")}, true, nil); err != nil {
+	if _, err := svc.Import(f.ctx, f.session, []*model.Recipient{recipientWithLanguage("a@import.test", "")}, true, nil, nil); err != nil {
 		t.Fatalf("import keeping empty fields: %v", err)
 	}
 	if got := f.storedLanguage(a); got != "da" {
 		t.Fatalf("ignored empty value changed the language to %s", got)
 	}
-	if _, err := svc.Import(f.ctx, f.session, []*model.Recipient{recipientWithLanguage("a@import.test", " ")}, false, nil); err != nil {
+	if _, err := svc.Import(f.ctx, f.session, []*model.Recipient{recipientWithLanguage("a@import.test", " ")}, false, nil, nil); err != nil {
 		t.Fatalf("import overwriting empty fields: %v", err)
 	}
 	if got := f.storedLanguage(a); got != "<nil>" {
 		t.Fatalf("overwritten empty value stored %s, want null", got)
 	}
 	// a new value on an update replaces the stored one
-	if _, err := svc.Import(f.ctx, f.session, []*model.Recipient{recipientWithLanguage("c@import.test", "Swedish")}, false, nil); err != nil {
+	if _, err := svc.Import(f.ctx, f.session, []*model.Recipient{recipientWithLanguage("c@import.test", "Swedish")}, false, nil, nil); err != nil {
 		t.Fatalf("import update: %v", err)
 	}
 	if got := f.storedLanguage(c); got != "sv" {

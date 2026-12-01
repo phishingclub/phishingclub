@@ -15,9 +15,9 @@ import (
 // so the frontend has user friendly names instead of direct references
 // to the database schema
 var ScriptColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.SCRIPT_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.SCRIPT_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.SCRIPT_TABLE, "name"),
+	"created_at": repository.ColumnRef(database.SCRIPT_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.SCRIPT_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.SCRIPT_TABLE, "name"),
 }
 
 // Script is a controller

@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
@@ -110,10 +109,7 @@ func (r *Webhook) GetByID(
 	var row database.Webhook
 	res := r.DB.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.WEBHOOK_TABLE),
-			),
+			"? = ?", idCol(database.WEBHOOK_TABLE),
 			id.String(),
 		).
 		First(&row)
@@ -141,7 +137,7 @@ func (r *Webhook) GetByIDs(
 	var rows []*database.Webhook
 	res := r.DB.
 		Where(
-			fmt.Sprintf("%s IN ?", TableColumnID(database.WEBHOOK_TABLE)),
+			"? IN ?", idCol(database.WEBHOOK_TABLE),
 			idStrings,
 		).
 		Find(&rows)

@@ -294,11 +294,11 @@ func TestRecipientGroupImportCompanyMismatch(t *testing.T) {
 		Email: nullable.NewNullableWithValue(*vo.NewEmailMust("someone@scope.test")),
 	}}
 	c1Group := f.row(database.RECIPIENT_GROUP_TABLE, &f.c1)
-	if _, err := svc.Import(f.ctx, f.session, recipients, false, &c1Group, &f.c2); !isValidationError(err) {
+	if _, err := svc.Import(f.ctx, f.session, recipients, false, &c1Group, &f.c2, nil); !isValidationError(err) {
 		t.Fatalf("import into company group as other company: want validation error, got %v", err)
 	}
 	globalGroup := f.row(database.RECIPIENT_GROUP_TABLE, nil)
-	if _, err := svc.Import(f.ctx, f.session, recipients, false, &globalGroup, &f.c1); !isValidationError(err) {
+	if _, err := svc.Import(f.ctx, f.session, recipients, false, &globalGroup, &f.c1, nil); !isValidationError(err) {
 		t.Fatalf("import company recipients into global group: want validation error, got %v", err)
 	}
 	var count int64

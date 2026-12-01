@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"strconv"
 	"sync"
 	"time"
 
@@ -38,6 +39,20 @@ const instanceLockCheckSQL = `SELECT COUNT(*) FROM pg_locks
 	AND classid::bigint = ($1::bigint >> 32)
 	AND objid::bigint = ($1::bigint & 4294967295)`
 
+// InstanceLockIdleTimeout is the idle_session_timeout of the lock session.
+// Watch runs a check on the session far more often, so the session of a
+// live instance is never idle that long. When the host of an instance dies
+// without closing its connection, postgres ends the session after this time
+// and the lock is free for a new instance. It also replaces a shorter
+// timeout of the role or the database, which could end a live lock session.
+const InstanceLockIdleTimeout = 120 * time.Second
+
+// instanceLockIdleTimeoutSQL sets idle_session_timeout of the lock session
+// to the value given in milliseconds. The setting is new in postgres 14, an
+// older server has no row in pg_settings and nothing is set.
+const instanceLockIdleTimeoutSQL = `SELECT set_config(name, $1, false)
+	FROM pg_settings WHERE name = 'idle_session_timeout'`
+
 // InstanceLock is the lock a running instance holds on its database
 type InstanceLock struct {
 	// mu keeps a check of Watch and Release from using conn at once
@@ -54,6 +69,12 @@ type InstanceLock struct {
 // connection of the pool for the lifetime of the process, it ends with that
 // session or with Release. sqlite needs no lock and gets an empty one.
 func AcquireInstanceLock(db *gorm.DB) (*InstanceLock, error) {
+	return acquireInstanceLock(db, InstanceLockIdleTimeout)
+}
+
+// acquireInstanceLock is AcquireInstanceLock with the idle timeout of the
+// lock session
+func acquireInstanceLock(db *gorm.DB, idleTimeout time.Duration) (*InstanceLock, error) {
 	if !IsPostgres(db) {
 		return &InstanceLock{}, nil
 	}
@@ -76,6 +97,13 @@ func AcquireInstanceLock(db *gorm.DB) (*InstanceLock, error) {
 		_ = conn.Close()
 		return nil, ErrOtherInstanceRunning
 	}
+	// the checks of Watch keep the session of a live instance busy, the
+	// timeout ends the session of a dead one and frees the lock
+	timeout := strconv.FormatInt(idleTimeout.Milliseconds(), 10)
+	if _, err := conn.ExecContext(ctx, instanceLockIdleTimeoutSQL, timeout); err != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		return nil, err
+	}
 	return &InstanceLock{conn: conn}, nil
 }
 
@@ -84,8 +112,9 @@ func AcquireInstanceLock(db *gorm.DB) (*InstanceLock, error) {
 // postgres restarts or the connection drops, and a second instance could
 // then start next to this one. When the check fails, lost is called once
 // with the reason and Watch stops; the caller must stop the process. The
-// check runs in its own goroutine until Release. sqlite has no lock and
-// Watch does nothing.
+// check runs in its own goroutine until Release. The interval must be well
+// below InstanceLockIdleTimeout: the check is what keeps the session from
+// being ended as idle. sqlite has no lock and Watch does nothing.
 func (l *InstanceLock) Watch(interval time.Duration, lost func(error)) {
 	if l == nil {
 		return
@@ -137,6 +166,16 @@ func (l *InstanceLock) check(ctx context.Context) error {
 		return ErrInstanceLockLost
 	}
 	return nil
+}
+
+// Held returns nil when the session of the lock is alive and still holds
+// the lock, and always nil on sqlite. A one shot command that holds the lock
+// for its whole run checks it with this right before it commits.
+func (l *InstanceLock) Held(ctx context.Context) error {
+	if l == nil {
+		return ErrInstanceLockLost
+	}
+	return l.check(ctx)
 }
 
 // Release gives up the lock. Closing a *sql.Conn hands the session back to

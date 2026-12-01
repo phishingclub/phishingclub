@@ -26,6 +26,7 @@ import (
 	"github.com/phishingclub/phishingclub/app"
 	"github.com/phishingclub/phishingclub/build"
 	"github.com/phishingclub/phishingclub/cli"
+	"github.com/phishingclub/phishingclub/cli/copycmd"
 	"github.com/phishingclub/phishingclub/config"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
@@ -65,11 +66,36 @@ var (
 	flagConfigOnly              = flag.Bool("config-only", false, "Run interactive installer and save config without installing")
 	flagDebug                   = flag.Bool("debug", false, "Force debug logging on db and app logger, ignores db settings on startup")
 	flagMigrate                 = flag.String("migrate", "", "Run a named one-off data migration then exit (available: lowercase-recipient-emails)")
-	flagDryRun                  = flag.Bool("dry-run", false, "With --migrate, report what would change without writing any changes")
+	flagDryRun                  = flag.Bool("dry-run", false, "With --migrate or --migrate-sqlite-to-postgres, report what would change without committing any change (the copy leaves the empty schema in the target)")
+	flagMigrateSQLiteToPostgres = copycmd.NewSwitchFlag("migrate-sqlite-to-postgres", "Copy the sqlite database of --config into an empty postgres database, then exit. Stop the server first and keep it stopped until the config points at postgres. The target comes from PHISHINGCLUB_DATABASE_DSN or --target-config, never from the command line")
+	flagTargetConfig            = flag.String("target-config", "", "With --migrate-sqlite-to-postgres, a config file whose database is the postgres target")
+	flagForce                   = copycmd.NewSwitchFlag("force", "With --migrate-sqlite-to-postgres, leave out rows that point at missing rows instead of refusing the copy")
+	flagYes                     = copycmd.NewSwitchFlag("yes", "With --migrate-sqlite-to-postgres, do not ask whether the server is stopped, for a run without a terminal")
 )
+
+// currentCopyFlags returns the copy flags of the command line
+func currentCopyFlags() copycmd.Flags {
+	return copycmd.Flags{
+		Copy:            flagMigrateSQLiteToPostgres.On(),
+		Force:           flagForce.On(),
+		Yes:             flagYes.On(),
+		TargetConfig:    *flagTargetConfig,
+		InvalidSwitches: copycmd.InvalidSwitches(flagMigrateSQLiteToPostgres, flagForce, flagYes),
+		Args:            flag.Args(),
+		Migrate:         *flagMigrate,
+		Recovery:        *flagRecovery,
+		Install:         *flagInstall || *flagInstallNonInteractive,
+		Uninstall:       *flagUninstall || *flagUninstallNonInteractive,
+		Update:          *flagUpdate,
+		ConfigOnly:      *flagConfigOnly,
+	}
+}
 
 func main() {
 	flag.Parse()
+	if err := copycmd.CheckFlags(currentCopyFlags()); err != nil {
+		golog.Fatalf("%s", err)
+	}
 
 	if *env {
 		cli.OutputEnv()
@@ -123,6 +149,19 @@ func main() {
 		return
 	}
 
+	// the copy reads its own configs, it must not make a default config or
+	// apply the environment DSN to the sqlite config
+	if flagMigrateSQLiteToPostgres.On() {
+		os.Exit(copycmd.Run(copycmd.Options{
+			ConfigPath:       *flagConfigPath,
+			TargetConfigPath: *flagTargetConfig,
+			FilePath:         *flagFilePath,
+			DryRun:           *flagDryRun,
+			Force:            flagForce.On(),
+			Yes:              flagYes.On(),
+		}))
+	}
+
 	buildMode := app.MODE_DEVELOPMENT
 	if build.Flags.Production {
 		buildMode = app.MODE_PRODUCTION
@@ -154,7 +193,7 @@ func main() {
 	if err != nil {
 		golog.Fatalf("Failed to connect to database: %s\nDSN: %s", err, conf.Database().DisplayDSN())
 	}
-	clearDatabaseSecretsFromEnv(conf)
+	config.ClearDatabaseSecretsFromEnv(conf)
 	// on postgres only one instance may use the database, the lock is taken
 	// before any migration and held until shutdown
 	instanceLock, runMode, err := acquireLockForRun(db, *flagRecovery, *flagMigrate)
@@ -818,20 +857,4 @@ func acquireLockForRun(db *gorm.DB, recovery bool, migration string) (*database.
 		return nil, lockNextToServer, nil
 	}
 	return nil, lockHeld, err
-}
-
-// clearDatabaseSecretsFromEnv removes the database secrets from the
-// environment once the pool is open, so no process started later inherits
-// them. pgx reads PGPASSWORD when the DSN is parsed, which happens once when
-// the pool is made, and new connections of the pool use that parsed config.
-func clearDatabaseSecretsFromEnv(conf *config.Config) {
-	if conf.Database().Engine != config.DatabaseEnginePostgres {
-		return
-	}
-	for _, key := range []string{
-		"PGPASSWORD",
-		config.EnvDatabaseDSN,
-	} {
-		_ = os.Unsetenv(key)
-	}
 }

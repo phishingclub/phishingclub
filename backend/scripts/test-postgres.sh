@@ -51,6 +51,21 @@ while read -r name; do
 		psql "$PGDSN" -q -c "DROP DATABASE IF EXISTS $name" 2>/dev/null || true
 	fi
 done
+# template databases, see testdb.OpenMigrated. the test process that made
+# one holds an advisory lock keyed by the tag in its name while it lives, a
+# template is dropped only when that lock is free, its process is gone.
+psql "$PGDSN" -Atq -c "SELECT datname FROM pg_database WHERE datname ~ '^pctpl_[0-9a-f]{16}_[0-9]{1,6}$'" |
+while read -r name; do
+	if printf '%s\n' "$name" | grep -Eqx 'pctpl_[0-9a-f]{16}_[0-9]{1,6}'; then
+		tag=$(printf '%s\n' "$name" | cut -d_ -f2)
+		psql "$PGDSN" -q 2>/dev/null <<SQL || true
+SELECT pg_try_advisory_lock(('x' || '$tag')::bit(64)::bigint) AS free \gset
+\if :free
+DROP DATABASE IF EXISTS $name;
+\endif
+SQL
+	fi
+done
 EOF
 fi
 

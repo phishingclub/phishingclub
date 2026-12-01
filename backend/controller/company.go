@@ -30,10 +30,10 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var CompanyColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.COMPANY_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.COMPANY_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.COMPANY_TABLE, "name"),
-	"comment":    repository.TableColumn(database.COMPANY_TABLE, "comment"),
+	"created_at": repository.ColumnRef(database.COMPANY_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.COMPANY_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.COMPANY_TABLE, "name"),
+	"comment":    repository.ColumnRef(database.COMPANY_TABLE, "comment"),
 }
 
 // Company is a Company controller

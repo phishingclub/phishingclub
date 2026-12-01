@@ -361,16 +361,12 @@ type PendingMessage struct {
 // PendingMessages returns pending messages of an inbox that last failed before
 // the given time, the ones that failed longest ago first
 func (r *ReportInbox) PendingMessages(ctx context.Context, inboxID *uuid.UUID, limit int, failedBefore time.Time) ([]PendingMessage, error) {
-	order, err := nullsFirst(r.DB, clause.Column{Name: "last_failed_at"})
-	if err != nil {
-		return nil, errs.Wrap(err)
-	}
 	var rows []database.ReportInboxMessage
 	res := r.DB.WithContext(ctx).
 		Where("report_inbox_id = ?", inboxID.String()).
 		Where("pending = ?", true).
 		Where("last_failed_at IS NULL OR last_failed_at < ?", fixedTime(failedBefore)).
-		Order(order).
+		Clauses(nullsFirst(clause.Column{Name: "last_failed_at"})).
 		Limit(limit).
 		Find(&rows)
 	if res.Error != nil {

@@ -29,17 +29,17 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var allowedCampaignColumns = map[string]string{
-	"created_at":         repository.TableColumn(database.CAMPAIGN_TABLE, "created_at"),
-	"updated_at":         repository.TableColumn(database.CAMPAIGN_TABLE, "updated_at"),
-	"closed_at":          repository.TableColumn(database.CAMPAIGN_TABLE, "closed_at"),
-	"close_at":           repository.TableColumn(database.CAMPAIGN_TABLE, "close_at"),
-	"anonymized_at":      repository.TableColumn(database.CAMPAIGN_TABLE, "anonymized_at"),
-	"data_anonymized_at": repository.TableColumn(database.CAMPAIGN_TABLE, "data_anonymized_at"),
-	"is_test":            repository.TableColumn(database.CAMPAIGN_TABLE, "is_test"),
-	"send_start_at":      repository.TableColumn(database.CAMPAIGN_TABLE, "send_start_at"),
-	"send_end_at":        repository.TableColumn(database.CAMPAIGN_TABLE, "send_end_at"),
-	"template":           repository.TableColumn(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
-	"name":               repository.TableColumn(database.CAMPAIGN_TABLE, "name"),
+	"created_at":         repository.ColumnRef(database.CAMPAIGN_TABLE, "created_at"),
+	"updated_at":         repository.ColumnRef(database.CAMPAIGN_TABLE, "updated_at"),
+	"closed_at":          repository.ColumnRef(database.CAMPAIGN_TABLE, "closed_at"),
+	"close_at":           repository.ColumnRef(database.CAMPAIGN_TABLE, "close_at"),
+	"anonymized_at":      repository.ColumnRef(database.CAMPAIGN_TABLE, "anonymized_at"),
+	"data_anonymized_at": repository.ColumnRef(database.CAMPAIGN_TABLE, "data_anonymized_at"),
+	"is_test":            repository.ColumnRef(database.CAMPAIGN_TABLE, "is_test"),
+	"send_start_at":      repository.ColumnRef(database.CAMPAIGN_TABLE, "send_start_at"),
+	"send_end_at":        repository.ColumnRef(database.CAMPAIGN_TABLE, "send_end_at"),
+	"template":           repository.ColumnRef(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
+	"name":               repository.ColumnRef(database.CAMPAIGN_TABLE, "name"),
 }
 
 // campaignEventColumns is a map between the frontend and the backend
@@ -47,15 +47,15 @@ var allowedCampaignColumns = map[string]string{
 // to the database schema
 // this is tied to a slice in the repository package
 var campaignEventColumns = map[string]string{
-	"created_at": repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "updated_at"),
-	"details":    repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "data"),
-	"ip":         repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "ip_address"),
-	"user-agent": repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "user_agent"),
-	"email":      repository.TableColumn(database.RECIPIENT_TABLE, "email"),
-	"first_name": repository.TableColumn(database.RECIPIENT_TABLE, "first_name"),
-	"last_name":  repository.TableColumn(database.RECIPIENT_TABLE, "last_name"),
-	"event":      repository.TableColumn(database.EVENT_TABLE, "name"),
+	"created_at": repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "updated_at"),
+	"details":    repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "data"),
+	"ip":         repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "ip_address"),
+	"user-agent": repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "user_agent"),
+	"email":      repository.ColumnRef(database.RECIPIENT_TABLE, "email"),
+	"first_name": repository.ColumnRef(database.RECIPIENT_TABLE, "first_name"),
+	"last_name":  repository.ColumnRef(database.RECIPIENT_TABLE, "last_name"),
+	"event":      repository.ColumnRef(database.EVENT_TABLE, "name"),
 }
 
 // allowedCampaignRecipientColumns is a map between the frontend and the backend
@@ -710,7 +710,7 @@ func (c *Campaign) GetAllEvents(g *gin.Context) {
 		return
 	}
 	// force ordering by created_at desc for performance (no sorting allowed)
-	queryArgs.OrderBy = repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at")
+	queryArgs.OrderBy = repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at")
 	queryArgs.Desc = true
 	// disable search for performance
 	queryArgs.Search = ""
@@ -1529,7 +1529,7 @@ func (c *Campaign) UploadReportedCSV(g *gin.Context) {
 		return
 	}
 
-	headerRow, rows, ok := readReportedCSVUpload(g, c.Response)
+	headerRow, rows, notUTF8, ok := readReportedCSVUpload(g, c.Response)
 	if !ok {
 		return
 	}
@@ -1559,7 +1559,7 @@ func (c *Campaign) UploadReportedCSV(g *gin.Context) {
 		return
 	}
 
-	result, err := c.CampaignService.ProcessReportedCSV(g.Request.Context(), session, id, headerRow, rows, emailColIdx, dateColIdx)
+	result, err := c.CampaignService.ProcessReportedCSV(g.Request.Context(), session, id, headerRow, rows, emailColIdx, dateColIdx, notUTF8)
 	if ok := c.handleErrors(g, err); !ok {
 		return
 	}

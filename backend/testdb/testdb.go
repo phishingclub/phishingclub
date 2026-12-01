@@ -109,10 +109,33 @@ func open(t testing.TB, sqliteDSN string, execMode string) (*gorm.DB, error) {
 		return db, err
 	}
 	dsn := NewPostgresDatabase(t, sqliteForeignKeysOn(sqliteDSN))
+	return openPostgresTest(t, dsn, execMode, true)
+}
+
+// openPostgresTest opens the test database at dsn, see openPostgres, and
+// closes it when the test ends
+func openPostgresTest(t testing.TB, dsn string, execMode string, rowOrderTrigger bool) (*gorm.DB, error) {
+	t.Helper()
+	db, sqlDB, err := openPostgres(dsn, execMode, rowOrderTrigger)
+	if err != nil {
+		return nil, err
+	}
+	setActive(t, db)
+	logStatements(db)
+	// closed before the database is dropped, cleanups run last added first
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return db, nil
+}
+
+// openPostgres opens the postgres database at dsn the way the tests use it.
+// execMode sets the pgx default_query_exec_mode, empty keeps the default.
+// rowOrderTrigger installs the row order event trigger, which a new empty
+// database needs and a copy of a template already has.
+func openPostgres(dsn string, execMode string, rowOrderTrigger bool) (*gorm.DB, *sql.DB, error) {
 	if execMode != "" {
 		u, err := url.Parse(dsn)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		q := u.Query()
 		q.Set("default_query_exec_mode", execMode)
@@ -124,28 +147,26 @@ func open(t testing.TB, sqliteDSN string, execMode string) (*gorm.DB, error) {
 		TranslateError: true,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	sqlDB.SetMaxOpenConns(postgresMaxOpenConns)
 	// as the application, see dbengine.RegisterEventInsertLock
 	if err := dbengine.RegisterEventInsertLock(db); err != nil {
 		_ = sqlDB.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	dbengine.RegisterArrayIN(db)
-	if err := addRowOrderTrigger(db); err != nil {
-		_ = sqlDB.Close()
-		return nil, err
+	if rowOrderTrigger {
+		if err := addRowOrderTrigger(db); err != nil {
+			_ = sqlDB.Close()
+			return nil, nil, err
+		}
 	}
-	setActive(t, db)
-	logStatements(db)
-	// closed before the database is dropped, cleanups run last added first
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	return db, nil
+	return db, sqlDB, nil
 }
 
 // setActive records the engine of db for the quoting helpers and fails the
@@ -162,6 +183,22 @@ func setActive(t testing.TB, db *gorm.DB) {
 // with foreign key checks off. It fails the test when postgres is not set up.
 func NewPostgresDatabase(t testing.TB, foreignKeys bool) string {
 	t.Helper()
+	return newPostgresDatabase(t, foreignKeys, "")
+}
+
+// OpenPostgresDSN opens the postgres database at dsn, made by
+// NewPostgresDatabase, the way Open opens a test database, and closes the
+// connections when the test ends. A test that builds the database with
+// another handle first, such as an older schema, opens it again with this.
+func OpenPostgresDSN(t testing.TB, dsn string) (*gorm.DB, error) {
+	t.Helper()
+	return openPostgresTest(t, dsn, "", false)
+}
+
+// newPostgresDatabase is NewPostgresDatabase, a copy of the database named
+// template when it is not empty, see OpenMigrated
+func newPostgresDatabase(t testing.TB, foreignKeys bool, template string) string {
+	t.Helper()
 	admin := adminConnection(t)
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
@@ -174,7 +211,14 @@ func NewPostgresDatabase(t testing.TB, foreignKeys bool) string {
 	if !databaseNamePattern.MatchString(name) {
 		t.Fatalf("testdb: invalid database name %q", name)
 	}
-	if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
+	create := "CREATE DATABASE " + name
+	if template != "" {
+		if !templateNamePattern.MatchString(template) {
+			t.Fatalf("testdb: invalid template name %q", template)
+		}
+		create += " TEMPLATE " + quoteIdentifier(template)
+	}
+	if _, err := admin.Exec(create); err != nil {
 		t.Fatalf("testdb: create database: %v", err)
 	}
 	t.Cleanup(func() {
@@ -186,6 +230,13 @@ func NewPostgresDatabase(t testing.TB, foreignKeys bool) string {
 			t.Logf("testdb: drop database %s: %v", name, err)
 		}
 	})
+	return databaseDSN(t, name, foreignKeys)
+}
+
+// databaseDSN is the admin DSN pointed at the database name. foreignKeys
+// false opens every connection with foreign key checks off.
+func databaseDSN(t testing.TB, name string, foreignKeys bool) string {
+	t.Helper()
 	u, err := url.Parse(os.Getenv(EnvPostgresDSN))
 	if err != nil {
 		t.Fatalf("testdb: %s is not a URL", EnvPostgresDSN)

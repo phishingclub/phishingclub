@@ -196,8 +196,7 @@ type deleteFixture struct {
 
 func newDeleteFixture(t *testing.T) *deleteFixture {
 	t.Helper()
-	p := newProgramLifecycleTest(t)
-	if err := p.db.AutoMigrate(
+	p := newProgramLifecycleTest(t, testdb.AutoMigrate(
 		&database.Company{},
 		&database.Domain{},
 		&database.Page{},
@@ -220,9 +219,7 @@ func newDeleteFixture(t *testing.T) *deleteFixture {
 		&database.OAuthProvider{},
 		&database.RemoteBrowser{},
 		&database.ReportTemplate{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	))
 	log := p.svc.Logger
 	common := Common{Logger: log}
 	groupRepo := &repository.RecipientGroup{DB: p.db}

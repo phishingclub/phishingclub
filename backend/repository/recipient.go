@@ -42,17 +42,11 @@ var allowdCols = []string{
 // base columns with table prefix
 var allowdRecipientColumns = assignTableToColumns(database.RECIPIENT_TABLE, allowdCols)
 
-// special columns that don't need table prefix
-var allowdGetAllColumns = append(
-	allowdRecipientColumns,
-	"is_repeat_offender",
-)
-
-var allowdRecipientCampaignEventColumns = utils.MergeStringSlices(
+var allowdRecipientCampaignEventColumns = slices.Concat(
 	allowedCampaginEventColumns,
-	[]string{
-		TableColumn(database.EVENT_TABLE, "name"),
-		TableColumn(database.CAMPAIGN_TABLE, "name"),
+	[]clause.Column{
+		col(database.EVENT_TABLE, "name"),
+		col(database.CAMPAIGN_TABLE, "name"),
 	},
 )
 
@@ -86,15 +80,10 @@ func (r *Recipient) load(db *gorm.DB, options *RecipientOption) *gorm.DB {
 			db = db.Select("id", "name")
 			// postgres sorts the names in byte order as sqlite does
 			if d := dialectOf(db); d.IsPostgres() {
-				term, err := orderTerm(db, clause.Expr{
+				return db.Clauses(orderTerm{expr: clause.Expr{
 					SQL:  d.orderByStoredSQL(columnText, false),
 					Vars: []any{clause.Column{Name: "name"}},
-				})
-				if err != nil {
-					_ = db.AddError(err)
-					return db
-				}
-				return db.Order(term)
+				}})
 			}
 			return db.Order("name")
 		})
@@ -399,22 +388,18 @@ func (r *Recipient) GetAllCampaignEvents(
 		return result, errs.Wrap(err)
 	}
 	var dbEvents []*database.RecipientCampaignEventView
-	db = db.
-		Table(database.CAMPAIGN_EVENT_TABLE).
-		Select(
-			TableSelect(
-				TableColumnAll(database.CAMPAIGN_EVENT_TABLE),
-				TableColumn(database.EVENT_TABLE, "name"),
-				TableColumnAlias(database.CAMPAIGN_TABLE, "name", "campaign_name"),
-			),
-		).
+	db = selectColumns(db.Table(database.CAMPAIGN_EVENT_TABLE),
+		selectAll(database.CAMPAIGN_EVENT_TABLE),
+		selectCol(database.EVENT_TABLE, "name"),
+		selectColAs(database.CAMPAIGN_TABLE, "name", "campaign_name"),
+	).
 		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_EVENT_TABLE, "recipient_id")),
+			"? = ?", col(database.CAMPAIGN_EVENT_TABLE, "recipient_id"),
 			recipientID.String(),
 		)
 	if campaignID != nil {
 		db = db.Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_EVENT_TABLE, "campaign_id")),
+			"? = ?", col(database.CAMPAIGN_EVENT_TABLE, "campaign_id"),
 			campaignID.String(),
 		)
 	}
@@ -449,6 +434,44 @@ func (r *Recipient) GetAllCampaignEvents(
 	return result, nil
 }
 
+// orphanDynamicCompanySQL leaves out the recipients that match the filter of
+// a dynamic group of the company, the company id bound once
+const orphanDynamicCompanySQL = `recipients.id NOT IN (
+			SELECT DISTINCT recipients.id FROM recipients
+			INNER JOIN recipient_groups rg
+				ON rg.is_dynamic = true
+				AND rg.filter_field != ''
+				AND rg.filter_value != ''
+				AND rg.company_id = ?
+				AND (
+					(rg.filter_field = 'position'   AND recipients.position   = rg.filter_value) OR
+					(rg.filter_field = 'department' AND recipients.department = rg.filter_value) OR
+					(rg.filter_field = 'city'       AND recipients.city       = rg.filter_value) OR
+					(rg.filter_field = 'country'    AND recipients.country    = rg.filter_value) OR
+					(rg.filter_field = 'misc'       AND recipients.misc       = rg.filter_value) OR
+					(rg.filter_field = 'language'   AND recipients.language = rg.filter_value)
+				)
+		)`
+
+// orphanDynamicNoCompanySQL is orphanDynamicCompanySQL for the recipients
+// and dynamic groups without a company
+const orphanDynamicNoCompanySQL = `recipients.id NOT IN (
+			SELECT DISTINCT recipients.id FROM recipients
+			INNER JOIN recipient_groups rg
+				ON rg.is_dynamic = true
+				AND rg.filter_field != ''
+				AND rg.filter_value != ''
+				AND rg.company_id IS NULL
+				AND (
+					(rg.filter_field = 'position'   AND recipients.position   = rg.filter_value) OR
+					(rg.filter_field = 'department' AND recipients.department = rg.filter_value) OR
+					(rg.filter_field = 'city'       AND recipients.city       = rg.filter_value) OR
+					(rg.filter_field = 'country'    AND recipients.country    = rg.filter_value) OR
+					(rg.filter_field = 'misc'       AND recipients.misc       = rg.filter_value) OR
+					(rg.filter_field = 'language'   AND recipients.language = rg.filter_value)
+				)
+		)`
+
 // GetOrphaned gets all recipients that are not in any group
 func (r *Recipient) GetOrphaned(
 	ctx context.Context,
@@ -457,95 +480,53 @@ func (r *Recipient) GetOrphaned(
 ) (*model.Result[model.Recipient], error) {
 	result := model.NewEmptyResult[model.Recipient]()
 
-	// build company scope filter applied to both the recipient table and the
-	// dynamic group subquery so they stay in the same scope.
-	var companyFilter string
-	var dynamicGroupCompanyFilter string
-	var args []interface{}
-	var countArgs []interface{}
-
-	if companyID != nil {
-		companyFilter = fmt.Sprintf("AND %s.company_id = ?", database.RECIPIENT_TABLE)
-		dynamicGroupCompanyFilter = "AND rg.company_id = ?"
-		args = append(args, companyID, companyID)
-		countArgs = append(countArgs, companyID, companyID)
-	} else {
-		companyFilter = fmt.Sprintf("AND %s.company_id IS NULL", database.RECIPIENT_TABLE)
-		dynamicGroupCompanyFilter = "AND rg.company_id IS NULL"
-	}
-
 	// A recipient is orphaned when:
 	//   1. it has no row in the static many-to-many join table, AND
 	//   2. it does not match any dynamic group filter in the same company scope.
 	//
 	// The dynamic group exclusion subquery joins recipient_groups on the
 	// field/value columns so the filtering happens entirely in SQL, keeping
-	// pagination and counts accurate.
-	orphanCondition := fmt.Sprintf(`
-		LEFT JOIN %s rgr ON %s.id = rgr.recipient_id
-		WHERE rgr.recipient_id IS NULL
-		AND recipients.scim_soft_deleted_at IS NULL %s
-		AND %s.id NOT IN (
-			SELECT DISTINCT %s.id FROM %s
-			INNER JOIN %s rg
-				ON rg.is_dynamic = true
-				AND rg.filter_field != ''
-				AND rg.filter_value != ''
-				%s
-				AND (
-					(rg.filter_field = 'position'   AND %s.position   = rg.filter_value) OR
-					(rg.filter_field = 'department' AND %s.department = rg.filter_value) OR
-					(rg.filter_field = 'city'       AND %s.city       = rg.filter_value) OR
-					(rg.filter_field = 'country'    AND %s.country    = rg.filter_value) OR
-					(rg.filter_field = 'misc'       AND %s.misc       = rg.filter_value) OR
-					(rg.filter_field = 'language'   AND recipients.language = rg.filter_value)
-				)
-		)`,
-		database.RECIPIENT_GROUP_RECIPIENT_TABLE,
-		database.RECIPIENT_TABLE,
-		companyFilter,
-		database.RECIPIENT_TABLE,
-		// subquery
-		database.RECIPIENT_TABLE,
-		database.RECIPIENT_TABLE,
-		database.RECIPIENT_GROUP_TABLE,
-		dynamicGroupCompanyFilter,
-		database.RECIPIENT_TABLE,
-		database.RECIPIENT_TABLE,
-		database.RECIPIENT_TABLE,
-		database.RECIPIENT_TABLE,
-		database.RECIPIENT_TABLE,
-	)
+	// pagination and counts accurate. The company scope applies to both the
+	// recipient table and the dynamic group subquery so they stay in the same
+	// scope.
+	orphans := func() *gorm.DB {
+		q := r.DB.Table(database.RECIPIENT_TABLE).
+			Joins("LEFT JOIN recipient_group_recipients rgr ON recipients.id = rgr.recipient_id").
+			Where("rgr.recipient_id IS NULL").
+			Where("recipients.scim_soft_deleted_at IS NULL")
+		if companyID != nil {
+			return q.Where("recipients.company_id = ?", companyID).
+				Where(orphanDynamicCompanySQL, companyID)
+		}
+		return q.Where("recipients.company_id IS NULL").
+			Where(orphanDynamicNoCompanySQL)
+	}
 
-	query := fmt.Sprintf(
-		"SELECT %s.* FROM %s %s",
-		database.RECIPIENT_TABLE,
-		database.RECIPIENT_TABLE,
-		orphanCondition,
-	)
-
+	q := selectColumns(orphans(), selectAll(database.RECIPIENT_TABLE))
 	// apply query args for sorting/pagination if provided
 	if options.QueryArgs != nil {
+		d := dialectOf(r.DB)
 		if options.QueryArgs.OrderBy != "" {
 			// validate orderBy against allowlist
-			if !slices.ContainsFunc(allowdRecipientColumns, func(a string) bool { return sameColumnToken(dialectOf(r.DB), a, options.QueryArgs.OrderBy) }) {
+			column, ok := allowedColumn(allowdRecipientColumns, "", options.QueryArgs.OrderBy)
+			if !ok {
 				return result, fmt.Errorf("invalid order by column: %s", options.QueryArgs.OrderBy)
 			}
-			term, err := orderByColumnTerm(dialectOf(r.DB), options.QueryArgs.OrderBy, options.QueryArgs.Desc)
-			if err != nil {
-				return result, errs.Wrap(err)
+			q = q.Clauses(orderTerm{expr: orderByColumnTerm(d, column, options.QueryArgs.Desc)})
+		}
+		if options.QueryArgs.OrderBy != "" || options.QueryArgs.Limit > 0 {
+			// rows with equal sort values keep one order across pages
+			if tieBreak, ok := d.pageTieBreak(database.RECIPIENT_TABLE); ok {
+				q = q.Order(clause.OrderByColumn{Column: tieBreak})
 			}
-			// the term is built into the query by gorm, it adds no bound value
-			query += " ORDER BY ?"
-			args = append(args, term)
 		}
 		if options.QueryArgs.Limit > 0 {
-			query += fmt.Sprintf(" LIMIT %d OFFSET %d", options.QueryArgs.Limit, options.QueryArgs.Offset)
+			q = q.Limit(options.QueryArgs.Limit).Offset(options.QueryArgs.Offset)
 		}
 	}
 
 	var rows []database.Recipient
-	dbRes := r.DB.Raw(query, args...).Find(&rows)
+	dbRes := q.Find(&rows)
 
 	if dbRes.Error != nil {
 		return result, dbRes.Error
@@ -554,14 +535,8 @@ func (r *Recipient) GetOrphaned(
 	// check for next page using the same orphan condition so the count
 	// reflects the dynamic-group exclusion too.
 	if options.QueryArgs != nil && options.QueryArgs.Limit > 0 {
-		countQuery := fmt.Sprintf(
-			"SELECT COUNT(*) FROM %s %s",
-			database.RECIPIENT_TABLE,
-			orphanCondition,
-		)
-
 		var totalCount int64
-		if err := r.DB.Raw(countQuery, countArgs...).Count(&totalCount).Error; err != nil {
+		if err := orphans().Count(&totalCount).Error; err != nil {
 			return result, errs.Wrap(err)
 		}
 
@@ -591,7 +566,7 @@ func (r *Recipient) GetByID(
 	var dbRecipient database.Recipient
 	res := db.
 		Where(
-			fmt.Sprintf("%s = ?", TableColumnID(database.RECIPIENT_TABLE)),
+			"? = ?", idCol(database.RECIPIENT_TABLE),
 			id,
 		).
 		First(&dbRecipient)
@@ -761,10 +736,7 @@ func (r *Recipient) GetEmailByID(
 	id *uuid.UUID,
 ) (*vo.Email, error) {
 	var recipient database.Recipient
-	res := r.DB.
-		Select(
-			TableColumn(database.RECIPIENT_TABLE, "email"),
-		).
+	res := selectColumns(r.DB, selectCol(database.RECIPIENT_TABLE, "email")).
 		Where("id = ?", id).
 		First(&recipient)
 
@@ -935,6 +907,14 @@ func (r *Recipient) GetMaxGroupCountByCompanyID(
 	return counts[0], nil
 }
 
+// randomRowCompanySQL is a random rowid threshold of the recipients of a
+// company on sqlite, the company id bound three times
+const randomRowCompanySQL = "recipients.rowid >= ((SELECT min(rowid) FROM recipients WHERE company_id = ?) + abs(random()) % ((SELECT max(rowid) FROM recipients WHERE company_id = ?) - (SELECT min(rowid) FROM recipients WHERE company_id = ?) + 1))"
+
+// randomRowNoCompanySQL is randomRowCompanySQL for the recipients without a
+// company
+const randomRowNoCompanySQL = "recipients.rowid >= ((SELECT min(rowid) FROM recipients WHERE company_id IS NULL) + abs(random()) % ((SELECT max(rowid) FROM recipients WHERE company_id IS NULL) - (SELECT min(rowid) FROM recipients WHERE company_id IS NULL) + 1))"
+
 // GetRandomByCompanyID gets a random recipient from a company, optionally excluding a specific recipient
 func (r *Recipient) GetRandomByCompanyID(
 	ctx context.Context,
@@ -948,7 +928,7 @@ func (r *Recipient) GetRandomByCompanyID(
 		q := r.DB.Table(database.RECIPIENT_TABLE)
 		q = whereCompany(q, database.RECIPIENT_TABLE, companyID)
 		if excludeRecipientID != nil {
-			q = q.Where(fmt.Sprintf("%s != ?", TableColumnID(database.RECIPIENT_TABLE)), excludeRecipientID)
+			q = q.Where("? != ?", idCol(database.RECIPIENT_TABLE), excludeRecipientID)
 		}
 		return q
 	}
@@ -966,28 +946,19 @@ func (r *Recipient) GetRandomByCompanyID(
 	// threshold taken from the whole table landed past a company's last row for
 	// every company except the one owning the highest rowids, so the fallback
 	// kept returning that company's lowest rowid recipient far too often.
-	table := database.RECIPIENT_TABLE
-	companyPredicate := "company_id IS NULL"
+	threshold := randomRowNoCompanySQL
 	var predicateArgs []any
 	if companyID != nil {
-		companyPredicate = "company_id = ?"
+		threshold = randomRowCompanySQL
 		predicateArgs = []any{companyID, companyID, companyID}
 	}
-	thresholdExpr := fmt.Sprintf(
-		"%[1]s.rowid >= ("+
-			"(SELECT min(rowid) FROM %[1]s WHERE %[2]s) + "+
-			"abs(random()) %% ("+
-			"(SELECT max(rowid) FROM %[1]s WHERE %[2]s) - "+
-			"(SELECT min(rowid) FROM %[1]s WHERE %[2]s) + 1))",
-		table, companyPredicate,
-	)
 	res := filtered().
-		Where(thresholdExpr, predicateArgs...).
-		Order(table + ".rowid").
+		Where(threshold, predicateArgs...).
+		Order("recipients.rowid").
 		Limit(1).
 		First(&dbRecipient)
 	if errors.Is(res.Error, gorm.ErrRecordNotFound) {
-		res = filtered().Order(database.RECIPIENT_TABLE + ".rowid").Limit(1).First(&dbRecipient)
+		res = filtered().Order("recipients.rowid").Limit(1).First(&dbRecipient)
 	}
 	if res.Error != nil {
 		return nil, res.Error
@@ -1027,10 +998,9 @@ func (r *Recipient) GetByEmail(
 	fields ...string,
 ) (*model.Recipient, error) {
 	var dbRecipient database.Recipient
-	fields = assignTableToColumns(database.RECIPIENT_TABLE, fields)
-	res := useSelect(r.DB, fields).
+	res := selectTableColumns(r.DB, database.RECIPIENT_TABLE, fields).
 		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.RECIPIENT_TABLE, "email")),
+			"? = ?", col(database.RECIPIENT_TABLE, "email"),
 			email.String(),
 		).
 		First(&dbRecipient)
@@ -1052,8 +1022,7 @@ func (r *Recipient) GetByEmailLower(
 	fields ...string,
 ) (*model.Recipient, error) {
 	var dbRecipient database.Recipient
-	fields = assignTableToColumns(database.RECIPIENT_TABLE, fields)
-	res := useSelect(r.DB, fields).
+	res := selectTableColumns(r.DB, database.RECIPIENT_TABLE, fields).
 		Where(equalIgnoringASCIICase(
 			clause.Column{Table: database.RECIPIENT_TABLE, Name: "email"},
 			email.String(),
@@ -1083,8 +1052,7 @@ func (r *Recipient) GetByEmailLowerAndCompanyID(
 			email.String(),
 		)).
 		Where(clause.Eq{Column: clause.Column{Table: database.RECIPIENT_TABLE, Name: "company_id"}, Value: companyID})
-	fields = assignTableToColumns(database.RECIPIENT_TABLE, fields)
-	q = useSelect(q, fields)
+	q = selectTableColumns(q, database.RECIPIENT_TABLE, fields)
 	res := q.First(&dbRecipient)
 	if res.Error != nil {
 		return nil, res.Error
@@ -1102,26 +1070,18 @@ func (r *Recipient) GetByEmailAndCompanyID(
 	q := r.DB
 	if companyID == nil {
 		q = q.Where(
-			fmt.Sprintf(
-				"%s = ? AND %s IS NULL",
-				TableColumn(database.RECIPIENT_TABLE, "email"),
-				TableColumn(database.RECIPIENT_TABLE, "company_id"),
-			),
-			email.String(),
+			"? = ? AND ? IS NULL",
+			col(database.RECIPIENT_TABLE, "email"), email.String(),
+			col(database.RECIPIENT_TABLE, "company_id"),
 		)
 	} else {
 		q = q.Where(
-			fmt.Sprintf(
-				"%s = ? AND %s = ?",
-				TableColumn(database.RECIPIENT_TABLE, "email"),
-				TableColumn(database.RECIPIENT_TABLE, "company_id"),
-			),
-			email.String(),
-			companyID,
+			"? = ? AND ? = ?",
+			col(database.RECIPIENT_TABLE, "email"), email.String(),
+			col(database.RECIPIENT_TABLE, "company_id"), companyID,
 		)
 	}
-	fields = assignTableToColumns(database.RECIPIENT_TABLE, fields)
-	q = useSelect(q, fields)
+	q = selectTableColumns(q, database.RECIPIENT_TABLE, fields)
 	res := q.
 		First(&dbRecipient)
 

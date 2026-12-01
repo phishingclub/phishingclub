@@ -9,6 +9,7 @@ import (
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/repository"
 )
 
 // resultsFixture is a started program with one step campaign
@@ -257,5 +258,41 @@ func TestProgramResultsCacheInvalidateDuringLoad(t *testing.T) {
 	c.invalidateResults(id)
 	if !st.recheck.Load() {
 		t.Fatal("a kept store must be checked again after an invalidation")
+	}
+}
+
+// TestProgramResultsNoSendsInDatabase checks results are read again while no
+// send in the whole database has a sent time, the empty sent mark sets no
+// lower bound, and the first send after it is seen
+func TestProgramResultsNoSendsInDatabase(t *testing.T) {
+	f := newResultsFixture(newProgramServiceTest(t))
+	now := time.Now()
+	mark, err := f.svc.ProgramRepository.LatestSentAt(f.ctx)
+	if err != nil || mark != "" {
+		t.Fatalf("sent mark %q %v, want empty", mark, err)
+	}
+	for i := 0; i < 2; i++ {
+		if got := f.results(now.Add(time.Duration(i) * time.Second)).Summary.SentTotal; got != 0 {
+			t.Fatalf("read %d: sent total %d, want 0", i, got)
+		}
+	}
+	has, err := f.svc.ProgramRepository.HasProgramSendsAfter(f.ctx, &f.programID, "")
+	if err != nil || has {
+		t.Fatalf("sends after the empty mark: %v %v", has, err)
+	}
+	f.sentTo(now.Add(-time.Hour))
+	has, err = f.svc.ProgramRepository.HasProgramSendsAfter(f.ctx, &f.programID, "")
+	if err != nil || !has {
+		t.Fatalf("send after the empty mark not found: %v %v", has, err)
+	}
+	rows := 0
+	if err := f.svc.ProgramRepository.EachSentRowAfter(f.ctx, &f.programID, "", func(*repository.ProgramSendRow) error {
+		rows++
+		return nil
+	}); err != nil || rows != 1 {
+		t.Fatalf("rows after the empty mark %d %v, want 1", rows, err)
+	}
+	if got := f.results(now.Add(2 * time.Second)).Summary.SentTotal; got != 1 {
+		t.Fatalf("after the first send sent total %d, want 1", got)
 	}
 }

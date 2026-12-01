@@ -16,10 +16,10 @@ import (
 
 // OAuthProviderColumnsMap is a map between the frontend and the backend
 var OAuthProviderColumnsMap = map[string]string{
-	"created_at":    repository.TableColumn(database.OAUTH_PROVIDER_TABLE, "created_at"),
-	"updated_at":    repository.TableColumn(database.OAUTH_PROVIDER_TABLE, "updated_at"),
-	"name":          repository.TableColumn(database.OAUTH_PROVIDER_TABLE, "name"),
-	"is_authorized": repository.TableColumn(database.OAUTH_PROVIDER_TABLE, "is_authorized"),
+	"created_at":    repository.ColumnRef(database.OAUTH_PROVIDER_TABLE, "created_at"),
+	"updated_at":    repository.ColumnRef(database.OAUTH_PROVIDER_TABLE, "updated_at"),
+	"name":          repository.ColumnRef(database.OAUTH_PROVIDER_TABLE, "name"),
+	"is_authorized": repository.ColumnRef(database.OAUTH_PROVIDER_TABLE, "is_authorized"),
 }
 
 // OAuthProvider is a controller

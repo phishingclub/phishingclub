@@ -22,7 +22,7 @@ import (
 var ErrTemplateLanguageUnavailable = errors.New("the template has no usable content in this language")
 
 func templateLanguageColumn(name string) clause.Column {
-	return clause.Column{Table: database.CAMPAIGN_TEMPLATE_LANGUAGE_TABLE, Name: name}
+	return col(database.CAMPAIGN_TEMPLATE_LANGUAGE_TABLE, name)
 }
 
 // templatesUsingContent matches the templates that hold id in one of the

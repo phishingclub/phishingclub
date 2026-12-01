@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,7 +86,7 @@ type ProgramChildren struct {
 
 // programsColumn is a column of the programs table
 func programsColumn(name string) clause.Column {
-	return clause.Column{Table: database.PROGRAM_TABLE, Name: name}
+	return col(database.PROGRAM_TABLE, name)
 }
 
 // Insert stores a new program row with its steps, groups, allow or deny lists
@@ -460,7 +461,7 @@ func (r *Program) sendsOfRow() *gorm.DB {
 // are stored in more than one text layout, so they are compared as julian
 // days.
 func columnAfter(name string, after time.Time) clause.Expression {
-	column := clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: name}
+	column := col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, name)
 	return dialectExpr{pick: func(d Dialect) clause.Expression {
 		if d.IsPostgres() {
 			return clause.Expr{SQL: "? > ?", Vars: []any{column, after.UTC()}}
@@ -1223,8 +1224,8 @@ func (r *Program) GetTemplateUsability(
 // of such a program is left out, the same as once it began.
 func programNotAnonymizing(table string) clause.Expression {
 	return clause.Or(
-		clause.Eq{Column: clause.Column{Table: table, Name: "anonymizing_at"}, Value: nil},
-		clause.Neq{Column: clause.Column{Table: table, Name: "anonymized_at"}, Value: nil},
+		clause.Eq{Column: col(table, "anonymizing_at"), Value: nil},
+		clause.Neq{Column: col(table, "anonymized_at"), Value: nil},
 	)
 }
 
@@ -1311,6 +1312,10 @@ func uuidValues(ids []*uuid.UUID) []any {
 
 // pluckUUIDs reads one uuid column of a query
 func pluckUUIDs(db *gorm.DB, column string) ([]*uuid.UUID, error) {
+	// gorm writes a pluck column that holds a parenthesis as SQL text
+	if !isIdentifier(column) {
+		return nil, errors.New("not a column name: " + strconv.Quote(column))
+	}
 	ids := []uuid.UUID{}
 	if err := db.Pluck(column, &ids).Error; err != nil {
 		return nil, errs.Wrap(err)

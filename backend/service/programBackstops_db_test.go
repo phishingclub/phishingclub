@@ -354,7 +354,7 @@ func TestProcessReportedCSVRefusesDeletingProgram(t *testing.T) {
 	programID := p.program(model.ProgramLoopComplete)
 	p.setProgram(programID, map[string]any{"deleting_at": time.Now().UTC(), "paused_at": time.Now().UTC()})
 	header, rows := reportedRows([][]string{{"email"}, {"alice@example.com"}})
-	_, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, -1)
+	_, err := p.svc.ProcessReportedCSV(p.ctx, authorizedSession(t), &programID, header, rows, 0, -1, nil)
 	var v errs.ValidationError
 	if !errors.As(err, &v) || v.Err != errProgramStopping {
 		t.Fatalf("expected the import refused, got %v", err)

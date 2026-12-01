@@ -35,31 +35,30 @@ type templateLanguageFixture struct {
 func newTemplateLanguageFixture(t *testing.T) *templateLanguageFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "languages.db") + "?_foreign_keys=OFF&_busy_timeout=5000"
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Company{},
+			&database.Identifier{},
+			&database.Domain{},
+			&database.Page{},
+			&database.Proxy{},
+			&database.Email{},
+			&database.SMTPConfiguration{},
+			&database.APISender{},
+			&database.CampaignTemplate{},
+			&database.CampaignTemplateLanguage{},
+			&database.Campaign{},
+			&database.CampaignTemplatePool{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignRecipient{},
+			&database.Recipient{},
+			&database.Program{},
+			&database.ProgramStep{},
+			&database.ProgramLanguageRoute{},
+		),
+	}})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Company{},
-		&database.Identifier{},
-		&database.Domain{},
-		&database.Page{},
-		&database.Proxy{},
-		&database.Email{},
-		&database.SMTPConfiguration{},
-		&database.APISender{},
-		&database.CampaignTemplate{},
-		&database.CampaignTemplateLanguage{},
-		&database.Campaign{},
-		&database.CampaignTemplatePool{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignRecipient{},
-		&database.Recipient{},
-		&database.Program{},
-		&database.ProgramStep{},
-		&database.ProgramLanguageRoute{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	common := Common{Logger: zap.NewNop().Sugar()}
 	repo := &repository.CampaignTemplate{DB: db}

@@ -28,19 +28,15 @@ const ProgramEnrollmentRecipientAlias = "Recipient"
 // ProgramEnrollmentSortColumns are the columns the program people table may be
 // sorted by, keyed by the name the frontend sends.
 var ProgramEnrollmentSortColumns = map[string]string{
-	"email":       TableColumn(ProgramEnrollmentRecipientAlias, "email"),
-	"name":        TableColumn(ProgramEnrollmentRecipientAlias, "first_name"),
-	"status":      TableColumn(database.PROGRAM_ENROLLMENT_TABLE, "status"),
-	"next_due_at": TableColumn(database.PROGRAM_ENROLLMENT_TABLE, "next_due_at"),
+	"email":       ColumnRef(ProgramEnrollmentRecipientAlias, "email"),
+	"name":        ColumnRef(ProgramEnrollmentRecipientAlias, "first_name"),
+	"status":      ColumnRef(database.PROGRAM_ENROLLMENT_TABLE, "status"),
+	"next_due_at": ColumnRef(database.PROGRAM_ENROLLMENT_TABLE, "next_due_at"),
 }
 
-var allowedProgramEnrollmentColumns = func() []string {
-	out := make([]string, 0, len(ProgramEnrollmentSortColumns))
-	for _, v := range ProgramEnrollmentSortColumns {
-		out = append(out, v)
-	}
-	return out
-}()
+// allowedProgramEnrollmentColumns is the allowlist of the columns of
+// ProgramEnrollmentSortColumns
+var allowedProgramEnrollmentColumns = columnsOfRefs(ProgramEnrollmentSortColumns)
 
 // ProgramCampaignInfo is one hidden campaign of a program
 type ProgramCampaignInfo struct {
@@ -333,9 +329,9 @@ func (r *Program) GetEnrollmentGroups(ctx context.Context, programID *uuid.UUID)
 }
 
 // EachSentRowAfter calls fn with every sent message of a program sent after
-// the given stored sent time, see LatestSentAt. The rows are found through the
-// sent_at index, so only the newer rows are read. The row passed to fn is
-// reused, fn must copy what it keeps.
+// the given stored sent time, see LatestSentAt and sentAfter. The rows are
+// found through the sent_at index, so only the newer rows are read. The row
+// passed to fn is reused, fn must copy what it keeps.
 func (r *Program) EachSentRowAfter(
 	ctx context.Context,
 	programID *uuid.UUID,
@@ -343,7 +339,7 @@ func (r *Program) EachSentRowAfter(
 	fn func(*ProgramSendRow) error,
 ) error {
 	rows, err := selectSentRow(r.DB.WithContext(ctx).Model(&database.CampaignRecipient{})).
-		Where(clause.Gt{Column: clause.Column{Name: "sent_at"}, Value: sentAt}).
+		Where(sentAfter(sentAt)).
 		Where(r.inProgramCampaigns(programID, false)).
 		Rows()
 	if err != nil {
@@ -984,7 +980,7 @@ func (m *eventMarkReader) read(ctx context.Context, db *gorm.DB) (int64, error) 
 // dbengine.EventInsertLockKey exclusive in a short transaction of its own, as
 // the mark read does, and lets it go at once. The wait is bounded by
 // eventMarkLockTimeoutSQL; a wait that runs out of time returns nil, the
-// late event sweep (Campaign.RescrubLateEvents) then writes what is left.
+// late event sweep (service Campaign.HandleLateEvents) then writes what is left.
 // sqlite has one writer, nothing is in flight and nothing runs. It must not
 // be called on a db bound to a transaction.
 func waitForEventInserts(ctx context.Context, db *gorm.DB) error {
@@ -1068,16 +1064,26 @@ func (r *Program) LatestSentAt(ctx context.Context) (string, error) {
 	return latest.String, nil
 }
 
+// sentAfter is the condition for the sends sent after the stored sent time.
+// An empty time, LatestSentAt when nothing was sent, sets no lower bound:
+// every sent row. Postgres can not compare a time with an empty text.
+func sentAfter(sentAt string) clause.Expression {
+	if sentAt == "" {
+		return clause.Neq{Column: clause.Column{Name: "sent_at"}, Value: nil}
+	}
+	return clause.Gt{Column: clause.Column{Name: "sent_at"}, Value: sentAt}
+}
+
 // HasProgramSendsAfter reports whether a send of a program was sent after the
-// given stored sent time, see LatestSentAt. Only the rows sent after it are
-// read, through the sent_at index, so the check stays cheap however many
-// sends the program has.
+// given stored sent time, see LatestSentAt and sentAfter. Only the rows sent
+// after it are read, through the sent_at index, so the check stays cheap
+// however many sends the program has.
 func (r *Program) HasProgramSendsAfter(ctx context.Context, programID *uuid.UUID, sentAt string) (bool, error) {
 	var found []int
 	err := r.DB.WithContext(ctx).
 		Model(&database.CampaignRecipient{}).
 		Select("1").
-		Where(clause.Gt{Column: clause.Column{Name: "sent_at"}, Value: sentAt}).
+		Where(sentAfter(sentAt)).
 		Where(r.inProgramCampaigns(programID, false)).
 		Limit(1).
 		Scan(&found).Error

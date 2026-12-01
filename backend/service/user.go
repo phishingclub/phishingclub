@@ -949,28 +949,6 @@ func (u *User) AuthenticateUsernameWithPassword(
 	return user, nil
 }
 
-// CheckPassword checks if a password is correct
-func (u *User) CheckPassword(
-	ctx context.Context,
-	username *vo.Username,
-	password *vo.ReasonableLengthPassword,
-) (bool, error) {
-	passwordHash, err := u.UserRepository.GetPasswordHashByUsername(
-		ctx,
-		username,
-	)
-	if err != nil {
-		u.Logger.Errorw("failed to check password - failed to get password hash", "error", err)
-		return false, errs.Wrap(err)
-	}
-	verified, err := u.PasswordVerifier.Verify(password.String(), passwordHash)
-	if err != nil {
-		u.Logger.Errorw("failed to check password - failed to verify hash", "error", err)
-		return false, errs.Wrap(err)
-	}
-	return verified, nil
-}
-
 // ChangePassword changes a user's password
 func (u *User) ChangePassword(
 	ctx context.Context,
@@ -1029,7 +1007,8 @@ func (u *User) ChangePassword(
 		return errs.Wrap(gorm.ErrRecordNotFound)
 	}
 	// every other session of the user ends, so a session taken with the old
-	// password does not stay. The session of this request stays.
+	// password does not stay. The session of this request is kept here, the
+	// controller ends it after the change.
 	if u.SessionRepository != nil {
 		expired, err := u.SessionRepository.ExpireAllByUserID(ctx, &userID, session.ID)
 		if err != nil {

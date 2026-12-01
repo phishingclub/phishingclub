@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/oapi-codegen/nullable"
@@ -62,8 +61,8 @@ func TestAllowDenyAllowColumnsExist(t *testing.T) {
 	}
 
 	for _, col := range allowDenyAllowColumns {
-		// the allowlist holds `table`.`column`; a request sends the bare column.
-		bare := strings.Trim(col[strings.LastIndex(col, ".")+1:], "`")
+		// a request sends the bare column
+		bare := col.Name
 		if _, err := r.GetAll(context.Background(), nil, &AllowDenyOption{QueryArgs: &vo.QueryArgs{OrderBy: bare, Search: "x"}}); err != nil {
 			t.Fatalf("order by %s: %v", bare, err)
 		}

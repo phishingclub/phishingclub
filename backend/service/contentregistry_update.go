@@ -93,12 +93,14 @@ func (d declaredNames) has(resourceType, name string) bool {
 }
 
 // declaredKey is the name a declaration is looked up by; domain names compare
-// in lower case, the form the installer stores them in.
+// in lower case, the form the installer stores them in. Every other name is
+// cleaned with declName, so an add and a lookup match whether the caller holds
+// the raw name or the cleaned one.
 func declaredKey(resourceType, name string) string {
 	if resourceType == "domain" {
 		return installDomainName(name)
 	}
-	return strings.TrimSpace(name)
+	return declName(name)
 }
 
 // reconcileItem is one resource the new package version declares, for a type the
@@ -916,7 +918,7 @@ func (s *ContentRegistry) oauthPicksForUpdate(
 	for _, doc := range docs {
 		for _, as := range doc.dy.APISenders {
 			v, ok := singleToken(as.OAuthProvider)
-			if ok && !s.apiSenderInstalled(ctx, resources, strings.TrimSpace(as.Name)) {
+			if ok && !s.apiSenderInstalled(ctx, resources, declName(as.Name)) {
 				fresh[v] = true
 			}
 		}
@@ -1041,7 +1043,7 @@ func trackedResource(
 	resources []*database.InstalledResource, resourceType, name string,
 ) *database.InstalledResource {
 	for _, r := range resources {
-		if r.ResourceType == resourceType && r.ResourceID != nil && strings.TrimSpace(r.SourceName) == name {
+		if r.ResourceType == resourceType && r.ResourceID != nil && strings.TrimSpace(r.SourceName) == declName(name) {
 			return r
 		}
 	}
@@ -1899,7 +1901,7 @@ func (s *ContentRegistry) applyUpdate(
 	}
 	for _, doc := range docs {
 		for _, rt := range doc.dy.ReportTemplates {
-			name := strings.TrimSpace(rt.Name)
+			name := declName(rt.Name)
 			if _, ok := pkg.Files[doc.prefix+rt.File]; !ok {
 				continue
 			}
@@ -2008,7 +2010,7 @@ func (s *ContentRegistry) applyUpdate(
 			}
 			for _, at := range e.Attachments {
 				if _, ok := pkg.Files[doc.prefix+at.File]; ok {
-					newAtts = append(newAtts, attachmentDecl{name: strings.TrimSpace(at.Name), fileName: at.File})
+					newAtts = append(newAtts, attachmentDecl{name: declName(at.Name), fileName: at.File})
 				}
 			}
 		}

@@ -30,19 +30,18 @@ import (
 func newPauseResumeService(t *testing.T) (*Campaign, *gorm.DB) {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "pauseresume.db")
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignRecipient{},
+			&database.Recipient{},
+			&database.CampaignEvent{},
+			&database.Event{},
+		),
+	}})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignRecipient{},
-		&database.Recipient{},
-		&database.CampaignEvent{},
-		&database.Event{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	pausedID := uuid.New()
 	resumedID := uuid.New()

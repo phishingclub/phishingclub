@@ -14,6 +14,7 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/testdb"
 )
 
 // fakeSMTP is an SMTP server on the loopback that takes every message and
@@ -112,10 +113,7 @@ type languageSendFixture struct {
 
 func newLanguageSendFixture(t *testing.T) *languageSendFixture {
 	t.Helper()
-	p := newProgramSenderTest(t)
-	if err := p.db.AutoMigrate(&database.SMTPHeader{}, &database.EmailAttachment{}, &database.Attachment{}); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	p := newProgramSenderTest(t, testdb.AutoMigrate(&database.SMTPHeader{}, &database.EmailAttachment{}, &database.Attachment{}))
 	for _, event := range []string{
 		data.EVENT_CAMPAIGN_RECIPIENT_MESSAGE_SENT,
 		data.EVENT_CAMPAIGN_RECIPIENT_MESSAGE_FAILED,

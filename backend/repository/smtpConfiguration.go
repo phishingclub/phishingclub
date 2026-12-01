@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
@@ -83,10 +82,7 @@ func (r *SMTPConfiguration) GetByID(
 
 	res := db.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.SMTP_CONFIGURATION_TABLE),
-			),
+			"? = ?", idCol(database.SMTP_CONFIGURATION_TABLE),
 			id.String(),
 		).
 		First(&dbSMTP)

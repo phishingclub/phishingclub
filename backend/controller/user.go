@@ -19,17 +19,17 @@ import (
 )
 
 var SessionColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.SESSION_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.SESSION_TABLE, "updated_at"),
-	"ip_address": repository.TableColumn(database.SESSION_TABLE, "ip_address"),
+	"created_at": repository.ColumnRef(database.SESSION_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.SESSION_TABLE, "updated_at"),
+	"ip_address": repository.ColumnRef(database.SESSION_TABLE, "ip_address"),
 }
 
 var UserColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.USER_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.USER_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.USER_TABLE, "name"),
-	"username":   repository.TableColumn(database.USER_TABLE, "username"),
-	"email":      repository.TableColumn(database.USER_TABLE, "email"),
+	"created_at": repository.ColumnRef(database.USER_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.USER_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.USER_TABLE, "name"),
+	"username":   repository.ColumnRef(database.USER_TABLE, "username"),
+	"email":      repository.ColumnRef(database.USER_TABLE, "email"),
 }
 
 // UserLoginRequest is a request for login with username and password

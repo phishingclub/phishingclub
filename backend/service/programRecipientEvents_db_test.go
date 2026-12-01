@@ -148,7 +148,7 @@ func TestProgramEventsRecipientFilter(t *testing.T) {
 	annaCampaign := p.sentWithEvent(programID, stepID, anna, 0, now, data.EVENT_CAMPAIGN_RECIPIENT_PAGE_VISITED, now)
 	p.linkTemplate(annaCampaign, stepID)
 	p.sentWithEvent(programID, stepID, bob, 1, now, data.EVENT_CAMPAIGN_RECIPIENT_REPORTED, now)
-	q := &vo.QueryArgs{OrderBy: repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"), Limit: 10}
+	q := &vo.QueryArgs{OrderBy: repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"), Limit: 10}
 
 	all, err := p.svc.GetEvents(p.ctx, session, &programID, q, nil)
 	if err != nil {

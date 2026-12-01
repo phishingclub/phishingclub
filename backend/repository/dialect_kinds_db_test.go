@@ -1,12 +1,16 @@
 package repository
 
 import (
+	"maps"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/testdb"
+	"gorm.io/gorm/clause"
 )
 
 // TestSortColumnKinds checks the kind every allowlisted sort and search
@@ -81,12 +85,8 @@ func TestSortColumnKinds(t *testing.T) {
 		return v, ok
 	}
 	checked := 0
-	for list, tokens := range allowlists {
-		for _, token := range tokens {
-			column, ok := parseColumnToken(token)
-			if !ok {
-				t.Fatalf("%s: %q is no plain column", list, token)
-			}
+	for list, columns := range allowlists {
+		for _, column := range columns {
 			if column.Table == "" {
 				// computed, such as is_repeat_offender, sorted on its own path
 				continue
@@ -124,8 +124,8 @@ func TestSortColumnKinds(t *testing.T) {
 }
 
 // sortAndSearchAllowlists are the allowlists of the sort and search columns
-func sortAndSearchAllowlists() map[string][]string {
-	return map[string][]string{
+func sortAndSearchAllowlists() map[string][]clause.Column {
+	return map[string][]clause.Column{
 		"allowDeny":                 allowDenyAllowColumns,
 		"asset":                     assetAllowedColumns,
 		"apiSender":                 apiSenderAllowedColumns,
@@ -145,40 +145,39 @@ func sortAndSearchAllowlists() map[string][]string {
 		"recipientGroup":            RecipientGroupAllowedColumns,
 		"smtp":                      allowedSMTPConfigurationsSortBy,
 		"recipient":                 allowdRecipientColumns,
-		"recipientGetAll":           allowdGetAllColumns,
 		"recipientCampaignEvent":    allowdRecipientCampaignEventColumns,
 		"reportTemplate":            reportTemplateAllowedColumns,
 		"remoteBrowser":             remoteBrowserAllowedColumns,
 		"program":                   allowedProgramColumns,
-		"session":                   sessionAllowedColumns,
 		"user":                      userAllowedColumns,
 		"reportSendLog":             reportSendLogAllowedColumns,
 		"webhook":                   webhookAllowedColumns,
 		"userSession":               allowedSessionColumns,
 		"script":                    scriptAllowedColumns,
 		"programEnrollment":         allowedProgramEnrollmentColumns,
-		"programAudience":           allowedProgramAudienceColumns,
+		"programAudience":           slices.Collect(maps.Values(programAudienceSortColumns)),
 		"programSearch":             assignTableToColumns(database.PROGRAM_TABLE, append([]string{}, programSearchColumns...)),
-		"programPeopleRecipientRow": {TableColumn(recipientProgramAlias, "name")},
+		"programPeopleRecipientRow": {col(recipientProgramAlias, "name")},
 	}
 }
 
-// TestAllowlistTokensParse checks that every allowlisted sort and search
-// column is a plain column token on both engines: the sort and search terms
-// are built from the parsed column, a token that is not one is refused
-func TestAllowlistTokensParse(t *testing.T) {
-	lists := sortAndSearchAllowlists()
-	lists["controllerDefaults"] = []string{"name", "created_at", "updated_at"}
+// TestAllowlistColumnsPlain checks that every allowlisted sort and search
+// column is a plain column: a table and a name that are identifiers, no
+// alias and no raw text, so gorm writes it quoted
+func TestAllowlistColumnsPlain(t *testing.T) {
 	n := 0
-	for list, tokens := range lists {
-		for _, token := range tokens {
+	for list, columns := range sortAndSearchAllowlists() {
+		for _, column := range columns {
 			n++
-			if _, ok := parseColumnToken(token); !ok {
-				t.Errorf("%s: %q is no plain column", list, token)
+			if column.Raw || column.Alias != "" || !identifierPattern.MatchString(column.Name) ||
+				(column.Table != "" && !identifierPattern.MatchString(column.Table)) {
+				t.Errorf("%s: %#v is no plain column", list, column)
 			}
 		}
 	}
 	if n < 100 {
-		t.Fatalf("only %d tokens checked", n)
+		t.Fatalf("only %d columns checked", n)
 	}
 }
+
+var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)

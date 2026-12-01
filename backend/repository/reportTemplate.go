@@ -96,7 +96,7 @@ func (r *ReportTemplate) GetByID(
 	db := r.load(options, r.DB)
 	var row database.ReportTemplate
 	res := db.
-		Where(TableColumnID(database.REPORT_TEMPLATE_TABLE)+" = ?", id).
+		Where("? = ?", idCol(database.REPORT_TEMPLATE_TABLE), id).
 		First(&row)
 	if res.Error != nil {
 		return nil, res.Error
@@ -166,7 +166,7 @@ func (r *ReportTemplate) UpdateByID(
 	AddUpdatedAt(row)
 	res := r.DB.
 		Model(&database.ReportTemplate{}).
-		Where(TableColumnID(database.REPORT_TEMPLATE_TABLE)+" = ?", id).
+		Where("? = ?", idCol(database.REPORT_TEMPLATE_TABLE), id).
 		Updates(row)
 	if res.Error != nil {
 		return res.Error

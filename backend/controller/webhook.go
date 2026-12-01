@@ -13,9 +13,9 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var WebhookColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.WEBHOOK_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.WEBHOOK_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.WEBHOOK_TABLE, "name"),
+	"created_at": repository.ColumnRef(database.WEBHOOK_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.WEBHOOK_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.WEBHOOK_TABLE, "name"),
 }
 
 // Webhook is a controller

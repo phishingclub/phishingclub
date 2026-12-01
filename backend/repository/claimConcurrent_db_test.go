@@ -20,11 +20,7 @@ import (
 // guard of the claim
 func newClaimTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db := newProgramTestDB(t)
-	if err := db.AutoMigrate(&database.Company{}); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	return db
+	return newProgramTestDB(t, testdb.AutoMigrate(&database.Company{}))
 }
 
 // addDueSends adds n sends of a new campaign of the company that are due

@@ -29,8 +29,15 @@ func TestInstallTwice(t *testing.T) {
 		t.Fatalf("first install: %v", err)
 	}
 	before := postgresIndexOIDs(t, db)
+	capture := &captureSQL{}
+	capture.register(t, db)
 	if err := initialInstallAndSeed(db, repos, log, false); err != nil {
 		t.Fatalf("second install: %v", err)
+	}
+	// varchar columns are text on postgres from the first install on, the
+	// second start changes no column type
+	if alters := alterTypes(capture.take()); testdb.IsPostgres() && len(alters) != 0 {
+		t.Errorf("the second install changed column types: %v", alters)
 	}
 	after := postgresIndexOIDs(t, db)
 	for name, oid := range before {
@@ -79,6 +86,36 @@ func TestInstallTwice(t *testing.T) {
 		again := postgresIndexOIDs(t, db)
 		if again[name] != rebuilt[name] {
 			t.Errorf("index %s was rebuilt a second time", name)
+		}
+
+		// an index of the recorded name on other keys or another table is
+		// not the index of the record, the next start makes the real one
+		for _, decoy := range []string{
+			`CREATE INDEX idx_campaign_recipients_lure_code ON campaign_recipients (campaign_id)`,
+			`CREATE TABLE pc_decoy (lure_code text)`,
+			`CREATE INDEX idx_campaign_recipients_lure_code ON pc_decoy (lure_code)`,
+		} {
+			if strings.HasPrefix(decoy, "CREATE INDEX") {
+				if err := db.Exec(`DROP INDEX idx_campaign_recipients_lure_code`).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.Exec(decoy).Error; err != nil {
+				t.Fatalf("%s: %v", decoy, err)
+			}
+			if !strings.HasPrefix(decoy, "CREATE INDEX") {
+				continue
+			}
+			if err := initialInstallAndSeed(db, repos, log, false); err != nil {
+				t.Fatalf("install after a decoy index: %v", err)
+			}
+			var definition string
+			if err := db.Raw(`SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_campaign_recipients_lure_code'`).Scan(&definition).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(definition, "UNIQUE INDEX") || !strings.Contains(definition, "campaign_recipients USING btree (lure_code)") {
+				t.Errorf("after the decoy %q the index is %q", decoy, definition)
+			}
 		}
 	}
 }

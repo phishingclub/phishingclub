@@ -770,6 +770,14 @@ func (s *ReportInbox) poll(ctx context.Context, inbox *model.ReportInbox) {
 	if err != nil || !current.Enabled || current.ConfigVersion != inbox.ConfigVersion {
 		return
 	}
+	// PollDue lists the due inboxes before it takes a slot. A poll of this inbox
+	// that ended in between saved its next poll time, so the listed row is old.
+	// The row read here comes after that save, it decides if the inbox is still
+	// due and is the state this poll reads from and writes over.
+	if current.NextPollAt != nil && current.NextPollAt.After(start) {
+		return
+	}
+	*inbox = *current
 	out, err := s.readMailbox(ctx, inbox)
 	if err != nil && errors.Is(err, context.Canceled) {
 		// the server is shutting down. The poll state is left as it was, so the

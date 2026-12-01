@@ -13,10 +13,10 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var ProxyColumnsMap = map[string]string{
-	"created_at":    repository.TableColumn(database.PROXY_TABLE, "created_at"),
-	"updated_at":    repository.TableColumn(database.PROXY_TABLE, "updated_at"),
-	"name":          repository.TableColumn(database.PROXY_TABLE, "name"),
-	"target_domain": repository.TableColumn(database.PROXY_TABLE, "target_domain"),
+	"created_at":    repository.ColumnRef(database.PROXY_TABLE, "created_at"),
+	"updated_at":    repository.ColumnRef(database.PROXY_TABLE, "updated_at"),
+	"name":          repository.ColumnRef(database.PROXY_TABLE, "name"),
+	"target_domain": repository.ColumnRef(database.PROXY_TABLE, "target_domain"),
 }
 
 // Proxy is a proxy controller

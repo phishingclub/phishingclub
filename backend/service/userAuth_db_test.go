@@ -2,22 +2,18 @@ package service
 
 import (
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/password"
-	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
 	"github.com/pquerna/otp/totp"
-	"go.uber.org/zap"
 )
 
 // loginTestSecret is the TOTP secret of the fixture user
@@ -254,94 +250,4 @@ func mustPassword(t *testing.T, s string) *vo.ReasonableLengthPassword {
 		t.Fatalf("password: %v", err)
 	}
 	return p
-}
-
-// TestHandleLateEvents runs the late event sweep over an anonymized campaign
-// with an event that still names a person: the event is moved off the person,
-// the proxy sessions of the campaign end, one audit event is written, and a
-// run within lateEventsEvery does nothing
-func TestHandleLateEvents(t *testing.T) {
-	f := newCloseReportSkipFixture(t)
-	if err := f.db.AutoMigrate(&database.CampaignRecipient{}); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	sessions := NewProxySessionManager(f.svc.Common)
-	f.svc.ProxySessionManager = sessions
-	campaignID := f.campaign(false)
-	if err := f.svc.CampaignRepository.AddAnonymizedAt(f.ctx, &campaignID); err != nil {
-		t.Fatalf("anonymize: %v", err)
-	}
-	recipientID, eventID := uuid.New(), uuid.New()
-	now := utils.NowRFC3339UTC()
-	if err := f.db.Model(&database.CampaignEvent{}).Create(map[string]any{
-		"id": uuid.New().String(), "created_at": now, "updated_at": now,
-		"campaign_id": campaignID.String(), "event_id": eventID.String(),
-		"recipient_id": recipientID.String(), "ip_address": "198.51.100.9", "data": "secret", "metadata": "",
-	}).Error; err != nil {
-		t.Fatalf("event: %v", err)
-	}
-	sessions.StoreSession("s1", &ProxySession{ID: "s1", CampaignID: &campaignID, RecipientID: &recipientID})
-	system, err := model.NewSystemSession()
-	if err != nil {
-		t.Fatalf("system session: %v", err)
-	}
-	if err := f.svc.HandleLateEvents(f.ctx, system); err != nil {
-		t.Fatalf("sweep: %v", err)
-	}
-	var left int64
-	if err := f.db.Model(&database.CampaignEvent{}).
-		Where("campaign_id = ? AND (recipient_id IS NOT NULL OR ip_address IS NOT NULL)", campaignID).
-		Count(&left).Error; err != nil {
-		t.Fatalf("count: %v", err)
-	}
-	if left != 0 {
-		t.Fatalf("%d events still identify the person", left)
-	}
-	if _, ok := sessions.GetSession("s1"); ok {
-		t.Fatal("the proxy session of the anonymized campaign stayed")
-	}
-	if n := strings.Count(f.audit.String(), "Campaign.HandleLateEvents"); n != 1 {
-		t.Fatalf("sweep audit events %d, want 1", n)
-	}
-	// a second run right after is skipped
-	if err := f.db.Model(&database.CampaignEvent{}).Where("campaign_id = ?", campaignID).
-		Update("recipient_id", recipientID.String()).Error; err != nil {
-		t.Fatalf("relink: %v", err)
-	}
-	if err := f.svc.HandleLateEvents(f.ctx, system); err != nil {
-		t.Fatalf("second sweep: %v", err)
-	}
-	if err := f.db.Model(&database.CampaignEvent{}).
-		Where("campaign_id = ? AND recipient_id IS NOT NULL", campaignID).Count(&left).Error; err != nil {
-		t.Fatalf("count: %v", err)
-	}
-	if left != 1 {
-		t.Fatal("a sweep ran again within its interval")
-	}
-}
-
-// TestProxySessionClears ends the sessions of one campaign and of one person
-// and keeps the others
-func TestProxySessionClears(t *testing.T) {
-	m := NewProxySessionManager(Common{Logger: zap.NewNop().Sugar()})
-	c1, c2, r1, r2 := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	m.StoreSession("a", &ProxySession{ID: "a", CampaignID: &c1, RecipientID: &r1})
-	m.StoreSession("b", &ProxySession{ID: "b", CampaignID: &c2, RecipientID: &r1})
-	m.StoreSession("c", &ProxySession{ID: "c", CampaignID: &c2, RecipientID: &r2})
-	if n := m.ClearSessionsForCampaign(c1); n != 1 {
-		t.Fatalf("campaign clear %d, want 1", n)
-	}
-	if n := m.ClearSessionsForRecipient(r1); n != 1 {
-		t.Fatalf("recipient clear %d, want 1", n)
-	}
-	if _, ok := m.GetSession("c"); !ok {
-		t.Fatal("an unrelated session ended")
-	}
-	ids := m.SessionCampaignIDs()
-	if _, ok := ids[c2]; !ok || len(ids) != 1 {
-		t.Fatalf("session campaigns %v", ids)
-	}
-	if n := m.ClearSessionsForCampaigns(ids); n != 1 {
-		t.Fatalf("campaigns clear %d, want 1", n)
-	}
 }

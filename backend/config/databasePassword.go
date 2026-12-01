@@ -125,7 +125,14 @@ func readDatabasePasswordFile(path string) (string, error) {
 		return "", fmt.Errorf("%w: %s can not be read", ErrDatabasePasswordFile, path)
 	}
 	defer f.Close()
-	content, err := io.ReadAll(io.LimitReader(f, maxPasswordFileSize+1))
+	return ReadDatabasePassword(f, path)
+}
+
+// ReadDatabasePassword returns the password in r, the content of the
+// password file at path: the whole content without the line breaks at its
+// end. An empty file is refused. The path is only used in errors.
+func ReadDatabasePassword(r io.Reader, path string) (string, error) {
+	content, err := io.ReadAll(io.LimitReader(r, maxPasswordFileSize+1))
 	if err != nil {
 		return "", fmt.Errorf("%w: %s can not be read", ErrDatabasePasswordFile, path)
 	}

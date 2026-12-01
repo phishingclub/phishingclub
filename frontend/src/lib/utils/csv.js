@@ -1,11 +1,44 @@
 import papaparse from 'papaparse';
 
 /**
+ * Find the first line of a file that is not UTF-8 or holds a NUL byte. The
+ * server refuses such a file on PostgreSQL, so it is sent along with the
+ * import.
+ * @param {File} file
+ * @returns {Promise<number|null>} the line, counted from 1, or null when every line is UTF-8
+ **/
+export const firstNotUTF8Line = async (file) => {
+	const bytes = new Uint8Array(await file.arrayBuffer());
+	const decoder = new TextDecoder('utf-8', { fatal: true });
+	let line = 1;
+	let start = 0;
+	for (let i = 0; i <= bytes.length; i++) {
+		// a newline byte is never part of a longer UTF-8 character
+		if (i < bytes.length && bytes[i] !== 0x0a) {
+			continue;
+		}
+		const part = bytes.subarray(start, i);
+		if (part.includes(0)) {
+			return line;
+		}
+		try {
+			decoder.decode(part);
+		} catch {
+			return line;
+		}
+		line++;
+		start = i + 1;
+	}
+	return null;
+};
+
+/**
  * Parse CSV file to recipients
  * @param {File} file - CSV file
- * @returns {Promise<{recipients: Array<*>, skipped: Array<{line: number, reason: string, row: object}>}>}
+ * @returns {Promise<{recipients: Array<*>, skipped: Array<{line: number, reason: string, row: object}>, notUTF8Line: number|null}>}
  **/
 export const parseCSVToRecipients = async (file) => {
+	const notUTF8Line = await firstNotUTF8Line(file);
 	const p = new Promise((resolve, reject) => {
 		const recipients = {};
 		const skipped = [];
@@ -76,7 +109,7 @@ export const parseCSVToRecipients = async (file) => {
 					return recipient;
 				});
 
-				resolve({ recipients: recipientsList, skipped });
+				resolve({ recipients: recipientsList, skipped, notUTF8Line });
 			}
 		});
 	});

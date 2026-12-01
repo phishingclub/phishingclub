@@ -17,13 +17,13 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var EmailOrderByMap = map[string]string{
-	"created_at":     repository.TableColumn(database.EMAIL_TABLE, "created_at"),
-	"updated_at":     repository.TableColumn(database.EMAIL_TABLE, "updated_at"),
-	"name":           repository.TableColumn(database.EMAIL_TABLE, "name"),
-	"mail_from":      repository.TableColumn(database.EMAIL_TABLE, "mail_from"),
-	"from":           repository.TableColumn(database.EMAIL_TABLE, "from"),
-	"subject":        repository.TableColumn(database.EMAIL_TABLE, "subject"),
-	"tracking_pixel": repository.TableColumn(database.EMAIL_TABLE, "add_tracking_pixel"),
+	"created_at":     repository.ColumnRef(database.EMAIL_TABLE, "created_at"),
+	"updated_at":     repository.ColumnRef(database.EMAIL_TABLE, "updated_at"),
+	"name":           repository.ColumnRef(database.EMAIL_TABLE, "name"),
+	"mail_from":      repository.ColumnRef(database.EMAIL_TABLE, "mail_from"),
+	"from":           repository.ColumnRef(database.EMAIL_TABLE, "from"),
+	"subject":        repository.ColumnRef(database.EMAIL_TABLE, "subject"),
+	"tracking_pixel": repository.ColumnRef(database.EMAIL_TABLE, "add_tracking_pixel"),
 }
 
 // AddAttachmentsToEmailRequest is a request to add attachments to a message

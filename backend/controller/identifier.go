@@ -12,7 +12,7 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var IdentifierColumnsMap = map[string]string{
-	"name": repository.TableColumn(database.IDENTIFIER_TABLE, "name"),
+	"name": repository.ColumnRef(database.IDENTIFIER_TABLE, "name"),
 }
 
 type Identifier struct {

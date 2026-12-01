@@ -167,3 +167,81 @@ func TestStopOnInstanceLockLoss(t *testing.T) {
 		t.Fatalf("reported %v, exit code %d", reported, code)
 	}
 }
+
+// TestInstanceLockIdleTimeout checks the idle timeout of the lock session:
+// a watched lock stays held past it, a lock nobody checks is ended by
+// postgres and freed for a new instance, and the check intervals of the
+// server and the copy are far below it
+func TestInstanceLockIdleTimeout(t *testing.T) {
+	if InstanceLockCheckInterval*4 > InstanceLockIdleTimeout {
+		t.Fatalf("check interval %s is too close to the idle timeout %s", InstanceLockCheckInterval, InstanceLockIdleTimeout)
+	}
+	if !testdb.IsPostgres() {
+		return
+	}
+	db, err := testdb.Open(t, filepath.Join(t.TempDir(), "lock.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	ctx := context.Background()
+	const idle = time.Second
+
+	t.Run("the timeout is set on the session", func(t *testing.T) {
+		lock, err := AcquireInstanceLock(db)
+		if err != nil {
+			t.Fatalf("lock: %v", err)
+		}
+		defer func() { _ = lock.Release() }()
+		var ms string
+		lock.mu.Lock()
+		err = lock.conn.QueryRowContext(ctx, "SELECT setting FROM pg_settings WHERE name = 'idle_session_timeout'").Scan(&ms)
+		lock.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "120000"; ms != want {
+			t.Fatalf("idle_session_timeout %s ms, want %s", ms, want)
+		}
+	})
+
+	t.Run("watched lock survives", func(t *testing.T) {
+		lock, err := acquireInstanceLock(db, idle)
+		if err != nil {
+			t.Fatalf("lock: %v", err)
+		}
+		defer func() { _ = lock.Release() }()
+		lost := make(chan error, 1)
+		lock.Watch(200*time.Millisecond, func(err error) { lost <- err })
+		select {
+		case err := <-lost:
+			t.Fatalf("lost a watched lock: %v", err)
+		case <-time.After(3 * idle):
+		}
+		if err := lock.Held(ctx); err != nil {
+			t.Fatalf("watched lock not held: %v", err)
+		}
+		if _, err := AcquireInstanceLock(db); !errors.Is(err, ErrOtherInstanceRunning) {
+			t.Fatalf("second lock next to a watched one: want ErrOtherInstanceRunning, got %v", err)
+		}
+	})
+
+	t.Run("lock nobody checks is freed", func(t *testing.T) {
+		lock, err := acquireInstanceLock(db, idle)
+		if err != nil {
+			t.Fatalf("lock: %v", err)
+		}
+		time.Sleep(3 * idle)
+		if err := lock.Held(ctx); err == nil {
+			t.Fatalf("the idle lock session was not ended")
+		}
+		// taken before the old lock is released, postgres freed it
+		next, err := AcquireInstanceLock(db)
+		_ = lock.Release()
+		if err != nil {
+			t.Fatalf("lock after the idle session ended: %v", err)
+		}
+		if err := next.Release(); err != nil {
+			t.Fatalf("release: %v", err)
+		}
+	})
+}

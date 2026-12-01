@@ -407,12 +407,29 @@ func (im *Import) importFromBytes(
 			})
 			continue
 		}
+		// postgres can not store text that is not UTF-8, see importTextErr
+		if err := importTextErr(dataYamlFile.Name, string(dataYamlContent)); err != nil {
+			summary.Errors = append(summary.Errors, ImportError{
+				Type:    "data.yaml",
+				Name:    dataYamlFile.Name,
+				Message: err.Error(),
+			})
+			continue
+		}
 		var dataYaml DataYAML
 		if err := yaml.Unmarshal(dataYamlContent, &dataYaml); err != nil {
 			summary.Errors = append(summary.Errors, ImportError{
 				Type:    "data.yaml",
 				Name:    dataYamlFile.Name,
 				Message: fmt.Sprintf("failed to parse data.yaml in %s: %v", folder, err),
+			})
+			continue
+		}
+		if err := importValuesErr(dataYamlFile.Name, &dataYaml); err != nil {
+			summary.Errors = append(summary.Errors, ImportError{
+				Type:    "data.yaml",
+				Name:    dataYamlFile.Name,
+				Message: err.Error(),
 			})
 			continue
 		}
@@ -525,6 +542,15 @@ func (im *Import) importFromBytes(
 					Type:    "page",
 					Name:    page.Name,
 					Message: fmt.Sprintf("failed to read page file: %v", err),
+				})
+				continue
+			}
+			if err := importTextErr(pageFile.Name, string(content)); err != nil {
+				summary.PagesErrors++
+				summary.PagesErrorsList = append(summary.PagesErrorsList, ImportError{
+					Type:    "page",
+					Name:    page.Name,
+					Message: err.Error(),
 				})
 				continue
 			}
@@ -661,6 +687,15 @@ func (im *Import) importFromBytes(
 					Type:    "email",
 					Name:    email.Name,
 					Message: fmt.Sprintf("failed to read email file: %v", err),
+				})
+				continue
+			}
+			if err := importTextErr(emailFile.Name, string(content)); err != nil {
+				summary.EmailsErrors++
+				summary.EmailsErrorsList = append(summary.EmailsErrorsList, ImportError{
+					Type:    "email",
+					Name:    email.Name,
+					Message: err.Error(),
 				})
 				continue
 			}

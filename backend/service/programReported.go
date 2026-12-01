@@ -58,6 +58,7 @@ func (s *Program) ProcessReportedCSV(
 	rows []ReportedCSVRow,
 	emailColumn int,
 	dateColumn int,
+	notUTF8 []ImportTextIssue,
 ) (_ *ReportedCSVResult, err error) {
 	// the cached results may no longer hold
 	defer s.invalidateResults(id)
@@ -67,6 +68,10 @@ func (s *Program) ProcessReportedCSV(
 	program, err := s.authorizedProgram(ctx, session, id, ae, nil)
 	if err != nil {
 		return nil, err
+	}
+	// on postgres a file that is not UTF-8 is refused, see importTextIssuesErr
+	if err := importTextIssuesErr(notUTF8); err != nil {
+		return nil, errs.NewValidationError(err)
 	}
 	// the import holds the anonymize claim of the program, so an anonymize
 	// can not begin while it writes events that name people. The claim is

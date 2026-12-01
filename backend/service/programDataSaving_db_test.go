@@ -177,7 +177,7 @@ func TestProgramEventsSubmittedData(t *testing.T) {
 			t.Fatalf("submit: %v", err)
 		}
 		view, err := p.svc.GetEvents(p.ctx, session, &programID, &vo.QueryArgs{
-			OrderBy: repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"),
+			OrderBy: repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"),
 			Limit:   10,
 		}, nil)
 		if err != nil {

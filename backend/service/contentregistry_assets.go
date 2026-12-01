@@ -405,7 +405,7 @@ func installAttachmentDecls(pkgs []*registry.VerifiedPackage) []attachmentDecl {
 		for _, doc := range docs {
 			add := func(at installAttachmentYAML) {
 				if _, ok := pkg.Files[doc.prefix+at.File]; ok {
-					out = append(out, attachmentDecl{name: strings.TrimSpace(at.Name), fileName: at.File})
+					out = append(out, attachmentDecl{name: declName(at.Name), fileName: at.File})
 				}
 			}
 			for _, e := range doc.dy.Emails {
@@ -526,7 +526,7 @@ func (s *ContentRegistry) attachEmailAttachments(
 			result.Skipped = append(result.Skipped, "attachment "+at.Name+": file missing")
 			continue
 		}
-		if r, isTracked := tracked[strings.TrimSpace(at.Name)]; isTracked {
+		if r, isTracked := tracked[declName(at.Name)]; isTracked {
 			if err := s.EmailRepository.AddAttachment(ctx, emailID, r.ResourceID, at.Inline); err != nil {
 				return errs.Wrap(err)
 			}
@@ -550,7 +550,7 @@ func (s *ContentRegistry) attachEmailAttachments(
 		if err := s.EmailRepository.AddAttachment(ctx, emailID, atID, at.Inline); err != nil {
 			return errs.Wrap(err)
 		}
-		tracked[strings.TrimSpace(at.Name)] = &database.InstalledResource{
+		tracked[declName(at.Name)] = &database.InstalledResource{
 			ResourceType: "attachment", ResourceID: atID, SourceName: at.Name,
 		}
 		result.Others = append(result.Others, "attachment "+at.Name)

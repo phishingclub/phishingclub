@@ -733,18 +733,10 @@ func (r *Program) groupMemberQuery(
 
 // programAudienceSortColumns maps the people table sort columns that apply
 // to people not yet enrolled onto the recipients table
-var programAudienceSortColumns = map[string]string{
-	ProgramEnrollmentSortColumns["email"]: TableColumn(database.RECIPIENT_TABLE, "email"),
-	ProgramEnrollmentSortColumns["name"]:  TableColumn(database.RECIPIENT_TABLE, "first_name"),
+var programAudienceSortColumns = map[string]clause.Column{
+	ProgramEnrollmentSortColumns["email"]: col(database.RECIPIENT_TABLE, "email"),
+	ProgramEnrollmentSortColumns["name"]:  col(database.RECIPIENT_TABLE, "first_name"),
 }
-
-var allowedProgramAudienceColumns = func() []string {
-	out := make([]string, 0, len(programAudienceSortColumns))
-	for _, v := range programAudienceSortColumns {
-		out = append(out, v)
-	}
-	return out
-}()
 
 // GetAudiencePage returns the people a program would enroll if it started
 // now: the members of its groups by the rules of GetGroupMemberIDs, each person
@@ -798,11 +790,7 @@ func (r *Program) GetAudiencePage(
 	db := base()
 	if q != nil {
 		if column, ok := programAudienceSortColumns[q.OrderBy]; ok {
-			var err error
-			db, err = WithOrderBy(db, column, q.Desc, allowedProgramAudienceColumns...)
-			if err != nil {
-				return nil, 0, errs.NewValidationError(err)
-			}
+			db = db.Clauses(orderByTerm(column, q.Desc))
 		}
 		db = withOffsetLimit(db, q.Offset, q.Limit)
 	}

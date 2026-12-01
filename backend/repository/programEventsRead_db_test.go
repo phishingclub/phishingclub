@@ -108,7 +108,7 @@ func TestProgramEventsExportMatchesEventRead(t *testing.T) {
 func exportMatchesEventRead(t *testing.T, ctx context.Context, r *Campaign, programID *uuid.UUID, desc bool) {
 	t.Helper()
 	read, err := r.GetEventsByProgramID(ctx, programID, &CampaignEventOption{
-		QueryArgs: &vo.QueryArgs{OrderBy: TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: desc},
+		QueryArgs: &vo.QueryArgs{OrderBy: ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: desc},
 		WithUser:  true,
 	})
 	if err != nil {
@@ -179,7 +179,7 @@ func TestProgramEventsBothPlans(t *testing.T) {
 		for offset := 0; ; offset += 5 {
 			options := &CampaignEventOption{
 				QueryArgs: &vo.QueryArgs{
-					OrderBy: TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"),
+					OrderBy: ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"),
 					Desc:    desc, Limit: 5, Offset: offset,
 				},
 				WithUser:     true,

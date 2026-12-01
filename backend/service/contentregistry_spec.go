@@ -271,7 +271,7 @@ func (sp *entitySpec[T]) items(
 				// install never created it, so there is nothing to reconcile.
 				continue
 			}
-			name := strings.TrimSpace(d.name)
+			name := declName(d.name)
 			fingerprint := sp.fingerprint
 			if d.fingerprint != nil {
 				fingerprint = d.fingerprint

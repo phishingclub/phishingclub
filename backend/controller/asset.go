@@ -31,11 +31,11 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var AssetsColumnsMap = map[string]string{
-	"created_at":  repository.TableColumn(database.ASSET_TABLE, "created_at"),
-	"updated_at":  repository.TableColumn(database.ASSET_TABLE, "updated_at"),
-	"name":        repository.TableColumn(database.ASSET_TABLE, "name"),
-	"description": repository.TableColumn(database.ASSET_TABLE, "description"),
-	"path":        repository.TableColumn(database.ASSET_TABLE, "path"),
+	"created_at":  repository.ColumnRef(database.ASSET_TABLE, "created_at"),
+	"updated_at":  repository.ColumnRef(database.ASSET_TABLE, "updated_at"),
+	"name":        repository.ColumnRef(database.ASSET_TABLE, "name"),
+	"description": repository.ColumnRef(database.ASSET_TABLE, "description"),
+	"path":        repository.ColumnRef(database.ASSET_TABLE, "path"),
 }
 
 // Asset is an static Asset controller

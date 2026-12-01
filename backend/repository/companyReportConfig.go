@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -57,10 +56,7 @@ func (r *CompanyReportConfig) GetByCompanyID(
 		db = whereCompanyIsNull(db, database.COMPANY_REPORT_CONFIG_TABLE)
 	} else {
 		db = db.Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.COMPANY_REPORT_CONFIG_TABLE, "company_id"),
-			),
+			"? = ?", col(database.COMPANY_REPORT_CONFIG_TABLE, "company_id"),
 			companyID.String(),
 		)
 	}
@@ -80,10 +76,7 @@ func (r *CompanyReportConfig) GetByID(
 	var row database.CompanyReportConfig
 	res := r.DB.
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.COMPANY_REPORT_CONFIG_TABLE),
-			),
+			"? = ?", idCol(database.COMPANY_REPORT_CONFIG_TABLE),
 			id.String(),
 		).
 		First(&row)
@@ -106,10 +99,7 @@ func (r *CompanyReportConfig) UpdateByID(
 	res := r.DB.
 		Model(&database.CompanyReportConfig{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.COMPANY_REPORT_CONFIG_TABLE),
-			),
+			"? = ?", idCol(database.COMPANY_REPORT_CONFIG_TABLE),
 			id.String(),
 		).
 		Updates(row)
@@ -134,10 +124,7 @@ func (r *CompanyReportConfig) UpdateLastSentAt(
 	res := r.DB.
 		Model(&database.CompanyReportConfig{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumnID(database.COMPANY_REPORT_CONFIG_TABLE),
-			),
+			"? = ?", idCol(database.COMPANY_REPORT_CONFIG_TABLE),
 			id.String(),
 		).
 		Updates(row)
@@ -159,10 +146,7 @@ func (r *CompanyReportConfig) DeleteByCompanyID(
 		db = whereCompanyIsNull(db, database.COMPANY_REPORT_CONFIG_TABLE)
 	} else {
 		db = db.Where(
-			fmt.Sprintf(
-				"%s = ?",
-				TableColumn(database.COMPANY_REPORT_CONFIG_TABLE, "company_id"),
-			),
+			"? = ?", col(database.COMPANY_REPORT_CONFIG_TABLE, "company_id"),
 			companyID.String(),
 		)
 	}

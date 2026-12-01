@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/phishingclub/phishingclub/database/dbengine"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -14,18 +13,14 @@ import (
 // Dialect holds every SQL construct that sqlite and postgres write
 // differently. The postgres SQL gives the results the sqlite SQL gives.
 //
-// Every SQL text a dialect returns is a constant or is made of identifiers
-// quoted by the gorm dialector of the connection. No input reaches it: the
-// identifiers are code constants or come from an allowlist.
+// Every SQL text a dialect returns is a constant. Columns and tables are
+// vars of the expression the text is used in, written quoted by gorm for
+// the engine of the statement. No input reaches the text.
 type Dialect interface {
 	// Name is the gorm dialector name, sqlite or postgres
 	Name() string
 	// IsPostgres is true for postgres
 	IsPostgres() bool
-	// Quote quotes a table or column name
-	Quote(name string) string
-	// QuoteColumn quotes table.column, or column alone when table is empty
-	QuoteColumn(table, column string) string
 	// notIndexedSQL keeps a column off its index. sqlite reads +column as a
 	// value, so the planner does not pick the index of the column. postgres
 	// has no unary plus for most types and plans by statistics, so the
@@ -83,65 +78,37 @@ type Dialect interface {
 	// order they were added: the sqlite rowid, the postgres seq column. table
 	// may be empty for a column without a table.
 	rowOrderColumn(table string) clause.Column
+	// pageTieBreak is the column a paged sort adds last, so rows with equal
+	// sort values come in one order on every page. sqlite reads them in the
+	// same order each time for the same query and adds none, postgres may
+	// read them in another order each time and adds the primary key.
+	pageTieBreak(table string) (clause.Column, bool)
 }
 
-// dialectOf returns the dialect of a connection
+// dialectOf returns the dialect of a connection, picked by the name of its
+// gorm dialector
 func dialectOf(db *gorm.DB) Dialect {
-	if db == nil || db.Dialector == nil {
-		return activeDialect()
+	if db != nil && db.Dialector != nil && db.Dialector.Name() == "postgres" {
+		return postgresDialect{}
 	}
-	return dialectFor(db.Dialector)
+	return sqliteDialect{}
 }
 
-// activeDialect returns the dialect of the database the process opened, see
-// dbengine. It is used where no connection is at hand.
-func activeDialect() Dialect {
-	return dialectFor(dbengine.Active())
-}
-
-func dialectFor(d gorm.Dialector) Dialect {
-	if d.Name() == "postgres" {
-		return postgresDialect{dialector: d}
-	}
-	return sqliteDialect{dialector: d}
-}
-
-// builderDialect returns the dialect of the statement being built
+// builderDialect returns the dialect of the statement being built. gorm
+// builds every expression into a *gorm.Statement; any other builder gets
+// the sqlite dialect, the default engine.
 func builderDialect(builder clause.Builder) Dialect {
-	if stmt, ok := builder.(*gorm.Statement); ok && stmt.DB != nil {
+	if stmt, ok := builder.(*gorm.Statement); ok {
 		return dialectOf(stmt.DB)
 	}
-	return activeDialect()
-}
-
-// quote writes names through the dialector, a dot between two names
-func quote(d gorm.Dialector, names ...string) string {
-	var b strings.Builder
-	for i, name := range names {
-		if i > 0 {
-			b.WriteByte('.')
-		}
-		d.QuoteTo(&b, name)
-	}
-	return b.String()
+	return sqliteDialect{}
 }
 
 // sqliteDialect writes the sqlite SQL
-type sqliteDialect struct {
-	dialector gorm.Dialector
-}
+type sqliteDialect struct{}
 
 func (sqliteDialect) Name() string     { return "sqlite" }
 func (sqliteDialect) IsPostgres() bool { return false }
-
-func (d sqliteDialect) Quote(name string) string { return quote(d.dialector, name) }
-
-func (d sqliteDialect) QuoteColumn(table, column string) string {
-	if table == "" {
-		return quote(d.dialector, column)
-	}
-	return quote(d.dialector, table, column)
-}
 
 func (sqliteDialect) notIndexedSQL() string { return "+?" }
 
@@ -193,26 +160,19 @@ func (sqliteDialect) lowerASCIISQL() string { return "LOWER(?)" }
 func (sqliteDialect) trueSQL() string       { return "1" }
 
 func (sqliteDialect) rowOrderColumn(table string) clause.Column {
-	return clause.Column{Table: table, Name: "rowid"}
+	return col(table, "rowid")
+}
+
+func (sqliteDialect) pageTieBreak(string) (clause.Column, bool) {
+	return clause.Column{}, false
 }
 
 // postgresDialect writes the postgres SQL that gives the same results as the
 // sqlite SQL
-type postgresDialect struct {
-	dialector gorm.Dialector
-}
+type postgresDialect struct{}
 
 func (postgresDialect) Name() string     { return "postgres" }
 func (postgresDialect) IsPostgres() bool { return true }
-
-func (d postgresDialect) Quote(name string) string { return quote(d.dialector, name) }
-
-func (d postgresDialect) QuoteColumn(table, column string) string {
-	if table == "" {
-		return quote(d.dialector, column)
-	}
-	return quote(d.dialector, table, column)
-}
 
 func (postgresDialect) notIndexedSQL() string { return "?" }
 
@@ -311,7 +271,11 @@ func (postgresDialect) trueSQL() string { return "true" }
 // rowOrderColumn is the identity column seq that postgres only tables get in
 // their migration, see database.ROW_ORDER_COLUMN
 func (postgresDialect) rowOrderColumn(table string) clause.Column {
-	return clause.Column{Table: table, Name: "seq"}
+	return col(table, "seq")
+}
+
+func (postgresDialect) pageTieBreak(table string) (clause.Column, bool) {
+	return idCol(table), true
 }
 
 // lowerASCIISQL lowers under the C collation, where postgres changes only
@@ -429,35 +393,125 @@ func equalIgnoringASCIICase(a, b any) clause.Expression {
 
 // nullsFirst is the ascending ORDER BY term of a column with the nulls
 // first, where sqlite puts them in an ascending sort
-func nullsFirst(db *gorm.DB, column clause.Column) (clause.OrderByColumn, error) {
-	return orderTerm(db, clause.Expr{SQL: dialectOf(db).nullsFirstSQL(), Vars: []any{column}})
+func nullsFirst(column clause.Column) orderTerm {
+	return orderTerm{expr: dialectExpr{pick: func(d Dialect) clause.Expression {
+		return clause.Expr{SQL: d.nullsFirstSQL(), Vars: []any{column}}
+	}}}
 }
 
-// orderTerm is an ORDER BY term built by gorm from a constant SQL text whose
-// vars are only columns, which gorm writes quoted for the engine of db. The
-// term is one column of the order list, as gorm adds the orders of later
-// Order calls to such a list, where an order expression would replace them.
-func orderTerm(db *gorm.DB, expr clause.Expr) (clause.OrderByColumn, error) {
-	for _, v := range expr.Vars {
-		if _, ok := v.(clause.Column); !ok {
-			return clause.OrderByColumn{}, errors.New("an order term takes only columns")
+// orderByClause is the name of the ORDER BY clause of a gorm statement
+const orderByClause = "ORDER BY"
+
+// orderTermTable is the table of the stand in columns that mark where an
+// order term sits in the column list of the ORDER BY clause. It is no
+// table name, a stand in written as a column fails the query.
+const orderTermTable = "order term"
+
+// orderTerm is one term of the ORDER BY list that is an expression, such as
+// a column with a collation, given to gorm with db.Clauses(term).
+//
+// gorm keeps the ORDER BY list as columns: an Order call with a column adds
+// it to the columns of the earlier calls, and an order expression
+// (clause.OrderBy.Expression) is written alone, without the columns of
+// earlier calls, and is dropped by a later call with a column. A term must
+// keep the orders given before and after it, so it is added to the column
+// list as a stand in column, and the clause gets a builder that writes the
+// term's expression in place of its stand in. The expressions are kept with
+// the clause, see orderTerms, so a copy of the statement keeps them.
+type orderTerm struct {
+	expr clause.Expression
+}
+
+// ModifyStatement adds the term to the ORDER BY clause of the statement
+func (t orderTerm) ModifyStatement(stmt *gorm.Statement) {
+	c := stmt.Clauses[orderByClause]
+	c.Name = orderByClause
+	terms, _ := c.BeforeExpression.(orderTerms)
+	next := make(orderTerms, len(terms), len(terms)+1)
+	copy(next, terms)
+	next = append(next, t.expr)
+	clause.OrderBy{Columns: []clause.OrderByColumn{{
+		Column: clause.Column{Table: orderTermTable, Name: strconv.Itoa(len(terms))},
+	}}}.MergeClause(&c)
+	c.BeforeExpression = next
+	c.Builder = buildOrderBy
+	stmt.Clauses[orderByClause] = c
+}
+
+// Build writes the expression of the term
+func (t orderTerm) Build(builder clause.Builder) {
+	t.expr.Build(builder)
+}
+
+// errOrderTerms is the error of order terms written without their builder
+var errOrderTerms = errors.New("order terms written without their builder")
+
+// orderTerms are the expressions of the order terms of an ORDER BY clause,
+// kept in the BeforeExpression of the clause, which buildOrderBy reads and
+// never writes. The stand in column of term i has the name i.
+type orderTerms []clause.Expression
+
+// Build fails the query, buildOrderBy writes the terms
+func (orderTerms) Build(builder clause.Builder) {
+	if stmt, ok := builder.(*gorm.Statement); ok {
+		_ = stmt.AddError(errOrderTerms)
+	}
+}
+
+// term returns the expression a stand in column stands for
+func (t orderTerms) term(column clause.Column) (clause.Expression, bool) {
+	if column.Table != orderTermTable || column.Raw || column.Alias != "" {
+		return nil, false
+	}
+	i, err := strconv.Atoi(column.Name)
+	if err != nil || i < 0 || i >= len(t) {
+		return nil, false
+	}
+	return t[i], true
+}
+
+// buildOrderBy writes an ORDER BY clause that holds order terms the way
+// gorm writes the clause (clause.Clause.Build, clause.OrderBy.Build), with
+// the expression of each term in place of its stand in column. A clause
+// whose order is an expression of gorm is written by gorm, without terms.
+func buildOrderBy(c clause.Clause, builder clause.Builder) {
+	orderBy, ok := c.Expression.(clause.OrderBy)
+	if !ok || orderBy.Expression != nil {
+		c.Builder = nil
+		c.BeforeExpression = nil
+		c.Build(builder)
+		return
+	}
+	terms, _ := c.BeforeExpression.(orderTerms)
+	builder.WriteString(c.Name)
+	builder.WriteByte(' ')
+	for i, column := range orderBy.Columns {
+		if i > 0 {
+			builder.WriteByte(',')
+		}
+		if term, ok := terms.term(column.Column); ok {
+			term.Build(builder)
+		} else {
+			builder.WriteQuoted(column.Column)
+		}
+		if column.Desc {
+			builder.WriteString(" DESC")
 		}
 	}
-	stmt := &gorm.Statement{DB: db}
-	expr.Build(stmt)
-	return clause.OrderByColumn{Column: clause.Column{Name: stmt.SQL.String(), Raw: true}}, nil
 }
 
-// columnTokenPattern is a column as the quoting helpers write it, with
-// backticks for sqlite or double quotes for postgres, or a bare name
+// columnTokenPattern is a sort name: table.column as ColumnRef writes it,
+// the same quoted with backticks or double quotes, or a bare column name.
+// Only identifiers match.
 var columnTokenPattern = regexp.MustCompile("^(?:`([A-Za-z0-9_]+)`\\.`([A-Za-z0-9_]+)`" +
 	`|"([A-Za-z0-9_]+)"\."([A-Za-z0-9_]+)"` +
 	`|([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)` +
 	`|([A-Za-z0-9_]+))$`)
 
-// parseColumnToken reads the table and column of a quoted column such as
-// `campaigns`.`name`, "campaigns"."name", campaigns.name or name. The sort and
-// search allowlists hold such tokens. ok is false for anything else.
+// parseColumnToken reads the table and column of a sort name such as
+// campaigns.name, `campaigns`.`name`, "campaigns"."name" or name. The result
+// is only compared with allowlist entries, see allowedColumn. ok is false
+// for anything else.
 func parseColumnToken(token string) (clause.Column, bool) {
 	m := columnTokenPattern.FindStringSubmatch(token)
 	if m == nil {
@@ -473,22 +527,6 @@ func parseColumnToken(token string) (clause.Column, bool) {
 	default:
 		return clause.Column{Name: m[7]}, true
 	}
-}
-
-// sameColumnToken reports whether two allowlist tokens name the same column.
-// sqlite compares the text exactly. On postgres a token made when
-// the program started is quoted for sqlite and one made later for postgres,
-// so the names are compared, however each is quoted.
-func sameColumnToken(d Dialect, a, b string) bool {
-	if a == b {
-		return true
-	}
-	if !d.IsPostgres() {
-		return false
-	}
-	ca, okA := parseColumnToken(a)
-	cb, okB := parseColumnToken(b)
-	return okA && okB && ca == cb
 }
 
 // columnKind tells how postgres sorts and searches an allowlisted column

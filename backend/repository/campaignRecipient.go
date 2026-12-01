@@ -21,16 +21,16 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var allowedCampaignRecipientColumns = []string{
-	"campaign_recipients.created_at",
-	"campaign_recipients.updated_at",
-	"campaign_recipients.send_at",
-	"campaign_recipients.sent_at",
-	"campaign_recipients.cancelled_at",
-	"campaign_recipients.notable_event_id",
-	"recipients.first_name",
-	"recipients.last_name",
-	"recipients.email",
+var allowedCampaignRecipientColumns = []clause.Column{
+	col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "created_at"),
+	col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "updated_at"),
+	col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "send_at"),
+	col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "sent_at"),
+	col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "cancelled_at"),
+	col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "notable_event_id"),
+	col(database.RECIPIENT_TABLE, "first_name"),
+	col(database.RECIPIENT_TABLE, "last_name"),
+	col(database.RECIPIENT_TABLE, "email"),
 }
 
 // CampaignRecipientOption is options for preloading
@@ -172,7 +172,7 @@ func (r *CampaignRecipient) SetLureCodeByID(
 	res := r.DB.
 		Model(&database.CampaignRecipient{}).
 		Where(
-			fmt.Sprintf("%s = ?", TableColumnID(database.CAMPAIGN_RECIPIENT_TABLE_NAME)),
+			"? = ?", idCol(database.CAMPAIGN_RECIPIENT_TABLE_NAME),
 			id.String(),
 		).
 		Updates(row)
@@ -304,7 +304,7 @@ func (r *CampaignRecipient) GetByCampaignID(
 	res := withPeek(db.
 		Joins("LEFT JOIN recipients ON recipients.id = campaign_recipients.recipient_id").
 		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id")),
+			"? = ?", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id"),
 			campaignID,
 		), options.QueryArgs).
 		Find(&dbCampaignRecipients)
@@ -340,7 +340,7 @@ func (r *CampaignRecipient) GetByID(
 	var dbCampaignRecipient database.CampaignRecipient
 	res := db.
 		Where(
-			fmt.Sprintf("%s = ?", TableColumnID(database.CAMPAIGN_RECIPIENT_TABLE_NAME)),
+			"? = ?", idCol(database.CAMPAIGN_RECIPIENT_TABLE_NAME),
 			id.String(),
 		).
 		First(&dbCampaignRecipient)
@@ -366,15 +366,11 @@ func (r *CampaignRecipient) GetByCampaignAndRecipientID(
 	var dbCampaignRecipient database.CampaignRecipient
 	res := db.
 		Where(
-			fmt.Sprintf(
-				"%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id"),
-			),
+			"? = ?", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id"),
 			campaignID.String(),
 		).
 		Where(
-			fmt.Sprintf(
-				"%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "recipient_id"),
-			),
+			"? = ?", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "recipient_id"),
 			recipientID.String(),
 		).
 		First(&dbCampaignRecipient)
@@ -393,7 +389,7 @@ func (r *CampaignRecipient) GetByCampaignRecipientID(
 	var dbCampaignRecipient database.CampaignRecipient
 	res := r.DB.
 		Where(
-			fmt.Sprintf("%s = ?", TableColumnID(database.CAMPAIGN_RECIPIENT_TABLE_NAME)),
+			"? = ?", idCol(database.CAMPAIGN_RECIPIENT_TABLE_NAME),
 			id.String(),
 		).
 		First(&dbCampaignRecipient)
@@ -492,11 +488,11 @@ func (r *CampaignRecipient) FindTakenLureCodes(
 		res := r.DB.
 			Model(&database.CampaignRecipient{}).
 			Where(
-				fmt.Sprintf("%s IN ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code")),
+				"? IN ?", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code"),
 				codes[start:end],
 			).
 			Where(
-				fmt.Sprintf("%s IS NOT NULL", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code")),
+				"? IS NOT NULL", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code"),
 			).
 			Pluck("lure_code", &chunk)
 
@@ -518,11 +514,11 @@ func (r *CampaignRecipient) GetActiveByLureCode(
 	res := r.DB.
 		Preload("Campaign").
 		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code")),
+			"? = ?", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code"),
 			code,
 		).
 		Where(
-			fmt.Sprintf("%s IS NOT NULL", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code")),
+			"? IS NOT NULL", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "lure_code"),
 		).
 		First(&dbCampaignRecipient)
 
@@ -546,7 +542,7 @@ func (r *CampaignRecipient) ReleaseLureCodeByID(
 	res := r.DB.
 		Model(&database.CampaignRecipient{}).
 		Where(
-			fmt.Sprintf("%s = ?", TableColumnID(database.CAMPAIGN_RECIPIENT_TABLE_NAME)),
+			"? = ?", idCol(database.CAMPAIGN_RECIPIENT_TABLE_NAME),
 			id.String(),
 		).
 		Updates(row)
@@ -569,7 +565,7 @@ func (r *CampaignRecipient) HasRecipientsByCampaignID(
 	res := r.DB.
 		Model(&database.CampaignRecipient{}).
 		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id")),
+			"? = ?", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id"),
 			campaignID,
 		).
 		Limit(1).
@@ -636,7 +632,7 @@ func (r *CampaignRecipient) HasCustomLureCodesByCampaignID(
 	res := r.DB.
 		Model(&database.CampaignRecipient{}).
 		Where(
-			fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id")),
+			"? = ?", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id"),
 			campaignID,
 		).
 		Where(isTrue(clause.Column{Table: database.CAMPAIGN_RECIPIENT_TABLE_NAME, Name: "lure_code_custom"})).
@@ -675,14 +671,12 @@ func (r *CampaignRecipient) GetUnsendRecipients(
 	var dbCampaignRecipients []database.CampaignRecipient
 
 	q := db.Where(
-		fmt.Sprintf(
-			"%s IS NULL AND %s IS NULL",
-			TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "cancelled_at"),
-			TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "last_attempt_at"),
-		),
+		"? IS NULL AND ? IS NULL",
+		col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "cancelled_at"),
+		col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "last_attempt_at"),
 	)
 	q = q.Where(
-		fmt.Sprintf("%s = ?", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id")),
+		"? = ?", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "campaign_id"),
 		campaignID,
 	)
 	if limit > 0 {
@@ -724,32 +718,18 @@ func (r *CampaignRecipient) GetUnsendRecipientsForSending(
 		// their row was not cancelled (e.g. disabled while the campaign was not yet
 		// active). A subquery is used instead of a join so the campaign_recipients
 		// SELECT is never widened with ambiguous recipient columns.
-		Where(fmt.Sprintf(
-			"NOT EXISTS (SELECT 1 FROM %s sd WHERE sd.id = %s.recipient_id AND sd.scim_soft_deleted_at IS NOT NULL)",
-			database.RECIPIENT_TABLE,
-			database.CAMPAIGN_RECIPIENT_TABLE_NAME,
-		)).
+		Where("NOT EXISTS (SELECT 1 FROM recipients sd WHERE sd.id = campaign_recipients.recipient_id AND sd.scim_soft_deleted_at IS NOT NULL)").
 		// never deliver while the campaign is paused. a subquery keeps the
 		// campaign_recipients SELECT from widening with campaign columns, same as the
 		// scim guard above.
-		Where(fmt.Sprintf(
-			"NOT EXISTS (SELECT 1 FROM %s c WHERE c.id = %s.campaign_id AND c.paused_at IS NOT NULL)",
-			database.CAMPAIGN_TABLE,
-			database.CAMPAIGN_RECIPIENT_TABLE_NAME,
-		)).
+		Where("NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.id = campaign_recipients.campaign_id AND c.paused_at IS NOT NULL)").
 		Where(
-			fmt.Sprintf(
-				"%s IS NULL"+
-					" AND %s <= ?"+
-					" AND %s IS NULL"+
-					" AND %s IS NULL"+
-					" AND %s = false",
-				TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "sent_at"),
-				TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "send_at"),
-				TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "cancelled_at"),
-				TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "last_attempt_at"),
-				TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "self_managed"),
-			), utils.NowRFC3339UTC(),
+			"? IS NULL AND ? <= ? AND ? IS NULL AND ? IS NULL AND ? = false",
+			col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "sent_at"),
+			col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "send_at"), utils.NowRFC3339UTC(),
+			col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "cancelled_at"),
+			col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "last_attempt_at"),
+			col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "self_managed"),
 		)
 
 	// nothing of a company that is being deleted is sent
@@ -803,9 +783,7 @@ func (c *CampaignRecipient) UpdateByID(
 	res := c.DB.
 		Model(&database.CampaignRecipient{}).
 		Where(
-			fmt.Sprintf(
-				"%s = ?", TableColumnID(database.CAMPAIGN_RECIPIENT_TABLE_NAME),
-			),
+			"? = ?", idCol(database.CAMPAIGN_RECIPIENT_TABLE_NAME),
 			id.String(),
 		).
 		Updates(row)
@@ -1208,13 +1186,13 @@ func (r *CampaignRecipient) updateCampaignRecipientsPaced(
 // notIndexed. A guard of a write by rowid uses it, so the rows are found by
 // rowid and not through an index that holds many other rows.
 func notIndexedEq(column string) clause.Expr {
-	return clause.Expr{SQL: "? IS NULL", Vars: []any{notIndexed(clause.Column{Name: column})}}
+	return clause.Expr{SQL: "? IS NULL", Vars: []any{notIndexed(col("", column))}}
 }
 
 // notIndexedNeq matches a column that is not null without reading an index
 // on it, see notIndexedEq
 func notIndexedNeq(column string) clause.Expr {
-	return clause.Expr{SQL: "? IS NOT NULL", Vars: []any{notIndexed(clause.Column{Name: column})}}
+	return clause.Expr{SQL: "? IS NOT NULL", Vars: []any{notIndexed(col("", column))}}
 }
 
 // int64Values returns the values as a list for an IN clause
@@ -1544,14 +1522,14 @@ func (r *CampaignRecipient) CancelUnsentInOpenCampaigns(
 	AddUpdatedAt(row)
 	openCampaigns := r.DB.Table(database.CAMPAIGN_TABLE).
 		Select("id").
-		Where(fmt.Sprintf("%s IS NULL", TableColumn(database.CAMPAIGN_TABLE, "closed_at")))
+		Where("? IS NULL", col(database.CAMPAIGN_TABLE, "closed_at"))
 
 	res := r.DB.
 		Model(&database.CampaignRecipient{}).
 		Where("campaign_id IN (?)", openCampaigns).
 		Where("recipient_id = ?", recipientID).
-		Where(fmt.Sprintf("%s IS NULL", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "sent_at"))).
-		Where(fmt.Sprintf("%s IS NULL", TableColumn(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "cancelled_at"))).
+		Where("? IS NULL", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "sent_at")).
+		Where("? IS NULL", col(database.CAMPAIGN_RECIPIENT_TABLE_NAME, "cancelled_at")).
 		Updates(row)
 	if res.Error != nil {
 		return res.Error

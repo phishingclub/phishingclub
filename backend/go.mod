@@ -24,7 +24,7 @@ require (
 	github.com/go-rod/rod v0.116.2
 	github.com/google/uuid v1.3.1
 	github.com/gorilla/websocket v1.5.3
-	github.com/jackc/pgx/v5 v5.7.6
+	github.com/jackc/pgx/v5 v5.9.2
 	github.com/klauspost/compress v1.18.7
 	github.com/mattn/go-sqlite3 v1.14.22
 	github.com/oapi-codegen/nullable v1.1.0

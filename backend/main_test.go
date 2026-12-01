@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/phishingclub/phishingclub/config"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/testdb"
 )
@@ -64,22 +63,22 @@ func TestAcquireLockForRun(t *testing.T) {
 	}
 }
 
-func TestClearDatabaseSecretsFromEnv(t *testing.T) {
-	t.Setenv(config.EnvDatabaseDSN, "")
-	t.Setenv(config.EnvDatabasePasswordFile, "")
-	conf := config.NewProductionDefaultConfig()
-	t.Setenv("PGPASSWORD", "pw")
-	// sqlite leaves the environment as it is
-	clearDatabaseSecretsFromEnv(conf)
-	if os.Getenv("PGPASSWORD") != "pw" {
-		t.Fatal("sqlite cleared the environment")
+// TestMainIsTheOnlySourceFile fails when package main has a source file
+// other than main.go. The dev build (.air.docker.toml), build_scripts/build.sh
+// and the release and test build workflows run "go build ... main.go", which
+// compiles main.go alone: code in another file of package main is missing
+// from those builds and they fail with undefined names, while go test still
+// passes as it compiles the whole package. Put such code in its own package.
+func TestMainIsTheOnlySourceFile(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
 	}
-	conf.SetDatabaseEngine(config.DatabaseEnginePostgres)
-	t.Setenv(config.EnvDatabaseDSN, "postgres://pc:pw@db/pc")
-	clearDatabaseSecretsFromEnv(conf)
-	for _, key := range []string{"PGPASSWORD", config.EnvDatabaseDSN} {
-		if _, set := os.LookupEnv(key); set {
-			t.Fatalf("%s still set", key)
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "main.go" {
+			continue
 		}
+		t.Errorf("%s is in package main next to main.go; the builds compile main.go only, move its code to another package", name)
 	}
 }

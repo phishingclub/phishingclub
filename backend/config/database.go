@@ -420,3 +420,21 @@ func dsnPassword(dsn string) string {
 func databaseDSNFromEnv() string {
 	return os.Getenv(EnvDatabaseDSN)
 }
+
+// ClearDatabaseSecretsFromEnv removes the database secrets from the
+// environment once the pool is open, so no process started later inherits
+// them. pgx reads PGPASSWORD when the DSN is parsed, which happens once when
+// the pool is made, and new connections of the pool use that parsed config.
+// PGSSLPASSWORD is the passphrase of the client key, read at the same time.
+func ClearDatabaseSecretsFromEnv(conf *Config) {
+	if conf.Database().Engine != DatabaseEnginePostgres {
+		return
+	}
+	for _, key := range []string{
+		"PGPASSWORD",
+		"PGSSLPASSWORD",
+		EnvDatabaseDSN,
+	} {
+		_ = os.Unsetenv(key)
+	}
+}

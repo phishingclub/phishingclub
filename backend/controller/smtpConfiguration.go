@@ -17,12 +17,12 @@ import (
 // to the database schema
 // this is tied to a slice in the repository package
 var SMTPConfigurationColumnsMap = map[string]string{
-	"created_at": repository.TableColumn(database.SMTP_CONFIGURATION_TABLE, "created_at"),
-	"updated_at": repository.TableColumn(database.SMTP_CONFIGURATION_TABLE, "updated_at"),
-	"name":       repository.TableColumn(database.SMTP_CONFIGURATION_TABLE, "name"),
-	"host":       repository.TableColumn(database.SMTP_CONFIGURATION_TABLE, "host"),
-	"port":       repository.TableColumn(database.SMTP_CONFIGURATION_TABLE, "port"),
-	"username":   repository.TableColumn(database.SMTP_CONFIGURATION_TABLE, "username"),
+	"created_at": repository.ColumnRef(database.SMTP_CONFIGURATION_TABLE, "created_at"),
+	"updated_at": repository.ColumnRef(database.SMTP_CONFIGURATION_TABLE, "updated_at"),
+	"name":       repository.ColumnRef(database.SMTP_CONFIGURATION_TABLE, "name"),
+	"host":       repository.ColumnRef(database.SMTP_CONFIGURATION_TABLE, "host"),
+	"port":       repository.ColumnRef(database.SMTP_CONFIGURATION_TABLE, "port"),
+	"username":   repository.ColumnRef(database.SMTP_CONFIGURATION_TABLE, "username"),
 }
 
 // SMTPConfiguration is a controller

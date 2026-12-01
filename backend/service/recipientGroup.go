@@ -123,6 +123,7 @@ func (r *RecipientGroup) Import(
 	ignoreOverwriteEmptyFields bool,
 	recipientGroupID *uuid.UUID,
 	companyID *uuid.UUID,
+	notUTF8 []ImportTextIssue,
 ) (_ *RecipientImportResult, err error) {
 	ae := NewAuditEvent("RecipientGroup.Import", session)
 	defer r.auditDone(ae, &err)
@@ -186,6 +187,7 @@ func (r *RecipientGroup) Import(
 		recipients,
 		ignoreOverwriteEmptyFields,
 		companyID,
+		notUTF8,
 	)
 	if err != nil {
 		return result, err

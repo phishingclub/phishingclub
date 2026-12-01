@@ -32,35 +32,34 @@ type poolFixture struct {
 	now     time.Time
 }
 
-func newPoolFixture(t *testing.T) *poolFixture {
+func newPoolFixture(t *testing.T, more ...testdb.Step) *poolFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "pool.db") + "?_foreign_keys=OFF"
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Company{},
+			&database.Domain{},
+			&database.Identifier{},
+			&database.CampaignTemplate{},
+			&database.CampaignTemplateLanguage{},
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignTemplatePool{},
+			&database.CampaignRecipient{},
+			&database.Recipient{},
+			&database.RecipientGroup{},
+			&database.RecipientGroupRecipient{},
+			&database.CampaignRecipientGroup{},
+			&database.CampaignEvent{},
+			&database.Event{},
+			&database.AllowDeny{},
+			&database.CampaignAllowDeny{},
+			&database.CampaignWebhook{},
+			&database.CampaignScript{},
+		),
+	}}.With(more...))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Company{},
-		&database.Domain{},
-		&database.Identifier{},
-		&database.CampaignTemplate{},
-		&database.CampaignTemplateLanguage{},
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignTemplatePool{},
-		&database.CampaignRecipient{},
-		&database.Recipient{},
-		&database.RecipientGroup{},
-		&database.RecipientGroupRecipient{},
-		&database.CampaignRecipientGroup{},
-		&database.CampaignEvent{},
-		&database.Event{},
-		&database.AllowDeny{},
-		&database.CampaignAllowDeny{},
-		&database.CampaignWebhook{},
-		&database.CampaignScript{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	for _, name := range []string{
 		data.EVENT_CAMPAIGN_SCHEDULED,

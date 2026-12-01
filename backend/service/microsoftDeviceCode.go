@@ -453,6 +453,9 @@ func (s *MicrosoftDeviceCode) saveDeviceCodeCreatedEvent(
 	verificationURI string,
 	failReason string,
 ) {
+	// the event is saved even when the page request that made the code is
+	// cancelled
+	ctx = context.WithoutCancel(ctx)
 	eventTypeID := cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_INFO]
 	if eventTypeID == nil {
 		// event type not yet seeded, skip silently

@@ -68,7 +68,7 @@ func (r *AllowDeny) GetAll(
 	}
 	var rows []*database.AllowDeny
 	if options.Fields != nil {
-		db = db.Select(strings.Join(options.Fields, ","))
+		db = selectTableColumns(db, database.ALLOW_DENY_TABLE, options.Fields)
 	}
 	res := withPeek(db, options.QueryArgs).
 		Find(&rows)

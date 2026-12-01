@@ -4696,7 +4696,8 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 		return
 	}
 
-	ctx := req.Context()
+	// the visit is saved even when the browser cancels the request
+	ctx := context.WithoutCancel(req.Context())
 
 	// get campaign template to determine page type
 	templateID, err := m.sessionTemplateID(ctx, session)
@@ -5425,6 +5426,9 @@ func (m *ProxyHandler) registerDenyPageVisitEventDirect(req *http.Request, reqCt
 		return
 	}
 
+	// the visit is saved even when the browser cancels the request
+	ctx := context.WithoutCancel(req.Context())
+
 	recipientID := reqCtx.RecipientID
 	campaignID := reqCtx.CampaignID
 	campaign := reqCtx.Campaign
@@ -5446,8 +5450,8 @@ func (m *ProxyHandler) registerDenyPageVisitEventDirect(req *http.Request, reqCt
 		Metadata:    metadata,
 	}
 
-	m.applyEventAnonymization(req.Context(), campaign, campaignID, recipientID, event)
-	err := m.CampaignRepository.SaveEventIfOpen(req.Context(), event)
+	m.applyEventAnonymization(ctx, campaign, campaignID, recipientID, event)
+	err := m.CampaignRepository.SaveEventIfOpen(ctx, event)
 	if errors.Is(err, repository.ErrEventCampaignClosed) {
 		// closed since the request began, no notable event or webhook follows
 		return
@@ -5462,7 +5466,7 @@ func (m *ProxyHandler) registerDenyPageVisitEventDirect(req *http.Request, reqCt
 	if cache.IsMoreNotableCampaignRecipientEventID(&currentNotableEventID, eventID) {
 		// only the notable event is written, so a concurrent unlink or close
 		// of an anonymous campaign keeps its cleared person link
-		err := m.CampaignRecipientRepository.UpdateNotableEventByID(req.Context(), reqCtx.CampaignRecipientID, eventID)
+		err := m.CampaignRecipientRepository.UpdateNotableEventByID(ctx, reqCtx.CampaignRecipientID, eventID)
 		if err != nil {
 			m.logger.Errorw("failed to update campaign recipient notable event for deny page", "error", err)
 		}
@@ -5470,7 +5474,7 @@ func (m *ProxyHandler) registerDenyPageVisitEventDirect(req *http.Request, reqCt
 
 	// handle webhooks for deny page visit
 	err = m.CampaignService.HandleWebhooks(
-		req.Context(),
+		ctx,
 		campaignID,
 		recipientID,
 		data.EVENT_CAMPAIGN_RECIPIENT_DENY_PAGE_VISITED,
@@ -5488,6 +5492,9 @@ func (m *ProxyHandler) registerEvasionPageVisitEventDirect(req *http.Request, re
 	if reqCtx.CampaignRecipient == nil || reqCtx.RecipientID == nil || reqCtx.CampaignID == nil || reqCtx.Campaign == nil {
 		return
 	}
+
+	// the visit is saved even when the browser cancels the request
+	ctx := context.WithoutCancel(req.Context())
 
 	recipientID := reqCtx.RecipientID
 	campaignID := reqCtx.CampaignID
@@ -5510,8 +5517,8 @@ func (m *ProxyHandler) registerEvasionPageVisitEventDirect(req *http.Request, re
 		Metadata:    metadata,
 	}
 
-	m.applyEventAnonymization(req.Context(), campaign, campaignID, recipientID, event)
-	err := m.CampaignRepository.SaveEventIfOpen(req.Context(), event)
+	m.applyEventAnonymization(ctx, campaign, campaignID, recipientID, event)
+	err := m.CampaignRepository.SaveEventIfOpen(ctx, event)
 	if errors.Is(err, repository.ErrEventCampaignClosed) {
 		// closed since the request began, no webhook follows
 		return
@@ -5522,7 +5529,7 @@ func (m *ProxyHandler) registerEvasionPageVisitEventDirect(req *http.Request, re
 
 	// handle webhooks for evasion page visit
 	err = m.CampaignService.HandleWebhooks(
-		req.Context(),
+		ctx,
 		campaignID,
 		recipientID,
 		data.EVENT_CAMPAIGN_RECIPIENT_EVASION_PAGE_VISITED,

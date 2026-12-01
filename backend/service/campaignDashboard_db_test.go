@@ -68,7 +68,7 @@ func TestDashboardEventsAndStats(t *testing.T) {
 	svc := p.svc.CampaignService
 	session := authorizedSession(t)
 	q := func() *vo.QueryArgs {
-		return &vo.QueryArgs{Limit: 50, OrderBy: repository.TableColumn(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: true}
+		return &vo.QueryArgs{Limit: 50, OrderBy: repository.ColumnRef(database.CAMPAIGN_EVENT_TABLE, "created_at"), Desc: true}
 	}
 	page, err := svc.GetAllEvents(p.ctx, session, &companyA, q(), false, nil)
 	if err != nil {

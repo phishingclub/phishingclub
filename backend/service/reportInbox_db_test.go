@@ -245,31 +245,27 @@ type reportInboxFixture struct {
 func newReportInboxFixture(t *testing.T) *reportInboxFixture {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "reportinbox.db") + "?_busy_timeout=5000"
-	db, err := testdb.Open(t, dsn)
+	db, err := testdb.OpenMigrated(t, dsn, testdb.Migration{ForeignKeysOff: true, Steps: []testdb.Step{
+		testdb.AutoMigrate(
+			&database.Company{},
+			&database.Campaign{},
+			&database.CampaignLanguageRoute{},
+			&database.CampaignRecipient{},
+			&database.Recipient{},
+			&database.CampaignEvent{},
+			&database.Event{},
+			&database.CampaignWebhook{},
+			&database.OAuthProvider{},
+			&database.ReportInbox{},
+			&database.ReportInboxMessage{},
+			&database.Email{},
+			&database.Domain{},
+			&database.CampaignTemplate{},
+			&database.CampaignTemplateLanguage{},
+		),
+	}})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
-	}
-	if err := testdb.SetForeignKeys(db, false); err != nil {
-		t.Fatalf("pragma: %v", err)
-	}
-	if err := db.AutoMigrate(
-		&database.Company{},
-		&database.Campaign{},
-		&database.CampaignLanguageRoute{},
-		&database.CampaignRecipient{},
-		&database.Recipient{},
-		&database.CampaignEvent{},
-		&database.Event{},
-		&database.CampaignWebhook{},
-		&database.OAuthProvider{},
-		&database.ReportInbox{},
-		&database.ReportInboxMessage{},
-		&database.Email{},
-		&database.Domain{},
-		&database.CampaignTemplate{},
-		&database.CampaignTemplateLanguage{},
-	); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	reported := uuid.New()
 	cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_REPORTED] = &reported
@@ -852,6 +848,95 @@ func TestReportInboxPollDue_ConcurrentAndNotBlocked(t *testing.T) {
 	}
 	if len(distinct) < 5 {
 		t.Fatalf("next polls are not spread out: %d distinct seconds", len(distinct))
+	}
+}
+
+// A round lists the due inboxes before it checks which ones are being polled.
+// A poll that ends in between has saved its next poll time and freed its slot,
+// so the round sees a listed row that is no longer due. It must not poll it again.
+func TestReportInboxPollDue_PollEndingAfterListingIsNotRepeated(t *testing.T) {
+	f := newReportInboxFixture(t)
+	var mu sync.Mutex
+	requests := 0
+	release, listed := make(chan struct{}), make(chan struct{})
+	token := fakeJWT(nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/oauth2/v2.0/token") {
+			_, _ = w.Write([]byte(`{"access_token":"` + token + `","expires_in":3600}`))
+			return
+		}
+		mu.Lock()
+		requests++
+		n := requests
+		mu.Unlock()
+		if n == 1 {
+			// the first poll waits in the mailbox list until the next round listed it
+			close(listed)
+			<-release
+		}
+		_, _ = w.Write([]byte(`{"value":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	f.svc.graph = &graphMailClient{HTTP: srv.Client(), GraphBase: srv.URL + "/v1.0", LoginBase: srv.URL}
+	id := f.inbox(&f.c1, "reports@c1.example")
+
+	if err := f.svc.PollDue(f.ctx); err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	<-listed
+	// right after the next round lists the inbox as due, the first poll ends
+	var held sync.Once
+	fired := false
+	const name = "test:poll_ends_after_listing"
+	err := f.db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table != database.REPORT_INBOX_TABLE ||
+			!strings.Contains(tx.Statement.SQL.String(), "next_poll_at IS NULL") {
+			return
+		}
+		held.Do(func() {
+			fired = true
+			close(release)
+			f.svc.WaitPolls()
+		})
+	})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	t.Cleanup(func() { _ = f.db.Callback().Query().Remove(name) })
+	if err := f.svc.PollDue(f.ctx); err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	f.svc.WaitPolls()
+	if !fired {
+		t.Fatal("the round did not list the inbox while it was polled")
+	}
+	mu.Lock()
+	n := requests
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("the inbox was polled %d times in one interval", n)
+	}
+	row := f.inboxRow(id)
+	if row.NextPollAt == nil || time.Until(*row.NextPollAt) < reportInboxPollInterval-time.Minute {
+		t.Fatalf("next poll not scheduled: %v", row.NextPollAt)
+	}
+	// a row that is due again is still polled
+	f.makeDue(id)
+	if err := f.pollAll(); err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	mu.Lock()
+	n = requests
+	mu.Unlock()
+	if n != 2 {
+		t.Fatalf("a due inbox was polled %d times, want 2 in total", n)
 	}
 }
 
