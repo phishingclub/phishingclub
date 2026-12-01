@@ -2015,10 +2015,10 @@ func sameStoredEmail(stored, email string) bool {
 }
 
 // saveRecipient updates the recipient. When its email is no longer
-// storedEmail, a conflict is returned if another recipient of its company, or
-// a recipient without a company, holds the email, and recipientEmailMu is held
-// from that check to the update. A unique index error of the update is also
-// returned as a conflict.
+// storedEmail apart from case (see sameStoredEmail), a conflict is returned
+// if another recipient of its company, or a recipient without a company,
+// holds the email, and recipientEmailMu is held from that check to the
+// update. A unique index error of the update is also returned as a conflict.
 func (s *Scim) saveRecipient(ctx context.Context, existing *model.Recipient, storedEmail string) error {
 	id := existing.ID.MustGet()
 	email, err := existing.Email.Get()
