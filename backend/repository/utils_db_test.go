@@ -772,3 +772,32 @@ func TestCheckColumnIsUnique(t *testing.T) {
 		t.Fatalf("own row must not clash: ok %v err %v", ok, err)
 	}
 }
+
+// TestUseQuerySearchOnRootHandle checks that a search is kept when useQuery
+// gets the root handle with no paging and no sort. A Where on the root handle
+// starts a new statement, so the search is only kept when the returned handle
+// is used.
+func TestUseQuerySearchOnRootHandle(t *testing.T) {
+	for _, db := range openParityDBs(t) {
+		engine := db.Dialector.Name()
+		q, err := useQuery(db, "parity_rows", &vo.QueryArgs{Search: "lund"}, col("parity_rows", "name"))
+		if err != nil {
+			t.Fatalf("%s: %v", engine, err)
+		}
+		ids := []int{}
+		if err := q.Table("parity_rows").Order("id").Pluck("id", &ids).Error; err != nil {
+			t.Fatalf("%s: %v", engine, err)
+		}
+		if !reflect.DeepEqual(ids, []int{6, 7}) {
+			t.Fatalf("%s: search on the root handle found %v, want [6 7]", engine, ids)
+		}
+		// the root handle itself is left as it was
+		all := []int{}
+		if err := db.Table("parity_rows").Pluck("id", &all).Error; err != nil {
+			t.Fatalf("%s: %v", engine, err)
+		}
+		if len(all) != len(parityNames) {
+			t.Fatalf("%s: root handle reads %d rows, want %d", engine, len(all), len(parityNames))
+		}
+	}
+}

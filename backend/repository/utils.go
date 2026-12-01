@@ -342,7 +342,7 @@ func useQuery(db *gorm.DB, tableName string, q *vo.QueryArgs, allowdColumns ...c
 		// remove search symbols
 		search := strings.ReplaceAll(q.Search, "%", " ")
 		search = strings.ReplaceAll(search, "_", " ")
-		db.Where(searchCondition(dialectOf(db), searchColumns, "%"+search+"%"))
+		db = db.Where(searchCondition(dialectOf(db), searchColumns, "%"+search+"%"))
 	}
 	return db, errs.Wrap(err)
 }
