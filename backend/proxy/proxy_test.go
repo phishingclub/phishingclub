@@ -1279,3 +1279,27 @@ func TestBuildScriptRequestInput_MapsConnectionFields(t *testing.T) {
 		t.Fatalf("ip = %v, want a string", in["ip"])
 	}
 }
+
+// TestSavedUserAgent checks a user agent longer than the column is cut to
+// fit instead of failing the event, and a short one is kept as it is
+func TestSavedUserAgent(t *testing.T) {
+	long := strings.Repeat("Mozilla/5.0 ", 100)
+	for _, c := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"short", "Mozilla/5.0 (X11; Linux x86_64)", "Mozilla/5.0 (X11; Linux x86_64)"},
+		{"exactly the limit", strings.Repeat("a", maxUserAgentSaved), strings.Repeat("a", maxUserAgentSaved)},
+		{"longer than the column", long, strings.TrimSpace(long[:maxUserAgentSaved])},
+		{"longer than the old 1000 cut", strings.Repeat("b", 1500), strings.Repeat("b", maxUserAgentSaved)},
+		{"empty", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := savedUserAgent(c.in)
+			if got.String() != c.want {
+				t.Fatalf("got %d bytes %q, want %q", len(got.String()), got.String(), c.want)
+			}
+		})
+	}
+}

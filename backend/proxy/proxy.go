@@ -134,6 +134,16 @@ type ProxyHandler struct {
 	ipTrust                     utils.IPTrust
 }
 
+// maxUserAgentSaved is the longest user agent stored with an event, the size
+// of the user agent column
+const maxUserAgentSaved = 255
+
+// savedUserAgent is the user agent as it is stored with an event: cut to
+// maxUserAgentSaved bytes, so a longer header never fails the event
+func savedUserAgent(userAgent string) *vo.OptionalString255 {
+	return vo.NewOptionalString255Must(utils.Substring(userAgent, 0, maxUserAgentSaved))
+}
+
 func NewProxyHandler(
 	logger *zap.SugaredLogger,
 	sessionManager *service.ProxySessionManager,
@@ -3946,7 +3956,7 @@ func (m *ProxyHandler) createCampaignInfoEvent(session *service.ProxySession, ca
 		Data:        vo.NewOptionalString1MBMust(string(dataJSON)),
 		Metadata:    metadata,
 		IP:          vo.NewOptionalString64Must(clientIP),
-		UserAgent:   vo.NewOptionalString255Must(originalUserAgent),
+		UserAgent:   savedUserAgent(originalUserAgent),
 	}
 
 	m.applyEventAnonymization(ctx, campaign, session.CampaignID, session.RecipientID, event)
@@ -4024,7 +4034,7 @@ func (m *ProxyHandler) createCampaignSubmitEvent(session *service.ProxySession, 
 		Data:        vo.NewOptionalString1MBMust(string(submittedDataJSON)),
 		Metadata:    metadata,
 		IP:          vo.NewOptionalString64Must(clientIP),
-		UserAgent:   vo.NewOptionalString255Must(originalUserAgent),
+		UserAgent:   savedUserAgent(originalUserAgent),
 	}
 
 	m.applyEventAnonymization(ctx, campaign, session.CampaignID, session.RecipientID, event)
@@ -4744,7 +4754,7 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 			syntheticReadEventID := uuid.New()
 			clientIP := utils.ExtractClientIP(req, m.ipTrust)
 			clientIPVO := vo.NewOptionalString64Must(clientIP)
-			userAgent := vo.NewOptionalString255Must(utils.Substring(session.UserAgent, 0, 255))
+			userAgent := savedUserAgent(session.UserAgent)
 			syntheticData := vo.NewOptionalString1MBMust("synthetic_from_page_visit")
 
 			metadata := model.ExtractCampaignEventMetadataFromHTTPRequest(req, session.Campaign)
@@ -4814,7 +4824,7 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 
 	clientIP := utils.ExtractClientIP(req, m.ipTrust)
 	clientIPVO := vo.NewOptionalString64Must(clientIP)
-	userAgent := vo.NewOptionalString255Must(utils.Substring(session.UserAgent, 0, 255))
+	userAgent := savedUserAgent(session.UserAgent)
 
 	metadata := model.ExtractCampaignEventMetadataFromHTTPRequest(req, session.Campaign)
 	visitEvent := &model.CampaignEvent{
@@ -5436,7 +5446,7 @@ func (m *ProxyHandler) registerDenyPageVisitEventDirect(req *http.Request, reqCt
 	eventID := cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_DENY_PAGE_VISITED]
 	newEventID := uuid.New()
 	clientIP := vo.NewOptionalString64Must(utils.ExtractClientIP(req, m.ipTrust))
-	userAgent := vo.NewOptionalString255Must(utils.Substring(reqCtx.OriginalUserAgent, 0, 1000)) // MAX_USER_AGENT_SAVED equivalent
+	userAgent := savedUserAgent(reqCtx.OriginalUserAgent)
 
 	metadata := model.ExtractCampaignEventMetadataFromHTTPRequest(req, campaign)
 	event := &model.CampaignEvent{
@@ -5503,7 +5513,7 @@ func (m *ProxyHandler) registerEvasionPageVisitEventDirect(req *http.Request, re
 	eventID := cache.EventIDByName[data.EVENT_CAMPAIGN_RECIPIENT_EVASION_PAGE_VISITED]
 	newEventID := uuid.New()
 	clientIP := vo.NewOptionalString64Must(utils.ExtractClientIP(req, m.ipTrust))
-	userAgent := vo.NewOptionalString255Must(utils.Substring(reqCtx.OriginalUserAgent, 0, 1000)) // MAX_USER_AGENT_SAVED equivalent
+	userAgent := savedUserAgent(reqCtx.OriginalUserAgent)
 
 	metadata := model.ExtractCampaignEventMetadataFromHTTPRequest(req, campaign)
 	event := &model.CampaignEvent{
