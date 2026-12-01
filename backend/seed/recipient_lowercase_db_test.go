@@ -28,6 +28,7 @@ func TestLowercaseRecipientEmailsASCIIOnly(t *testing.T) {
 		&database.RecipientGroupRecipient{},
 		&database.MicrosoftDeviceCode{},
 		&database.CampaignEvent{},
+		&database.ProgramEnrollment{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +78,7 @@ func TestLowercaseRecipientEmailsPerCompany(t *testing.T) {
 		&database.RecipientGroupRecipient{},
 		&database.MicrosoftDeviceCode{},
 		&database.CampaignEvent{},
+		&database.ProgramEnrollment{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +144,7 @@ func TestLowercaseRecipientEmailsScopeConflict(t *testing.T) {
 		&database.RecipientGroupRecipient{},
 		&database.MicrosoftDeviceCode{},
 		&database.CampaignEvent{},
+		&database.ProgramEnrollment{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -196,5 +199,82 @@ func TestLowercaseRecipientEmailsScopeConflict(t *testing.T) {
 	report, err = LowercaseRecipientEmails(db, zap.NewNop().Sugar(), true)
 	if err != nil || report.ScopeConflicts != 2 || report.EmailsLowercased != 0 {
 		t.Fatalf("second run %+v %v, want the two conflicts only", report, err)
+	}
+}
+
+// TestLowercaseRecipientEmailsMovesEnrollments checks the merge keeps the
+// program enrollments of a merged recipient: an enrollment in a program the
+// survivor is not in moves to the survivor, one in a program the survivor is
+// already in is dropped, and no enrollment is left pointing at a removed
+// recipient
+func TestLowercaseRecipientEmailsMovesEnrollments(t *testing.T) {
+	db, err := testdb.Open(t, filepath.Join(t.TempDir(), "lower.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(
+		&database.Recipient{},
+		&database.CampaignRecipient{},
+		&database.RecipientGroupRecipient{},
+		&database.MicrosoftDeviceCode{},
+		&database.CampaignEvent{},
+		&database.ProgramEnrollment{},
+	); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	survivor, merged := uuid.New(), uuid.New()
+	for i, r := range []struct {
+		id    uuid.UUID
+		email string
+	}{
+		{survivor, "kate@corp.com"},
+		{merged, "Kate@corp.com"},
+	} {
+		id, e := r.id, r.email
+		at := base.Add(time.Duration(i) * time.Minute)
+		if err := db.Create(&database.Recipient{ID: &id, CreatedAt: &at, UpdatedAt: &at, Email: &e}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared, onlyMerged := uuid.New(), uuid.New()
+	enroll := func(programID, recipientID uuid.UUID, position int) uuid.UUID {
+		t.Helper()
+		id, p, r := uuid.New(), programID, recipientID
+		if err := db.Create(&database.ProgramEnrollment{
+			ID: &id, CreatedAt: &base, UpdatedAt: &base,
+			ProgramID: &p, RecipientID: &r, Position: position, Status: "active",
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	survivorShared := enroll(shared, survivor, 1)
+	mergedShared := enroll(shared, merged, 2)
+	mergedOnly := enroll(onlyMerged, merged, 3)
+
+	report, err := LowercaseRecipientEmails(db, zap.NewNop().Sugar(), false)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if report.RecipientsMerged != 1 {
+		t.Fatalf("report %+v, want one merge", report)
+	}
+	var rows []database.ProgramEnrollment
+	if err := db.Order("position").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := map[uuid.UUID]uuid.UUID{}
+	for _, row := range rows {
+		if row.RecipientID == nil || *row.RecipientID != survivor {
+			t.Fatalf("enrollment %s points at %v, want the survivor %s", row.ID, row.RecipientID, survivor)
+		}
+		got[*row.ID] = *row.ProgramID
+	}
+	if len(got) != 2 || got[survivorShared] != shared || got[mergedOnly] != onlyMerged {
+		t.Fatalf("enrollments %v, want the survivor's in the shared program and the moved one", got)
+	}
+	if _, ok := got[mergedShared]; ok {
+		t.Fatal("the merged recipient's enrollment in a program the survivor is in must be dropped")
 	}
 }

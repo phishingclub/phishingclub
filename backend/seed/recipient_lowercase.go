@@ -266,6 +266,24 @@ func mergeRecipient(tx *gorm.DB, fromID string, toID string) error {
 		return err
 	}
 
+	// a recipient is enrolled at most once per program, so the enrollment of
+	// the merged recipient is dropped where the survivor is in the same
+	// program, and the rest move to the survivor
+	survivorPrograms := tx.Model(&database.ProgramEnrollment{}).
+		Select("program_id").
+		Where("recipient_id = ?", toID)
+	if err := tx.
+		Where("recipient_id = ?", fromID).
+		Where("program_id IN (?)", survivorPrograms).
+		Delete(&database.ProgramEnrollment{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&database.ProgramEnrollment{}).
+		Where("recipient_id = ?", fromID).
+		Update("recipient_id", toID).Error; err != nil {
+		return err
+	}
+
 	// events have no uniqueness on the recipient, so keep them all and repoint
 	if err := tx.Exec(
 		"UPDATE "+database.CAMPAIGN_EVENT_TABLE+
