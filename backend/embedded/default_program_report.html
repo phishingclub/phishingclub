@@ -48,7 +48,7 @@
     overflow: hidden;
   }
 
-  /* Left-edge accent bar */
+  /* Accent bar on the left */
   .cover::after {
     content: '';
     position: absolute;
@@ -57,7 +57,7 @@
     background: linear-gradient(to bottom, transparent, var(--accent) 30%, var(--accent) 70%, transparent);
   }
 
-  /* Cover top: logo + confidential on the same baseline */
+  /* Cover top: logo and confidential label */
   .cover-top {
     display: flex;
     justify-content: space-between;
@@ -73,7 +73,7 @@
     padding: 5px 12px;
   }
 
-  /* Cover middle: eyebrow + large campaign name */
+  /* Cover middle: report type and name */
   .cover-middle {
     padding-left: 20px;
   }
@@ -102,7 +102,7 @@
     text-transform: uppercase;
   }
 
-  /* Cover bottom: divider + meta */
+  /* Cover bottom: divider and details */
   .cover-bottom {
     padding-left: 20px;
   }
@@ -272,7 +272,7 @@
   }
 
 
-  /* PROGRAM REPORT ADDITIONS, built from the blocks above */
+  /* PROGRAM REPORT */
 
   /* four column variant of the metric cards */
   .mcards.four { grid-template-columns: repeat(4, 1fr); }

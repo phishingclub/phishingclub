@@ -47,7 +47,7 @@
     overflow: hidden;
   }
 
-  /* Left-edge accent bar */
+  /* Accent bar on the left */
   .cover::after {
     content: '';
     position: absolute;
@@ -56,7 +56,7 @@
     background: linear-gradient(to bottom, transparent, var(--accent) 30%, var(--accent) 70%, transparent);
   }
 
-  /* Cover top: logo + confidential on the same baseline */
+  /* Cover top: logo and confidential label */
   .cover-top {
     display: flex;
     justify-content: space-between;
@@ -72,7 +72,7 @@
     padding: 5px 12px;
   }
 
-  /* Cover middle: eyebrow + large campaign name */
+  /* Cover middle: report type and name */
   .cover-middle {
     padding-left: 20px;
   }
@@ -101,7 +101,7 @@
     text-transform: uppercase;
   }
 
-  /* Cover bottom: divider + meta */
+  /* Cover bottom: divider and details */
   .cover-bottom {
     padding-left: 20px;
   }
@@ -305,7 +305,7 @@
     border-radius: 4px;
   }
   .screenshot-caption { font-size: 11px; color: var(--muted); margin-bottom: 10px; }
-  /* sender and subject shown above an email screenshot, like a mail client */
+  /* sender and subject above an email screenshot */
   .email-meta {
     border: 1px solid var(--border);
     border-bottom: none;
@@ -636,8 +636,7 @@
 </div>
 {{end}}
 
-<!-- SCREENSHOTS, rendered with a fake recipient, never a real one. A campaign
-     with more than one template gets the screenshots of each template. -->
+<!-- SCREENSHOTS -->
 {{if gt .TemplateCount 1}}
 {{range $t := .TemplateScreenshots}}
 {{if not (or $t.Email $t.BeforeLandingPage $t.LandingPage $t.AfterLandingPage)}}
