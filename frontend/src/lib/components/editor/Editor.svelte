@@ -187,8 +187,15 @@
 	let localVimMode = externalVimMode !== null ? externalVimMode : $vimModeEnabled;
 	let editor = null;
 	let previewFrame = null;
-	// unique name so the preview form can target this editor's iframe
+	// the next preview loads into a hidden frame and replaces the shown one once
+	// it is ready, so an edit does not flash the preview back to the top
+	let pendingPreviewFrame = null;
+	let pendingPreviewTimeoutID = null;
+	// the scroll position of the shown preview, handed to the next one
+	let previewScroll = { x: 0, y: 0 };
+	// unique names so the preview form can target this editor's iframes
 	let previewFrameName = 'pc-preview-' + Math.random().toString(36).slice(2);
+	let previewFrameCount = 0;
 	let previewRenderDelayID = null;
 	let previewRenderDelay = 250;
 	let isRenderingPreview = false;
@@ -917,6 +924,7 @@
 	};
 
 	onMount(() => {
+		window.addEventListener('message', onPreviewMessage);
 		document.body.classList.add('overflow-hidden');
 		/* @ts-ignore */
 		self.MonacoEnvironment = {
@@ -980,6 +988,8 @@
 
 		return () => {
 			isDestroyed = true;
+			window.removeEventListener('message', onPreviewMessage);
+			if (pendingPreviewTimeoutID) clearTimeout(pendingPreviewTimeoutID);
 			document.body.classList.remove('overflow-hidden');
 			// properly cleanup vim mode first
 			destroyVimMode();
@@ -1050,24 +1060,67 @@
 		updatePreview();
 	};
 
-	// create the named iframe the preview form posts into. the sandboxed server
+	// create a named iframe the preview form posts into. the sandboxed server
 	// response is what isolates the content; the sandbox attribute without
 	// allow-same-origin adds a second layer. a plain iframe, not a shadow root,
-	// so the form can find the frame by name.
+	// so the form can find the frame by name. it stays hidden until it is ready.
 	const createPreviewIframe = () => {
-		if (!shadowContainer) return;
-
-		shadowContainer.innerHTML = '';
-
 		const iframe = document.createElement('iframe');
-		iframe.name = previewFrameName;
+		iframe.name = previewFrameName + '-' + ++previewFrameCount;
 		iframe.sandbox = 'allow-forms allow-modals allow-popups allow-scripts';
 		iframe.title = 'preview';
-		iframe.style.cssText = 'height: 100%; width: 100%; border: none; background: white;';
-
+		iframe.style.cssText =
+			'position: absolute; inset: 0; height: 100%; width: 100%; border: none; background: white; visibility: hidden;';
 		shadowContainer.appendChild(iframe);
+		return iframe;
+	};
 
-		previewFrame = iframe;
+	// show the pending preview in place of the shown one
+	const showPendingPreview = () => {
+		if (pendingPreviewTimeoutID) {
+			clearTimeout(pendingPreviewTimeoutID);
+			pendingPreviewTimeoutID = null;
+		}
+		if (!pendingPreviewFrame) return;
+		pendingPreviewFrame.style.visibility = 'visible';
+		if (previewFrame && previewFrame !== pendingPreviewFrame) previewFrame.remove();
+		previewFrame = pendingPreviewFrame;
+		pendingPreviewFrame = null;
+	};
+
+	// a script added to the end of the preview. it scrolls the new preview to
+	// where the last one was, says when it is ready, and reports where it is
+	// scrolled to. it only sends numbers, the preview stays in its own origin.
+	// a scroll the user makes before the page has loaded is kept
+	const previewScrollScript = (x, y) =>
+		'<script>(function(){' +
+		`var x=${x},y=${y},moved=false;` +
+		'function send(ready){parent.postMessage({pcPreviewScroll:true,ready:ready,x:scrollX,y:scrollY},"*")}' +
+		'function restore(){if(!moved&&(x||y))scrollTo(x,y)}' +
+		'["wheel","touchstart","keydown","mousedown"].forEach(function(t){addEventListener(t,function(){moved=true},{passive:true})});' +
+		'restore();send(true);' +
+		'addEventListener("load",function(){restore();send(false)});' +
+		'var queued=false;addEventListener("scroll",function(){if(queued)return;queued=true;' +
+		'requestAnimationFrame(function(){queued=false;send(false)})},{passive:true});' +
+		'})();<\/script>';
+
+	// only messages from this editor's preview frames count, and only finite
+	// numbers are kept
+	const onPreviewMessage = (e) => {
+		const d = e.data;
+		if (!d || d.pcPreviewScroll !== true) return;
+		const fromShown = previewFrame && e.source === previewFrame.contentWindow;
+		const fromPending = pendingPreviewFrame && e.source === pendingPreviewFrame.contentWindow;
+		if (!fromShown && !fromPending) return;
+		if (fromPending) {
+			if (d.ready === true) showPendingPreview();
+			return;
+		}
+		const x = Number(d.x);
+		const y = Number(d.y);
+		if (Number.isFinite(x) && Number.isFinite(y)) {
+			previewScroll = { x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) };
+		}
 	};
 
 	const updatePreview = async () => {
@@ -1077,16 +1130,24 @@
 		const v = editor.getValue() ?? value;
 		value = v;
 		const content = await replaceTemplateVariables(v);
+		if (!shadowContainer) return;
 
-		if (shadowContainer && !previewFrame) {
-			createPreviewIframe();
-		}
+		// the container is new after the preview was turned off and on
+		if (previewFrame && previewFrame.parentNode !== shadowContainer) previewFrame = null;
+		// a newer edit replaces a preview that is still loading
+		if (pendingPreviewFrame) pendingPreviewFrame.remove();
+		pendingPreviewFrame = createPreviewIframe();
+		// a preview that never says it is ready, such as one whose html keeps the
+		// added script from running, is shown anyway
+		if (pendingPreviewTimeoutID) clearTimeout(pendingPreviewTimeoutID);
+		pendingPreviewTimeoutID = setTimeout(showPendingPreview, 1500);
 
 		// post the content to the backend, which returns it with a sandbox policy
 		// so the preview runs isolated and still loads its own external resources
-		if (previewFrame) {
-			submitPreviewForm(content, previewFrameName);
-		}
+		submitPreviewForm(
+			content + previewScrollScript(previewScroll.x, previewScroll.y),
+			pendingPreviewFrame.name
+		);
 		isRenderingPreview = false;
 	};
 
@@ -1509,13 +1570,13 @@
 					type="button"
 					on:click={async () => {
 						isPreviewVisible = !isPreviewVisible;
+						previewFrame = null;
+						pendingPreviewFrame = null;
 						if (isPreviewVisible) {
-							previewFrame = null;
 							await tick();
 							updatePreview();
-						} else {
-							previewFrame = null;
-							if (shadowContainer) shadowContainer.innerHTML = '';
+						} else if (shadowContainer) {
+							shadowContainer.innerHTML = '';
 						}
 					}}
 					aria-pressed={isPreviewVisible}
@@ -1654,13 +1715,14 @@
 							>
 								<div
 									bind:this={shadowContainer}
+									class="relative"
 									style="width: {A4_WIDTH_PX}px; height: {pageShownHeight /
 										pageScale}px; transform: scale({pageScale}); transform-origin: 0 0;"
 								></div>
 							</div>
 						</div>
 					{:else}
-						<div bind:this={shadowContainer} class="h-full w-full"></div>
+						<div bind:this={shadowContainer} class="relative h-full w-full"></div>
 					{/if}
 				</div>
 			{/if}
