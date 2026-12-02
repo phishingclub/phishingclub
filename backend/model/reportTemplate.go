@@ -96,7 +96,8 @@ type ReportData struct {
 	CampaignEndDate   string
 	CampaignClosedAt  string
 
-	// Totals
+	// Counts. TotalTargets is every recipient in the campaign, and the base
+	// of every "of targets" value below.
 	TotalTargets int64
 	EmailsSent   int64
 	EmailsOpened int64
@@ -106,19 +107,21 @@ type ReportData struct {
 	ResultSubmitted int64
 	ResultReported  int64
 
-	// Formatted percentages (e.g. "45.2"), ready to use directly in templates
+	// Share of targets as a whole number text (e.g. "27"), ready to print.
+	// Each is the matching rate below, rounded.
 	ResultClickedPercent   string
 	ResultSubmittedPercent string
 	ResultReportedPercent  string
 
-	// Float percentages for custom formatting with {{printf "%.1f" .ClickRate}}
+	// Share of targets as an exact number (e.g. 26.666), for own formatting
+	// like {{printf "%.1f" .ClickRate}} or for compare and chart widths
 	SentRate   float64
 	OpenRate   float64
 	ClickRate  float64
 	SubmitRate float64
 	ReportRate float64
 
-	// Relative conversion rates, funnel step to step (formatted strings like "45.2")
+	// Share of the step before, as a whole number text (e.g. "43")
 	OpenedOfSent       string // EmailsOpened / EmailsSent
 	ClickedOfOpened    string // ResultClicked / EmailsOpened
 	SubmittedOfClicked string // ResultSubmitted / ResultClicked
@@ -128,10 +131,10 @@ type ReportData struct {
 	IsTraining               bool
 	TrainingStarted          int64
 	TrainingCompleted        int64
-	TrainingStartedPercent   string  // of recipients
-	TrainingCompletedPercent string  // of recipients
-	TrainingStartedRate      float64 // of recipients
-	TrainingCompletedRate    float64 // of recipients
+	TrainingStartedPercent   string  // of targets, whole number text
+	TrainingCompletedPercent string  // of targets, whole number text
+	TrainingStartedRate      float64 // of targets, exact number
+	TrainingCompletedRate    float64 // of targets, exact number
 	StartedOfOpened          string  // TrainingStarted / EmailsOpened
 	CompletedOfStarted       string  // TrainingCompleted / TrainingStarted
 

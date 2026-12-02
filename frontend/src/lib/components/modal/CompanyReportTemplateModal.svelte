@@ -202,15 +202,16 @@
 						<ReportPreviewPDF {content} kind={reportApiKind(reportKind)} />
 					</div>
 				</div>
-				<!-- the program report has its own sample data and variables, which the
-				editor reads on mount -->
-				{#key reportKind === 'program'}
+				<!-- each report kind has its own sample data, and the program report its
+				own variables, which the editor reads on mount -->
+				{#key reportKind}
 					<Editor
 						bind:this={reportEditor}
 						contentType="report"
 						bind:value={content}
 						reportSample={reportKind === 'program' ? programReportSampleData : null}
 						reportVariables={reportKind === 'program' ? programReportCategories : null}
+						reportTraining={reportKind === 'training'}
 					/>
 				{/key}
 				<FormError message={error} />

@@ -9,6 +9,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
@@ -119,117 +120,81 @@ func reportSampleData(isTraining bool) *model.ReportData {
 			AfterLandingPage:  reportScreenshotPlaceholder(fmt.Sprintf("Template %d: after landing page screenshot", n)),
 		})
 	}
-	group := func(name string, total, clicked, submitted, reported, started, completed int, suppressed bool) model.ReportGroupStat {
-		pct := func(n int) string {
-			if total == 0 {
-				return "0"
-			}
-			return fmt.Sprintf("%d", n*100/total)
-		}
-		return model.ReportGroupStat{
-			Group:                    name,
-			Total:                    total,
-			Clicked:                  clicked,
-			ClickedPercent:           pct(clicked),
-			Submitted:                submitted,
-			SubmittedPercent:         pct(submitted),
-			Reported:                 reported,
-			ReportedPercent:          pct(reported),
-			TrainingStarted:          started,
-			TrainingStartedPercent:   pct(started),
-			TrainingCompleted:        completed,
-			TrainingCompletedPercent: pct(completed),
-			Suppressed:               suppressed,
+	// the sample is built from counts by the same code as a real report, so
+	// every percent and rate in the preview is what a real report would show
+	group := func(name string, total, clicked, submitted, reported, started, completed int, suppressed bool) model.CampaignGroupStat {
+		return model.CampaignGroupStat{
+			Group:             name,
+			Total:             total,
+			Clicked:           clicked,
+			Submitted:         submitted,
+			Reported:          reported,
+			TrainingStarted:   started,
+			TrainingCompleted: completed,
+			Suppressed:        suppressed,
 		}
 	}
-	departments := []model.ReportGroupStat{
+	stats := &model.CampaignResultView{
+		Recipients:          120,
+		EmailsSent:          118,
+		TrackingPixelLoaded: 74,
+		WebsiteLoaded:       32,
+		SubmittedData:       14,
+		Reported:            8,
+	}
+	departments := []model.CampaignGroupStat{
 		group("Engineering", 70, 21, 9, 11, 0, 0, false),
 		group("Sales", 49, 20, 10, 4, 0, 0, false),
 		group("Other (small groups)", 1, 0, 0, 0, 0, 0, true),
 	}
-	positions := []model.ReportGroupStat{
+	positions := []model.CampaignGroupStat{
 		group("Head of operations", 40, 12, 5, 6, 0, 0, false),
 		group("Account Executive", 35, 14, 7, 3, 0, 0, false),
 		group("Other (small groups)", 1, 0, 0, 0, 0, 0, true),
 	}
-	languages := []model.ReportGroupStat{
+	languages := []model.CampaignGroupStat{
 		group("English", 64, 18, 8, 5, 0, 0, false),
 		group("German", 41, 10, 4, 2, 0, 0, false),
 		group("Danish", 15, 4, 2, 1, 0, 0, false),
 	}
-	rd := &model.ReportData{
-		CampaignName:             "Q1 Phishing Simulation",
-		CompanyName:              "World Corp",
-		ReportDate:               time.Now().Format("2006-01-02"),
-		CampaignStartDate:        "2025-01-01",
-		CampaignEndDate:          "2025-01-31",
-		CampaignClosedAt:         "2025-02-01",
-		TotalTargets:             120,
-		EmailsSent:               118,
-		EmailsOpened:             74,
-		ResultClicked:            32,
-		ResultClickedPercent:     "27.1",
-		ResultSubmitted:          14,
-		ResultSubmittedPercent:   "11.9",
-		ResultReported:           8,
-		ResultReportedPercent:    "6.8",
-		OpenedOfSent:             "62.7",
-		ClickedOfOpened:          "43.2",
-		SubmittedOfClicked:       "43.8",
-		SentRate:                 98.3,
-		OpenRate:                 61.7,
-		ClickRate:                26.7,
-		SubmitRate:               11.7,
-		ReportRate:               6.7,
-		StartedOfOpened:          "0",
-		CompletedOfStarted:       "0",
-		TrainingStartedPercent:   "0",
-		TrainingCompletedPercent: "0",
-		GroupsBy:                 "Department",
-		Groups:                   departments,
-		DepartmentGroups:         departments,
-		PositionGroups:           positions,
-		LanguageGroups:           languages,
-		Recipients: []model.ReportRecipient{
-			{FirstName: "Alice", LastName: "Andersen", Email: "alice@worldcorp.test", Department: "Research and Development", Position: "Head of operations", ClickedLink: true, SubmittedData: true},
-			{FirstName: "Bob", LastName: "Berg", Email: "bob@worldcorp.test", Department: "Sales", Position: "Account Executive", ClickedLink: true},
-			{FirstName: "Carol", LastName: "Chan", Email: "carol@worldcorp.test", Department: "Finance", Position: "Analyst", Reported: true},
-		},
-		TemplateScreenshots:         shots,
-		TemplateCount:               len(shots),
-		EmailScreenshot:             shots[0].Email,
-		EmailFrom:                   shots[0].EmailFrom,
-		EmailSubject:                shots[0].EmailSubject,
-		BeforeLandingPageScreenshot: shots[0].BeforeLandingPage,
-		LandingPageScreenshot:       shots[0].LandingPage,
-		AfterLandingPageScreenshot:  shots[0].AfterLandingPage,
+	recipients := []model.ReportRecipient{
+		{FirstName: "Alice", LastName: "Andersen", Email: "alice@worldcorp.test", Department: "Research and Development", Position: "Head of operations", ClickedLink: true, SubmittedData: true},
+		{FirstName: "Bob", LastName: "Berg", Email: "bob@worldcorp.test", Department: "Sales", Position: "Account Executive", ClickedLink: true},
+		{FirstName: "Carol", LastName: "Chan", Email: "carol@worldcorp.test", Department: "Finance", Position: "Analyst", Reported: true},
 	}
+	campaignName := "Q1 Phishing Simulation"
 	if isTraining {
-		rd.CampaignName = "Q1 Awareness Training"
-		rd.IsTraining = true
-		rd.TrainingStarted = 52
-		rd.TrainingCompleted = 41
-		rd.TrainingStartedPercent = "43.3"
-		rd.TrainingCompletedPercent = "34.2"
-		rd.TrainingStartedRate = 43.3
-		rd.TrainingCompletedRate = 34.2
-		rd.StartedOfOpened = "70.3"
-		rd.CompletedOfStarted = "78.8"
-		rd.Groups = []model.ReportGroupStat{
+		campaignName = "Q1 Awareness Training"
+		stats.TrainingStarted = 52
+		stats.TrainingCompleted = 41
+		departments = []model.CampaignGroupStat{
 			group("Engineering", 70, 0, 0, 0, 31, 25, false),
 			group("Sales", 49, 0, 0, 0, 21, 16, false),
 			group("Other (small groups)", 1, 0, 0, 0, 0, 0, true),
 		}
-		rd.DepartmentGroups = rd.Groups
-		rd.LanguageGroups = []model.ReportGroupStat{
+		languages = []model.CampaignGroupStat{
 			group("English", 64, 0, 0, 0, 29, 23, false),
 			group("German", 41, 0, 0, 0, 17, 13, false),
 			group("Danish", 15, 0, 0, 0, 6, 5, false),
 		}
-		for i := range rd.Recipients {
-			rd.Recipients[i].TrainingStarted = i < 2
-			rd.Recipients[i].TrainingCompleted = i == 0
+		for i := range recipients {
+			recipients[i].TrainingStarted = i < 2
+			recipients[i].TrainingCompleted = i == 0
 		}
 	}
+	campaign := &model.Campaign{IsTraining: nullable.NewNullableWithValue(isTraining)}
+	rd := buildReportData(campaignName, "World Corp", campaign, stats, recipients, departments, "Department", departments, positions)
+	rd.CampaignStartDate = "2025-01-01"
+	rd.CampaignEndDate = "2025-01-31"
+	rd.CampaignClosedAt = "2025-02-01"
+	rd.LanguageGroups = toReportGroupStats(languages)
+	rd.TemplateScreenshots = shots
+	rd.TemplateCount = len(shots)
+	rd.EmailScreenshot = shots[0].Email
+	rd.EmailFrom = shots[0].EmailFrom
+	rd.EmailSubject = shots[0].EmailSubject
+	rd.BeforeLandingPageScreenshot = shots[0].BeforeLandingPage
+	rd.LandingPageScreenshot = shots[0].LandingPage
+	rd.AfterLandingPageScreenshot = shots[0].AfterLandingPage
 	return rd
 }

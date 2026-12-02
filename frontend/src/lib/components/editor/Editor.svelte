@@ -180,6 +180,8 @@
 	// insert menu offers, the campaign report ones when not set. Read on mount
 	export let reportSample = null;
 	export let reportVariables = null;
+	// for a campaign report, true previews with the training sample data
+	export let reportTraining = false;
 	// height of the editor and preview area when not expanded, any CSS length
 	export let height = 'max(16rem, min(55vh, calc(100dvh - 20rem)))';
 	let localVimMode = externalVimMode !== null ? externalVimMode : $vimModeEnabled;
@@ -284,51 +286,57 @@
 	})();
 
 	const reportCategories = {
+		// one naming scheme: "(count)" is a number of people, "% of targets" is
+		// out of everyone in the campaign, "% of opened" and the like is out of
+		// the step before. "rounded" prints a whole number like 27, "one decimal"
+		// prints a number like 26.7
 		'Campaign Info': [
-			{ label: 'Campaign Name', text: '{{.CampaignName}}' },
-			{ label: 'Company Name', text: '{{.CompanyName}}' },
-			{ label: 'Report Date', text: '{{.ReportDate}}' },
-			{ label: 'Start Date', text: '{{.CampaignStartDate}}' },
-			{ label: 'End Date', text: '{{.CampaignEndDate}}' },
-			{ label: 'Closed At', text: '{{.CampaignClosedAt}}' },
-			{ label: 'Total Targets', text: '{{.TotalTargets}}' },
-			{ label: 'Is anonymous campaign', text: '{{.Anonymous}}' }
+			{ label: 'Campaign name', text: '{{.CampaignName}}' },
+			{ label: 'Company name', text: '{{.CompanyName}}' },
+			{ label: 'Report date', text: '{{.ReportDate}}' },
+			{ label: 'Start date', text: '{{.CampaignStartDate}}' },
+			{ label: 'End date', text: '{{.CampaignEndDate}}' },
+			{ label: 'Closed date', text: '{{.CampaignClosedAt}}' },
+			{ label: 'Anonymous campaign (if)', text: '{{if .Anonymous}}\n\n{{end}}' }
 		],
-		Results: [
-			{ label: 'Emails Sent', text: '{{.EmailsSent}}' },
-			{ label: 'Emails Opened', text: '{{.EmailsOpened}}' },
+		Counts: [
+			{ label: 'Targets (count)', text: '{{.TotalTargets}}' },
+			{ label: 'Emails sent (count)', text: '{{.EmailsSent}}' },
+			{ label: 'Emails opened (count)', text: '{{.EmailsOpened}}' },
 			{ label: 'Clicked (count)', text: '{{.ResultClicked}}' },
-			{ label: 'Clicked (% of total)', text: '{{.ResultClickedPercent}}' },
-			{ label: 'Submitted (count)', text: '{{.ResultSubmitted}}' },
-			{ label: 'Submitted (% of total)', text: '{{.ResultSubmittedPercent}}' },
-			{ label: 'Reported (count)', text: '{{.ResultReported}}' },
-			{ label: 'Reported (% of total)', text: '{{.ResultReportedPercent}}' }
+			{ label: 'Submitted data (count)', text: '{{.ResultSubmitted}}' },
+			{ label: 'Reported (count)', text: '{{.ResultReported}}' }
 		],
-		'Conversion & Rates': [
-			{ label: 'Opened of sent (%)', text: '{{.OpenedOfSent}}' },
-			{ label: 'Clicked of opened (%)', text: '{{.ClickedOfOpened}}' },
-			{ label: 'Submitted of clicked (%)', text: '{{.SubmittedOfClicked}}' },
-			{ label: 'Sent rate (0-100)', text: '{{.SentRate}}' },
-			{ label: 'Open rate (0-100)', text: '{{.OpenRate}}' },
-			{ label: 'Click rate (0-100)', text: '{{.ClickRate}}' },
-			{ label: 'Submit rate (0-100)', text: '{{.SubmitRate}}' },
-			{ label: 'Report rate (0-100)', text: '{{.ReportRate}}' }
+		'% of targets': [
+			{ label: 'Sent % of targets, one decimal', text: '{{printf "%.1f" .SentRate}}' },
+			{ label: 'Opened % of targets, one decimal', text: '{{printf "%.1f" .OpenRate}}' },
+			{ label: 'Clicked % of targets, rounded', text: '{{.ResultClickedPercent}}' },
+			{ label: 'Clicked % of targets, one decimal', text: '{{printf "%.1f" .ClickRate}}' },
+			{ label: 'Submitted data % of targets, rounded', text: '{{.ResultSubmittedPercent}}' },
+			{ label: 'Submitted data % of targets, one decimal', text: '{{printf "%.1f" .SubmitRate}}' },
+			{ label: 'Reported % of targets, rounded', text: '{{.ResultReportedPercent}}' },
+			{ label: 'Reported % of targets, one decimal', text: '{{printf "%.1f" .ReportRate}}' }
+		],
+		'% of step before': [
+			{ label: 'Opened % of sent, rounded', text: '{{.OpenedOfSent}}' },
+			{ label: 'Clicked % of opened, rounded', text: '{{.ClickedOfOpened}}' },
+			{ label: 'Submitted data % of clicked, rounded', text: '{{.SubmittedOfClicked}}' }
 		],
 		'Awareness Training': [
-			{ label: 'Is training campaign', text: '{{.IsTraining}}' },
-			{ label: 'Training Started (count)', text: '{{.TrainingStarted}}' },
-			{ label: 'Training Started (% of total)', text: '{{.TrainingStartedPercent}}' },
-			{ label: 'Training Started rate (0-100)', text: '{{.TrainingStartedRate}}' },
-			{ label: 'Training Completed (count)', text: '{{.TrainingCompleted}}' },
-			{ label: 'Training Completed (% of total)', text: '{{.TrainingCompletedPercent}}' },
-			{ label: 'Training Completed rate (0-100)', text: '{{.TrainingCompletedRate}}' },
-			{ label: 'Started of opened (%)', text: '{{.StartedOfOpened}}' },
-			{ label: 'Completed of started (%)', text: '{{.CompletedOfStarted}}' }
+			{ label: 'Training campaign (if)', text: '{{if .IsTraining}}\n\n{{end}}' },
+			{ label: 'Training started (count)', text: '{{.TrainingStarted}}' },
+			{ label: 'Training started % of targets, rounded', text: '{{.TrainingStartedPercent}}' },
+			{ label: 'Training started % of targets, one decimal', text: '{{printf "%.1f" .TrainingStartedRate}}' },
+			{ label: 'Training started % of opened, rounded', text: '{{.StartedOfOpened}}' },
+			{ label: 'Training completed (count)', text: '{{.TrainingCompleted}}' },
+			{ label: 'Training completed % of targets, rounded', text: '{{.TrainingCompletedPercent}}' },
+			{ label: 'Training completed % of targets, one decimal', text: '{{printf "%.1f" .TrainingCompletedRate}}' },
+			{ label: 'Training completed % of started, rounded', text: '{{.CompletedOfStarted}}' }
 		],
 		'Group Breakdown': [
-			{ label: 'Grouped By (default dimension name)', text: '{{.GroupsBy}}' },
+			{ label: 'Group rows name (Department or Position)', text: '{{.GroupsBy}}' },
 			{
-				label: 'Group rows: default dimension (loop)',
+				label: 'Group rows by department, else position (loop)',
 				text: `{{range .Groups}}
 <tr>
   <td>{{.Group}}</td>
@@ -344,7 +352,7 @@
 {{end}}`
 			},
 			{
-				label: 'Group rows: by department (loop)',
+				label: 'Group rows by department (loop)',
 				text: `{{range .DepartmentGroups}}
 <tr>
   <td>{{.Group}}</td>
@@ -360,7 +368,7 @@
 {{end}}`
 			},
 			{
-				label: 'Group rows: by position (loop)',
+				label: 'Group rows by position (loop)',
 				text: `{{range .PositionGroups}}
 <tr>
   <td>{{.Group}}</td>
@@ -376,7 +384,7 @@
 {{end}}`
 			},
 			{
-				label: 'Group rows: by language (loop)',
+				label: 'Group rows by language (loop)',
 				text: `{{range .LanguageGroups}}
 <tr>
   <td>{{.Group}}</td>
@@ -392,7 +400,7 @@
 {{end}}`
 			},
 			{
-				label: 'Group rows: training (loop)',
+				label: 'Group rows with training results (loop)',
 				text: `{{range .Groups}}
 <tr>
   <td>{{.Group}}</td>
@@ -410,24 +418,24 @@
 		],
 		Screenshots: [
 			{
-				label: 'Email Screenshot',
+				label: 'Email screenshot',
 				text: '{{if .EmailScreenshot}}<img src="{{.EmailScreenshot}}" style="width:100%">{{end}}'
 			},
-			{ label: 'Email From', text: '{{.EmailFrom}}' },
-			{ label: 'Email Subject', text: '{{.EmailSubject}}' },
+			{ label: 'Email from', text: '{{.EmailFrom}}' },
+			{ label: 'Email subject', text: '{{.EmailSubject}}' },
 			{
-				label: 'Before Landing Page Screenshot',
+				label: 'Before landing page screenshot',
 				text: '{{if .BeforeLandingPageScreenshot}}<img src="{{.BeforeLandingPageScreenshot}}" style="width:100%">{{end}}'
 			},
 			{
-				label: 'Landing Page Screenshot',
+				label: 'Landing page screenshot',
 				text: '{{if .LandingPageScreenshot}}<img src="{{.LandingPageScreenshot}}" style="width:100%">{{end}}'
 			},
 			{
-				label: 'After Landing Page Screenshot',
+				label: 'After landing page screenshot',
 				text: '{{if .AfterLandingPageScreenshot}}<img src="{{.AfterLandingPageScreenshot}}" style="width:100%">{{end}}'
 			},
-			{ label: 'Template Count', text: '{{.TemplateCount}}' },
+			{ label: 'Templates (count)', text: '{{.TemplateCount}}' },
 			{
 				label: 'More than one template (if)',
 				text: `{{if gt .TemplateCount 1}}
@@ -470,22 +478,61 @@
 	// text/template on the server; the preview engine below imitates the subset it
 	// uses (fields, $ and range variables, if/else, range, compare and printf) so
 	// the preview shows values, not raw tags.
+	// the sample numbers are counts, and every percent and rate is worked out
+	// from them the way the server does it, so the preview matches a real report
+	// and the backend PDF preview (service/reportPreview.go)
+	const sampleRate = (count, total) => (total ? (count / total) * 100 : 0);
+	// a whole number like Go's printf "%.0f", which rounds a half to even
+	const samplePct = (count, total) => {
+		const v = sampleRate(count, total);
+		const f = Math.floor(v);
+		const d = v - f;
+		return String(d > 0.5 || (d === 0.5 && f % 2 === 1) ? f + 1 : f);
+	};
+	// arguments in the order of the backend sample: name, total, clicked,
+	// submitted, reported, training started, training completed, suppressed
+	const sampleGroup = (Group, Total, Clicked, Submitted, Reported, TrainingStarted, TrainingCompleted, Suppressed = false) => ({
+		Group,
+		Total,
+		Clicked,
+		ClickedPercent: samplePct(Clicked, Total),
+		Submitted,
+		SubmittedPercent: samplePct(Submitted, Total),
+		Reported,
+		ReportedPercent: samplePct(Reported, Total),
+		TrainingStarted,
+		TrainingStartedPercent: samplePct(TrainingStarted, Total),
+		TrainingCompleted,
+		TrainingCompletedPercent: samplePct(TrainingCompleted, Total),
+		Suppressed
+	});
 	const sampleDepartmentGroups = [
-		{ Group: 'Engineering', Total: 70, Clicked: 21, ClickedPercent: '30', Submitted: 9, SubmittedPercent: '13', Reported: 11, ReportedPercent: '16', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: false },
-		{ Group: 'Sales', Total: 49, Clicked: 20, ClickedPercent: '41', Submitted: 10, SubmittedPercent: '20', Reported: 4, ReportedPercent: '8', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: false },
-		{ Group: 'Other (small groups)', Total: 1, Clicked: 0, ClickedPercent: '0', Submitted: 0, SubmittedPercent: '0', Reported: 0, ReportedPercent: '0', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: true }
+		sampleGroup('Engineering', 70, 21, 9, 11, 0, 0),
+		sampleGroup('Sales', 49, 20, 10, 4, 0, 0),
+		sampleGroup('Other (small groups)', 1, 0, 0, 0, 0, 0, true)
 	];
 	const samplePositionGroups = [
-		{ Group: 'Head of operations', Total: 40, Clicked: 12, ClickedPercent: '30', Submitted: 5, SubmittedPercent: '13', Reported: 6, ReportedPercent: '15', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: false },
-		{ Group: 'Account Executive', Total: 35, Clicked: 14, ClickedPercent: '40', Submitted: 7, SubmittedPercent: '20', Reported: 3, ReportedPercent: '9', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: false },
-		{ Group: 'Other (small groups)', Total: 1, Clicked: 0, ClickedPercent: '0', Submitted: 0, SubmittedPercent: '0', Reported: 0, ReportedPercent: '0', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: true }
+		sampleGroup('Head of operations', 40, 12, 5, 6, 0, 0),
+		sampleGroup('Account Executive', 35, 14, 7, 3, 0, 0),
+		sampleGroup('Other (small groups)', 1, 0, 0, 0, 0, 0, true)
 	];
 	// filled only when the recipients got more than one language
 	const sampleLanguageGroups = [
-		{ Group: 'English', Total: 64, Clicked: 19, ClickedPercent: '30', Submitted: 8, SubmittedPercent: '13', Reported: 7, ReportedPercent: '11', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: false },
-		{ Group: 'German', Total: 41, Clicked: 10, ClickedPercent: '24', Submitted: 5, SubmittedPercent: '12', Reported: 1, ReportedPercent: '2', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: false },
-		{ Group: 'Danish', Total: 15, Clicked: 3, ClickedPercent: '20', Submitted: 1, SubmittedPercent: '7', Reported: 0, ReportedPercent: '0', TrainingStarted: 0, TrainingStartedPercent: '0', TrainingCompleted: 0, TrainingCompletedPercent: '0', Suppressed: false }
+		sampleGroup('English', 64, 18, 8, 5, 0, 0),
+		sampleGroup('German', 41, 10, 4, 2, 0, 0),
+		sampleGroup('Danish', 15, 4, 2, 1, 0, 0)
 	];
+	const sampleTrainingDepartmentGroups = [
+		sampleGroup('Engineering', 70, 0, 0, 0, 31, 25),
+		sampleGroup('Sales', 49, 0, 0, 0, 21, 16),
+		sampleGroup('Other (small groups)', 1, 0, 0, 0, 0, 0, true)
+	];
+	const sampleTrainingLanguageGroups = [
+		sampleGroup('English', 64, 0, 0, 0, 29, 23),
+		sampleGroup('German', 41, 0, 0, 0, 17, 13),
+		sampleGroup('Danish', 15, 0, 0, 0, 6, 5)
+	];
+	const sampleCounts = { targets: 120, sent: 118, opened: 74, clicked: 32, submitted: 14, reported: 8, started: 52, completed: 41 };
 	// neutral placeholder image standing in for a screenshot in the preview.
 	// the label is fixed text from this file, never user input
 	const screenshotPlaceholder = (label) =>
@@ -511,27 +558,27 @@
 	const reportSampleData = {
 		CampaignName: 'Q1 Phishing Simulation',
 		CompanyName: 'World Corp',
-		ReportDate: new Date().toLocaleDateString(),
+		ReportDate: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
 		CampaignStartDate: '2025-01-01',
 		CampaignEndDate: '2025-01-31',
 		CampaignClosedAt: '2025-02-01',
-		TotalTargets: 120,
-		EmailsSent: 118,
-		EmailsOpened: 74,
-		ResultClicked: 32,
-		ResultClickedPercent: '27.1',
-		ResultSubmitted: 14,
-		ResultSubmittedPercent: '11.9',
-		ResultReported: 8,
-		ResultReportedPercent: '6.8',
-		OpenedOfSent: '62.7',
-		ClickedOfOpened: '43.2',
-		SubmittedOfClicked: '43.8',
-		SentRate: 98.3,
-		OpenRate: 61.7,
-		ClickRate: 26.7,
-		SubmitRate: 11.7,
-		ReportRate: 6.7,
+		TotalTargets: sampleCounts.targets,
+		EmailsSent: sampleCounts.sent,
+		EmailsOpened: sampleCounts.opened,
+		ResultClicked: sampleCounts.clicked,
+		ResultClickedPercent: samplePct(sampleCounts.clicked, sampleCounts.targets),
+		ResultSubmitted: sampleCounts.submitted,
+		ResultSubmittedPercent: samplePct(sampleCounts.submitted, sampleCounts.targets),
+		ResultReported: sampleCounts.reported,
+		ResultReportedPercent: samplePct(sampleCounts.reported, sampleCounts.targets),
+		OpenedOfSent: samplePct(sampleCounts.opened, sampleCounts.sent),
+		ClickedOfOpened: samplePct(sampleCounts.clicked, sampleCounts.opened),
+		SubmittedOfClicked: samplePct(sampleCounts.submitted, sampleCounts.clicked),
+		SentRate: sampleRate(sampleCounts.sent, sampleCounts.targets),
+		OpenRate: sampleRate(sampleCounts.opened, sampleCounts.targets),
+		ClickRate: sampleRate(sampleCounts.clicked, sampleCounts.targets),
+		SubmitRate: sampleRate(sampleCounts.submitted, sampleCounts.targets),
+		ReportRate: sampleRate(sampleCounts.reported, sampleCounts.targets),
 		IsTraining: false,
 		Anonymous: false,
 		TrainingStarted: 0,
@@ -561,6 +608,28 @@
 			{ FirstName: 'Bob', LastName: 'Berg', Email: 'bob@worldcorp.test', Department: 'Sales', Position: 'Account Executive', ClickedLink: true, SubmittedData: false, Reported: false },
 			{ FirstName: 'Carol', LastName: 'Chan', Email: 'carol@worldcorp.test', Department: 'Finance', Position: 'Analyst', ClickedLink: false, SubmittedData: false, Reported: true }
 		]
+	};
+	// the training report sample, the same campaign with its training results
+	const reportTrainingSampleData = {
+		...reportSampleData,
+		CampaignName: 'Q1 Awareness Training',
+		IsTraining: true,
+		TrainingStarted: sampleCounts.started,
+		TrainingCompleted: sampleCounts.completed,
+		TrainingStartedPercent: samplePct(sampleCounts.started, sampleCounts.targets),
+		TrainingCompletedPercent: samplePct(sampleCounts.completed, sampleCounts.targets),
+		TrainingStartedRate: sampleRate(sampleCounts.started, sampleCounts.targets),
+		TrainingCompletedRate: sampleRate(sampleCounts.completed, sampleCounts.targets),
+		StartedOfOpened: samplePct(sampleCounts.started, sampleCounts.opened),
+		CompletedOfStarted: samplePct(sampleCounts.completed, sampleCounts.started),
+		Groups: sampleTrainingDepartmentGroups,
+		DepartmentGroups: sampleTrainingDepartmentGroups,
+		LanguageGroups: sampleTrainingLanguageGroups,
+		Recipients: reportSampleData.Recipients.map((r, i) => ({
+			...r,
+			TrainingStarted: i < 2,
+			TrainingCompleted: i === 0
+		}))
 	};
 
 	// format a value the way Go's printf "%.Nf" would, for the preview only
@@ -777,7 +846,7 @@
 	// start at the root report data, like Go's Execute
 	function renderReportPreview(text) {
 		try {
-			const sample = reportSample ?? reportSampleData;
+			const sample = reportSample ?? (reportTraining ? reportTrainingSampleData : reportSampleData);
 			return renderReportNodes(parseReportTemplate(text), {
 				root: sample,
 				dot: sample,
