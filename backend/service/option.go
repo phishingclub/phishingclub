@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"strconv"
+	"sync/atomic"
+	"time"
 
 	"github.com/go-errors/errors"
 	"github.com/google/uuid"
@@ -141,6 +143,47 @@ func (o *Option) AuthorizeSetLogLevel(session *model.Session) error {
 	return nil
 }
 
+// installLocation is the zone of the time_zone option, nil for the
+// server's own zone. It is read on every printed date, so it is kept in
+// memory and set when the option is loaded or saved
+var installLocation atomic.Pointer[time.Location]
+
+// InstallLocation returns the time zone the dates the server prints are in,
+// the zone of the time_zone option or the server's own zone
+func InstallLocation() *time.Location {
+	if loc := installLocation.Load(); loc != nil {
+		return loc
+	}
+	return time.Local
+}
+
+// parseInstallTimeZone returns the zone of a time_zone option value, nil for
+// an empty value, which is the server's own zone
+func parseInstallTimeZone(name string) (*time.Location, error) {
+	if name == "" {
+		return nil, nil
+	}
+	tz, err := vo.NewCampaignTimeZone(name)
+	if err != nil {
+		return nil, validate.WrapErrorWithField(
+			errs.NewValidationError(errors.New("unknown time zone")),
+			"time zone",
+		)
+	}
+	return tz.Location(), nil
+}
+
+// SetInstallTimeZone sets the zone the dates the server prints are in from a
+// time_zone option value. An empty value is the server's own zone
+func SetInstallTimeZone(name string) error {
+	loc, err := parseInstallTimeZone(name)
+	if err != nil {
+		return err
+	}
+	installLocation.Store(loc)
+	return nil
+}
+
 // isValidDisplayMode reports if v is a known display mode value
 func isValidDisplayMode(v string) bool {
 	switch v {
@@ -259,6 +302,11 @@ func (o *Option) SetOptionByKey(
 		}
 	case data.OptionKeyObfuscationTemplate:
 		// is allow listed
+	case data.OptionKeyTimeZone:
+		if _, err := parseInstallTimeZone(v); err != nil {
+			o.Logger.Debugw("invalid time zone", "value", v)
+			return err
+		}
 	default:
 		o.Logger.Debugw("invalid settings key", "key", k)
 		return validate.WrapErrorWithField(
@@ -279,6 +327,12 @@ func (o *Option) SetOptionByKey(
 	if err != nil {
 		o.Logger.Errorw("failed to update option by key", "error", err)
 		return err
+	}
+	// the zone is used from memory, so a saved zone takes effect at once
+	if k == data.OptionKeyTimeZone {
+		if err := SetInstallTimeZone(v); err != nil {
+			return err
+		}
 	}
 	o.AuditLogAuthorized(ae)
 	return nil

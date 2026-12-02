@@ -300,6 +300,28 @@ func SeedSettings(
 		}
 	}
 	{
+		// seed the time zone option, empty is the server's own zone
+		id := uuid.New()
+		var c int64
+		res := db.
+			Model(&database.Option{}).
+			Where("key = ?", data.OptionKeyTimeZone).
+			Count(&c)
+		if res.Error != nil {
+			return errs.Wrap(res.Error)
+		}
+		if c == 0 {
+			res = db.Create(&database.Option{
+				ID:    &id,
+				Key:   data.OptionKeyTimeZone,
+				Value: "",
+			})
+			if res.Error != nil {
+				return errs.Wrap(res.Error)
+			}
+		}
+	}
+	{
 		// seed sso option
 		id := uuid.New()
 		var c int64

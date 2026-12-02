@@ -9784,11 +9784,14 @@ func buildReportData(
 		}
 		return fmt.Sprintf("%.0f", float64(numerator)/float64(denominator)*100)
 	}
+	// every report date is in the install time zone, so a downloaded and an
+	// emailed report show the same dates
+	loc := InstallLocation()
 	formatDate := func(t *time.Time) string {
 		if t == nil {
 			return ""
 		}
-		return t.Format("2006-01-02")
+		return t.In(loc).Format("2006-01-02")
 	}
 	var startDate, endDate, closedAt string
 	if v, err := campaign.SendStartAt.Get(); err == nil {
@@ -9803,7 +9806,7 @@ func buildReportData(
 	return &model.ReportData{
 		CampaignName:           campaignName,
 		CompanyName:            companyName,
-		ReportDate:             time.Now().Format("January 2, 2006"),
+		ReportDate:             time.Now().In(loc).Format("January 2, 2006"),
 		CampaignStartDate:      startDate,
 		CampaignEndDate:        endDate,
 		CampaignClosedAt:       closedAt,

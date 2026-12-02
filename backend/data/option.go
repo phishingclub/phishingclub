@@ -56,6 +56,11 @@ const (
 
 	OptionKeyReportPDFEnabled = "report_pdf_enabled"
 
+	// OptionKeyTimeZone is the IANA time zone the dates the server prints are
+	// in, such as report dates and the date template function. Empty is the
+	// server's own zone
+	OptionKeyTimeZone = "time_zone"
+
 	// OptionKeyScimDomain is the single global domain on which SCIM provisioning
 	// endpoints are served by the phishing server. Empty disables SCIM serving.
 	OptionKeyScimDomain = "scim_domain"

@@ -11,6 +11,7 @@
 	import FormButton from '$lib/components/FormButton.svelte';
 	import FormError from '$lib/components/FormError.svelte';
 	import TextField from '$lib/components/TextField.svelte';
+	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 	import CampaignDefaultsModal from '$lib/components/modal/CampaignDefaultsModal.svelte';
 	import CampaignDefaultsStatus from '$lib/components/company/CampaignDefaultsStatus.svelte';
 
@@ -20,8 +21,25 @@
 
 	let formValues = {
 		maxFileSize: null,
-		repeatOffenderMonths: null
+		repeatOffenderMonths: null,
+		timeZone: ''
 	};
+
+	// the zones the server accepts, the same areas as a campaign time zone.
+	// empty is the server's own zone
+	const TIME_ZONE_AREAS = [
+		'Africa', 'America', 'Antarctica', 'Arctic', 'Asia', 'Atlantic',
+		'Australia', 'Europe', 'Indian', 'Pacific', 'Etc'
+	];
+	const supportedZones =
+		typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+	const timeZoneOptions = [
+		{ value: '', label: 'Server time zone' },
+		{ value: 'UTC', label: 'UTC' },
+		...supportedZones
+			.filter((z) => TIME_ZONE_AREAS.includes(z.split('/')[0]) && z.includes('/'))
+			.map((z) => ({ value: z, label: z }))
+	];
 	let updateSettingsError = '';
 	let isCampaignDefaultsModalVisible = false;
 
@@ -82,6 +100,12 @@
 			} else {
 				throw resRepeat.error;
 			}
+			const resZone = immediateResponseHandler(await api.option.get('time_zone'));
+			if (resZone.success) {
+				formValues.timeZone = resZone.data.value ?? '';
+			} else {
+				throw resZone.error;
+			}
 		} catch (err) {
 			console.error(err);
 		}
@@ -101,6 +125,11 @@
 			);
 			if (!resRepeat.success) {
 				updateSettingsError = resRepeat.error;
+				return;
+			}
+			const resZone = await api.option.set('time_zone', formValues.timeZone ?? '');
+			if (!resZone.success) {
+				updateSettingsError = resZone.error;
 				return;
 			}
 			addToast('Settings updated', 'Success');
@@ -144,7 +173,10 @@
 		</div>
 	</SettingsCard>
 
-	<SettingsCard title="General Settings" description="Upload limits and how long repeat offenders are remembered.">
+	<SettingsCard
+		title="General Settings"
+		description="Upload limits, how long repeat offenders are remembered and the time zone of dates the server prints."
+	>
 		<Form on:submit={onClickUpdateSettings} fullWidth>
 			<TextField required width="full" type="number" min="1" bind:value={formValues.maxFileSize}
 				>Upload max file size (MB)</TextField
@@ -156,6 +188,14 @@
 				min={1}
 				max={1000}
 				bind:value={formValues.repeatOffenderMonths}>Repeat offender memory (months)</TextField
+			>
+			<TextFieldSelect
+				id="timeZone"
+				size="full"
+				options={timeZoneOptions}
+				bind:value={formValues.timeZone}
+				toolTipText="Campaign report dates and the date template function in emails and pages use this zone. Programs and scheduling keep their own zone."
+				>Time zone</TextFieldSelect
 			>
 			<FormError message={updateSettingsError} />
 			<div class="mt-6 flex justify-end">

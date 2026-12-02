@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/data"
@@ -90,5 +91,27 @@ func TestSetOptionByKeyUnknownKeyHidesValue(t *testing.T) {
 	})
 	if strings.Contains(buf.String(), "pasted-secret-value") {
 		t.Fatalf("the value of an unknown key reached the audit log: %q", buf.String())
+	}
+}
+
+func TestInstallTimeZone(t *testing.T) {
+	t.Cleanup(func() { installLocation.Store(nil) })
+	if err := SetInstallTimeZone(""); err != nil || InstallLocation() != time.Local {
+		t.Fatalf("an empty zone must be the server zone, got %v %v", InstallLocation(), err)
+	}
+	for _, bad := range []string{"Local", "Mars/Base", "Europe/Nowhere", "../etc"} {
+		if err := SetInstallTimeZone(bad); err == nil {
+			t.Errorf("%q must be rejected", bad)
+		}
+	}
+	// a zone 14 hours ahead of UTC is a day ahead of every other zone for 10
+	// hours a day, so the date function must print its own day
+	if err := SetInstallTimeZone("Pacific/Kiritimati"); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Now().In(InstallLocation()).Format("2006-01-02 15")
+	date := TemplateFuncs()["date"].(func(string, ...int) string)
+	if got := date("Y-m-d H"); got != want {
+		t.Errorf("date printed %q, want %q in the install zone", got, want)
 	}
 }

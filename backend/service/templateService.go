@@ -1019,7 +1019,7 @@ func TemplateFuncs() template.FuncMap {
 			if len(offsetSeconds) > 0 {
 				offset = offsetSeconds[0]
 			}
-			targetTime := time.Now().Add(time.Duration(offset) * time.Second)
+			targetTime := time.Now().In(InstallLocation()).Add(time.Duration(offset) * time.Second)
 			return formatDate(targetTime, format)
 		},
 		"base64": func(s string) string {

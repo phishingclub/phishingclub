@@ -86,7 +86,8 @@ func (r *ReportTemplate) ToDBMap() map[string]any {
 }
 
 // ReportData is the data context passed to a report HTML template for rendering.
-// Date fields are pre-formatted as "YYYY-MM-DD" strings (empty when not set).
+// Date fields are dates in the install time zone formatted as "YYYY-MM-DD"
+// strings (empty when not set), ReportDate as "January 2, 2006".
 type ReportData struct {
 	// Campaign identity
 	CampaignName string

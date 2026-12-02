@@ -37,6 +37,7 @@ import (
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/seed"
+	"github.com/phishingclub/phishingclub/service"
 	"github.com/phishingclub/phishingclub/sso"
 	"github.com/phishingclub/phishingclub/task"
 	"github.com/phishingclub/phishingclub/version"
@@ -239,6 +240,7 @@ func main() {
 		db.Logger = db.Logger.LogMode(gormLogger.Silent)
 		atomicLogger.SetLevel(zap.InfoLevel)
 	}
+	loadTimeZone(db, logger)
 	// output debug information
 	/*
 		wd, err := os.Getwd()
@@ -824,6 +826,25 @@ func setLogLevels(db *gorm.DB, atomicLogger *zap.AtomicLevel, forceDebug bool) e
 		atomicLogger.SetLevel(zap.ErrorLevel)
 	}
 	return nil
+}
+
+// loadTimeZone sets the time zone the server prints dates in from the stored
+// option. A missing option or a stored zone that no longer loads leaves the
+// server's own zone, so the start never stops on it
+func loadTimeZone(db *gorm.DB, logger *zap.SugaredLogger) {
+	var timeZone database.Option
+	res := db.
+		Where("key = ?", data.OptionKeyTimeZone).
+		First(&timeZone)
+	if res.Error != nil {
+		if !errors.Is(res.Error, gorm.ErrRecordNotFound) {
+			logger.Warnw("failed to read the time zone, using the server time zone", "error", res.Error)
+		}
+		return
+	}
+	if err := service.SetInstallTimeZone(timeZone.Value); err != nil {
+		logger.Warnw("stored time zone is unknown, using the server time zone", "timeZone", timeZone.Value)
+	}
 }
 
 // lockMode is how a run of the binary uses the instance lock
