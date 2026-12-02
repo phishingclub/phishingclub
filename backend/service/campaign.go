@@ -9885,6 +9885,15 @@ func toReportGroupStats(groups []model.CampaignGroupStat) []model.ReportGroupSta
 		}
 		return fmt.Sprintf("%.0f", float64(count)/float64(total)*100)
 	}
+	groupRate := func(count, total int) float64 {
+		if count < 0 {
+			return -1 // withheld, like the count
+		}
+		if total == 0 {
+			return 0
+		}
+		return float64(count) / float64(total) * 100
+	}
 	out := make([]model.ReportGroupStat, 0, len(groups))
 	for _, g := range groups {
 		out = append(out, model.ReportGroupStat{
@@ -9900,6 +9909,11 @@ func toReportGroupStats(groups []model.CampaignGroupStat) []model.ReportGroupSta
 			TrainingStartedPercent:   groupPct(g.TrainingStarted, g.Total),
 			TrainingCompleted:        g.TrainingCompleted,
 			TrainingCompletedPercent: groupPct(g.TrainingCompleted, g.Total),
+			ClickedRate:              groupRate(g.Clicked, g.Total),
+			SubmittedRate:            groupRate(g.Submitted, g.Total),
+			ReportedRate:             groupRate(g.Reported, g.Total),
+			TrainingStartedRate:      groupRate(g.TrainingStarted, g.Total),
+			TrainingCompletedRate:    groupRate(g.TrainingCompleted, g.Total),
 			Suppressed:               g.Suppressed,
 		})
 	}

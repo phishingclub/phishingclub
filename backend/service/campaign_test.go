@@ -762,3 +762,24 @@ func TestHTMLEscapeReportDataTemplates(t *testing.T) {
 		t.Error("escaping changed the raw report data")
 	}
 }
+
+func TestToReportGroupStatsRates(t *testing.T) {
+	got := toReportGroupStats([]model.CampaignGroupStat{
+		{Group: "Sales", Total: 3, Clicked: 1, Submitted: 0, Reported: 2, TrainingStarted: 0, TrainingCompleted: 0},
+		// an anonymous campaign withholds every outcome of a group as -1
+		{Group: "Legal", Total: 4, Clicked: -1, Submitted: -1, Reported: -1, TrainingStarted: -1, TrainingCompleted: -1},
+		{Group: "Empty", Total: 0},
+	})
+	if r := got[0]; r.ClickedRate < 33.33 || r.ClickedRate > 33.34 || r.ReportedRate < 66.66 || r.ReportedRate > 66.67 || r.SubmittedRate != 0 {
+		t.Errorf("rates of a group: %+v", r)
+	}
+	w := got[1]
+	for name, v := range map[string]float64{"clicked": w.ClickedRate, "submitted": w.SubmittedRate, "reported": w.ReportedRate, "training started": w.TrainingStartedRate, "training completed": w.TrainingCompletedRate} {
+		if v != -1 {
+			t.Errorf("a withheld %s count must give a -1 rate, got %v", name, v)
+		}
+	}
+	if e := got[2]; e.ClickedRate != 0 || e.ReportedRate != 0 {
+		t.Errorf("an empty group must give 0 rates: %+v", e)
+	}
+}

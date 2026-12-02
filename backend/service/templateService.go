@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"math/rand"
 	"net/mail"
 	"net/url"
@@ -1028,8 +1029,23 @@ func TemplateFuncs() template.FuncMap {
 		"base64": func(s string) string {
 			return base64.StdEncoding.EncodeToString([]byte(s))
 		},
-		"mul": func(a, b float64) float64 {
-			return a * b
+		"add": func(a, b any) (float64, error) {
+			return templateMath(a, b, func(x, y float64) float64 { return x + y })
+		},
+		"sub": func(a, b any) (float64, error) {
+			return templateMath(a, b, func(x, y float64) float64 { return x - y })
+		},
+		"mul": func(a, b any) (float64, error) {
+			return templateMath(a, b, func(x, y float64) float64 { return x * y })
+		},
+		// div by 0 gives 0, so a chart of an empty group draws nothing
+		"div": func(a, b any) (float64, error) {
+			return templateMath(a, b, func(x, y float64) float64 {
+				if y == 0 {
+					return 0
+				}
+				return x / y
+			})
 		},
 		"hostUpper": HostUpper,
 		// MicrosoftDeviceCode is a no-op stub used during template validation; it is replaced with
@@ -1441,6 +1457,68 @@ func (q *QRHTMLWriter) Close() error {
 		return closer.Close()
 	}
 	return nil
+}
+
+// templateNumber reads a template value as a number: any int, uint or float
+// type, or text holding a number such as "27" or "26.7"
+func templateNumber(v any) (float64, error) {
+	var f float64
+	switch n := v.(type) {
+	case int:
+		f = float64(n)
+	case int8:
+		f = float64(n)
+	case int16:
+		f = float64(n)
+	case int32:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	case uint:
+		f = float64(n)
+	case uint8:
+		f = float64(n)
+	case uint16:
+		f = float64(n)
+	case uint32:
+		f = float64(n)
+	case uint64:
+		f = float64(n)
+	case float32:
+		f = float64(n)
+	case float64:
+		f = n
+	case string:
+		p, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+		if err != nil {
+			return 0, fmt.Errorf("%q is not a number", n)
+		}
+		f = p
+	default:
+		return 0, fmt.Errorf("%T is not a number", v)
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("%v is not a finite number", v)
+	}
+	return f, nil
+}
+
+// templateMath runs op on two template values read as numbers. A result
+// that is not a finite number is an error.
+func templateMath(a, b any, op func(x, y float64) float64) (float64, error) {
+	x, err := templateNumber(a)
+	if err != nil {
+		return 0, err
+	}
+	y, err := templateNumber(b)
+	if err != nil {
+		return 0, err
+	}
+	r := op(x, y)
+	if math.IsNaN(r) || math.IsInf(r, 0) {
+		return 0, fmt.Errorf("result is not a finite number")
+	}
+	return r, nil
 }
 
 // formatUnixDate formats a Unix time in seconds in loc with the format letters

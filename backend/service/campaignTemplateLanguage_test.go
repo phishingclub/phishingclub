@@ -36,8 +36,10 @@ var directTemplateLoads = map[string]int{
 	"service/campaign.go:Campaign.snapshotLureSettings":         1,
 	"service/campaign.go:Campaign.HandleCloseCampaigns":         1,
 	"service/campaign.go:Campaign.lureURLByCampaignRecipientID": 1,
-	// report screenshots show the template language in this version
+	// report screenshots and the template name, domain, sender and subject of a
+	// report show the template language in this version
 	"service/campaign.go:Campaign.attachReportScreenshots": 1,
+	"service/campaign.go:Campaign.attachReportTemplates":   1,
 
 	// the template service and readers of names, scope and settings
 	"service/campaignTemplate.go:CampaignTemplate.GetByID":          1,

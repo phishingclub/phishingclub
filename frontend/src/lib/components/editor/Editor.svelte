@@ -268,7 +268,10 @@
 			{ label: 'Date', text: '{{date "Y-m-d H:i:s" 0}}' },
 			{ label: 'Date from Unix time', text: '{{dateUnix "Y-m-d H:i:s" 1735722000}}' },
 			{ label: 'Base64', text: '{{base64 "text"}}' },
+			{ label: 'Add', text: '{{add 1 2}}' },
+			{ label: 'Subtract', text: '{{sub 10 4}}' },
 			{ label: 'Multiply', text: '{{mul 1.0 1.0}}' },
+			{ label: 'Divide (0 when dividing by 0)', text: '{{div 10 4}}' },
 			{ label: 'Uppercase host letters', text: '{{.URL | hostUpper "i" 1}}' }
 		]
 	};
@@ -347,6 +350,17 @@
 		],
 		'Group Breakdown': [
 			{ label: 'Group rows name (Department or Position)', text: '{{.GroupsBy}}' },
+			{
+				label: 'Group clicked bar chart (loop)',
+				text: `{{range .Groups}}
+<div style="display:flex;align-items:center;gap:8px;margin:4px 0">
+  <span style="width:140px">{{.Group}}</span>
+  {{if lt .Clicked 0}}<span>Hidden</span>{{else}}
+  <div style="flex:1;height:10px;background:#e5e7eb"><div style="width:{{printf "%.1f" .ClickedRate}}%;height:10px;background:#dc2626"></div></div>
+  <span style="width:40px;text-align:right">{{.ClickedPercent}}%</span>{{end}}
+</div>
+{{end}}`
+			},
 			{
 				label: 'Group rows by department, else position (loop)',
 				text: `{{range .Groups}}
@@ -520,6 +534,8 @@
 	};
 	// arguments in the order of the backend sample: name, total, clicked,
 	// submitted, reported, training started, training completed, suppressed
+	// a group rate is -1 when the count is withheld, like the server
+	const sampleGroupRate = (count, total) => (count < 0 ? -1 : sampleRate(count, total));
 	const sampleGroup = (Group, Total, Clicked, Submitted, Reported, TrainingStarted, TrainingCompleted, Suppressed = false) => ({
 		Group,
 		Total,
@@ -533,6 +549,11 @@
 		TrainingStartedPercent: samplePct(TrainingStarted, Total),
 		TrainingCompleted,
 		TrainingCompletedPercent: samplePct(TrainingCompleted, Total),
+		ClickedRate: sampleGroupRate(Clicked, Total),
+		SubmittedRate: sampleGroupRate(Submitted, Total),
+		ReportedRate: sampleGroupRate(Reported, Total),
+		TrainingStartedRate: sampleGroupRate(TrainingStarted, Total),
+		TrainingCompletedRate: sampleGroupRate(TrainingCompleted, Total),
 		Suppressed
 	});
 	const sampleDepartmentGroups = [
@@ -706,7 +727,10 @@
 		gt: (a, b) => (Number(a) || 0) > (Number(b) || 0),
 		ge: (a, b) => (Number(a) || 0) >= (Number(b) || 0),
 		len: (a) => (Array.isArray(a) || typeof a === 'string' ? a.length : 0),
+		add: (a, b) => (Number(a) || 0) + (Number(b) || 0),
+		sub: (a, b) => (Number(a) || 0) - (Number(b) || 0),
 		mul: (a, b) => (Number(a) || 0) * (Number(b) || 0),
+		div: (a, b) => ((Number(b) || 0) === 0 ? 0 : (Number(a) || 0) / Number(b)),
 		printf: (fmt, v) => goFormatFloat(fmt, v),
 		date: (format, offset = 0) =>
 			formatDate(new Date(Date.now() + (Number(offset) || 0) * 1000), String(format)),

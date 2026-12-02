@@ -241,7 +241,14 @@ type ReportGroupStat struct {
 	TrainingStartedPercent   string
 	TrainingCompleted        int
 	TrainingCompletedPercent string
-	Suppressed               bool
+	// Exact shares of Total as numbers (e.g. 26.67), for charts. -1 when the
+	// count is withheld, 0 for an empty group.
+	ClickedRate           float64
+	SubmittedRate         float64
+	ReportedRate          float64
+	TrainingStartedRate   float64
+	TrainingCompletedRate float64
+	Suppressed            bool
 }
 
 // ReportRecipient holds per-recipient result data for the recipient detail table

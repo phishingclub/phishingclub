@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"text/template"
 	"time"
 
 	"github.com/google/uuid"
@@ -211,4 +212,38 @@ func TestBuildFlowPageURLs(t *testing.T) {
 			t.Errorf("landing state = %q, want %q", got, data.PAGE_TYPE_LANDING)
 		}
 	})
+}
+
+func TestTemplateMathFunctions(t *testing.T) {
+	render := func(text string, data any) (string, error) {
+		tmpl, err := template.New("").Funcs(TemplateFuncs()).Parse(text)
+		if err != nil {
+			return "", err
+		}
+		var b strings.Builder
+		err = tmpl.Execute(&b, data)
+		return b.String(), err
+	}
+	data := map[string]any{"Rate": 26.7, "Count": int64(32), "Total": 120, "Pct": "27", "Rows": []string{"a", "b", "c"}}
+	cases := map[string]string{
+		`{{mul .Rate 2}}`:                                "53.4",
+		`{{mul .Count 2}}`:                               "64",
+		`{{mul .Pct 2}}`:                                 "54",
+		`{{add .Count 0.5}}`:                             "32.5",
+		`{{sub .Total .Count}}`:                          "88",
+		`{{printf "%.2f" (div .Count .Total)}}`:          "0.27",
+		`{{div .Count 0}}`:                               "0",
+		`{{range $i, $r := .Rows}}{{mul $i 40}} {{end}}`: "0 40 80 ",
+		`{{printf "%.3f" (add (mul .Rate 3.1416) (sub 100 .Pct))}}`: "156.881",
+	}
+	for text, want := range cases {
+		if got, err := render(text, data); err != nil || got != want {
+			t.Errorf("%s = %q %v, want %q", text, got, err, want)
+		}
+	}
+	for _, bad := range []string{`{{mul "abc" 2}}`, `{{add .Rows 1}}`, `{{mul "NaN" 1}}`, `{{add "Inf" 1}}`, `{{mul 1e308 1e308}}`} {
+		if _, err := render(bad, data); err == nil {
+			t.Errorf("%s must fail", bad)
+		}
+	}
 }
