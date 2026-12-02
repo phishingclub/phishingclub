@@ -25,6 +25,7 @@ import (
 	"time"
 
 	go_errors "github.com/go-errors/errors"
+	"golang.org/x/net/html"
 	"gopkg.in/yaml.v3"
 
 	"github.com/gin-gonic/gin"
@@ -2251,8 +2252,8 @@ func (c *Campaign) GetEventsByCampaignID(
 	return result, nil
 }
 
-// ExportReportPDF builds the campaign report PDF for a download and audits
-// it. The report lists each recipient with their outcome, so a download is
+// ExportReportPDF builds the campaign report PDF and its filename for a
+// download and audits it. The report lists each recipient with their outcome, so a download is
 // recorded like the event exports.
 func (c *Campaign) ExportReportPDF(
 	ctx context.Context,
@@ -2271,12 +2272,12 @@ func (c *Campaign) ExportReportPDF(
 		c.AuditLogNotAuthorized(ae)
 		return nil, "", errs.ErrAuthorizationFailed
 	}
-	pdf, name, err := c.BuildReportPDF(ctx, session, campaignID)
+	pdf, filename, err := c.BuildReportPDF(ctx, session, campaignID)
 	if err != nil {
 		return nil, "", err
 	}
 	c.AuditLogAuthorized(ae)
-	return pdf, name, nil
+	return pdf, filename, nil
 }
 
 // ExportEventsByCampaignID returns every event of a campaign for a file export
@@ -8643,25 +8644,26 @@ func (c *Campaign) saveReportedEvent(
 }
 
 // BuildReportPDF renders the report PDF for a campaign using the resolved
-// report template (company specific, then global, then built in default). The
-// screenshots and the PDF share one browser launch.
+// report template (company specific, then global, then built in default) and
+// returns it with its filename. The screenshots and the PDF share one browser
+// launch.
 func (c *Campaign) BuildReportPDF(
 	ctx context.Context,
 	session *model.Session,
 	campaignID *uuid.UUID,
-) (pdf []byte, campaignName string, err error) {
+) (pdf []byte, filename string, err error) {
 	rb := newReportBrowser(ctx, c.RemoteBrowserExecPath, c.Logger)
 	defer rb.close()
-	html, _, name, err := c.buildReportHTMLWithData(ctx, session, campaignID, rb)
+	htmlContent, _, _, err := c.buildReportHTMLWithData(ctx, session, campaignID, rb)
 	if err != nil {
 		return nil, "", err
 	}
-	pdf, err = rb.renderPDF(html)
+	pdf, err = rb.renderPDF(htmlContent)
 	if err != nil {
 		c.Logger.Errorw("failed to render report PDF", "error", err)
 		return nil, "", err
 	}
-	return pdf, name, nil
+	return pdf, reportPDFFilename(htmlContent, ""), nil
 }
 
 // buildReportHTMLWithData renders the report HTML and also returns the report data
@@ -9278,9 +9280,45 @@ func renderReportEmailField(c *Campaign, tmplStr string, fallback string, data a
 	return out
 }
 
-// sanitizeReportFilename removes characters that are unsafe in filenames
-func sanitizeReportFilename(name string) string {
-	return sanitizeReportFilenameOr(name, "campaign")
+// reportPDFFilename names a report PDF after the <title> of its rendered
+// HTML, with suffix added after the title when not empty. A report without a
+// title is named report.
+func reportPDFFilename(htmlContent, suffix string) string {
+	name := sanitizeReportFilenameOr(reportHTMLTitle(htmlContent), "report")
+	if suffix != "" {
+		name += " " + suffix
+	}
+	return name + ".pdf"
+}
+
+// reportHTMLTitle returns the text of the page <title> of a report, white
+// space collapsed. A <title> inside an inline <svg> names the image, not the
+// page, so it is skipped.
+func reportHTMLTitle(htmlContent string) string {
+	z := html.NewTokenizer(strings.NewReader(htmlContent))
+	svgDepth := 0
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return ""
+		case html.EndTagToken:
+			if name, _ := z.TagName(); string(name) == "svg" && svgDepth > 0 {
+				svgDepth--
+			}
+		case html.StartTagToken:
+			name, _ := z.TagName()
+			switch {
+			case string(name) == "svg":
+				svgDepth++
+			case string(name) == "title" && svgDepth == 0:
+				// a title holds text only, so the next token is its text
+				if z.Next() != html.TextToken {
+					return ""
+				}
+				return strings.Join(strings.Fields(string(z.Text())), " ")
+			}
+		}
+	}
 }
 
 // sanitizeReportFilenameOr removes characters that are unsafe in filenames
@@ -9582,7 +9620,7 @@ func (c *Campaign) SendCampaignReport(
 		return nil
 	}
 	// build the report email with the PDF attached
-	filename := fmt.Sprintf("report-%s.pdf", sanitizeReportFilename(campaignName))
+	filename := reportPDFFilename(htmlContent, "")
 	m := mail.NewMsg(mail.WithNoDefaultUserAgent())
 	if err := m.EnvelopeFrom(senderEmail.String()); err != nil {
 		if onDemand {

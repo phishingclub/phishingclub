@@ -155,11 +155,11 @@ func (c *Program) ReportPDF(g *gin.Context) {
 	}
 	// from and to are YYYY-MM-DD dates or RFC 3339 times, read in the program
 	// time zone by the service
-	pdf, name, err := c.ProgramService.ExportReportPDF(g.Request.Context(), session, id, g.Query("from"), g.Query("to"))
+	pdf, filename, err := c.ProgramService.ExportReportPDF(g.Request.Context(), session, id, g.Query("from"), g.Query("to"))
 	if ok := c.handleErrors(g, err); !ok {
 		return
 	}
-	c.responseWithPDF(g, pdf, "program-report-"+sanitizeProgramFilename(name)+".pdf")
+	c.responseWithPDF(g, pdf, filename)
 }
 
 // UploadReportedCSV records the reports of a reported CSV on a program. The

@@ -398,8 +398,8 @@ func reportPDFError(err error) error {
 // report browser included. It is below the 3 minute timeout of the route.
 const programReportPDFTimeout = 150 * time.Second
 
-// ExportReportPDF renders the program report for a period as a PDF for a
-// download and audits it. It uses the same switch and renderer as the campaign
+// ExportReportPDF renders the program report for a period as a PDF with its
+// filename for a download and audits it. It uses the same switch and renderer as the campaign
 // report. fromText and toText are the query values that programReportPeriod
 // reads.
 func (s *Program) ExportReportPDF(
@@ -457,7 +457,7 @@ func (s *Program) ExportReportPDF(
 		return nil, "", reportPDFError(err)
 	}
 	s.AuditLogAuthorized(ae)
-	return pdf, programName(program), nil
+	return pdf, reportPDFFilename(htmlContent, ""), nil
 }
 
 // buildReportHTML renders the report page

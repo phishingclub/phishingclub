@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -167,7 +166,7 @@ func (r *ReportTemplate) GeneratePDFByCampaignID(g *gin.Context) {
 		return
 	}
 	// the download is audited, the report names each recipient
-	pdfBytes, campaignName, err := r.CampaignService.ExportReportPDF(
+	pdfBytes, filename, err := r.CampaignService.ExportReportPDF(
 		g.Request.Context(),
 		session,
 		id,
@@ -175,7 +174,6 @@ func (r *ReportTemplate) GeneratePDFByCampaignID(g *gin.Context) {
 	if ok := r.handleErrors(g, err); !ok {
 		return
 	}
-	filename := fmt.Sprintf("report-%s.pdf", sanitizeFilename(campaignName))
 	r.responseWithPDF(g, pdfBytes, filename)
 }
 

@@ -43,6 +43,8 @@ var PreviousDefaultProgramReportHashes = map[string]bool{
 	"412340b82724510037a49075e9f3509867b4171cd32b86e56d48cce57fe748c0": true,
 	"7551b1da0ba3429dc10e14930d4cd8cc938fa952c8ca7b0598546f6dbbe4f2c7": true,
 	"f546287733dbd26da8f3ef5952a7431840766f2c2f57682e7bb481e3791dba96": true,
+	"a7eca243881ea95513708572eab639e3f83237dd378ee8fcbe7d713c38b98bc9": true,
+	"a1b7dbb1a30ac42d6ef54597bd4dd81a67812420fdfb3f76da6e8f140863fb58": true,
 }
 
 // PreviousDefaultReportHashes are the ReportContentHash values of the earlier
@@ -55,6 +57,8 @@ var PreviousDefaultReportHashes = map[string]bool{
 	"015af55d53580a230f71684fc3962f3c0d45d2e66fec920595c61e114eef9231": true,
 	"c3e3e2e0d61e452d737e004ef049ebe43fca0ee23ad398fc4d10a4735ec2627d": true,
 	"72a72d075305113f603f986ea5af45b3820dc0370c6b2092d83dddb626ee81e0": true,
+	"9d195de0a35be248ab154f0ffb8d2fbc34edd27c8b1fcea148eb52f6b25b0bb8": true,
+	"4684d4ddcf028d3fb16d1c63701c40f6c3003c1d4ae9945a12678bcc36c0aff4": true,
 }
 
 // PreviousDefaultTrainingReportHashes are the ReportContentHash values of the
@@ -66,6 +70,8 @@ var PreviousDefaultTrainingReportHashes = map[string]bool{
 	"09a7feb1b0d390ed0cdb0272ad8745a3cc02aa0dbb1eb8db293dd1940bf7f26a": true,
 	"98a90ff4c0780b680d48cdab2d10fcf753db6930857f5851d9466090e68a591d": true,
 	"b417c60a35acceed520a194d897a951bb167a616b43d687a17d092375f3c36bb": true,
+	"682bab8f7604781b70e5110d37d29b03750b0752e3febfe7092cfeb47899effd": true,
+	"7dd2f2c92ad69718977404ede061c2aab2f6a821b82e149ff88817b86d4e4c0c": true,
 }
 
 // ReportContentHash is the SHA 256 hash of a report template, white space

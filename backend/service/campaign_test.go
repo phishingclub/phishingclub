@@ -711,3 +711,22 @@ func TestRunReportCapturesSizeLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestReportPDFFilename(t *testing.T) {
+	cases := []struct {
+		html, suffix, want string
+	}{
+		{"<html><head><title>Phishing Report - Q4 Finance</title></head></html>", "", "Phishing Report - Q4 Finance.pdf"},
+		{"<title>\n  Program   Report\n</title>", "2026-11", "Program Report 2026-11.pdf"},
+		{"<title>a/b: c?</title>", "", "a-b- c-.pdf"},
+		{"<title>A &amp; B</title>", "", "A & B.pdf"},
+		{"<html><body>no title</body></html>", "", "report.pdf"},
+		{"<title>  </title>", "", "report.pdf"},
+		{"<svg><title>icon</title></svg><title>Page</title>", "", "Page.pdf"},
+	}
+	for _, c := range cases {
+		if got := reportPDFFilename(c.html, c.suffix); got != c.want {
+			t.Errorf("reportPDFFilename(%q, %q) = %q, want %q", c.html, c.suffix, got, c.want)
+		}
+	}
+}

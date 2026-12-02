@@ -339,7 +339,7 @@ func (s *Program) sendProgramReport(
 	})
 	m.Subject(subject)
 	m.SetBodyString("text/html", body)
-	filename := fmt.Sprintf("program-report-%s-%s.pdf", sanitizeReportFilenameOr(name, "program"), to.Add(-time.Nanosecond).In(loc).Format("2006-01"))
+	filename := reportPDFFilename(htmlContent, to.Add(-time.Nanosecond).In(loc).Format("2006-01"))
 	if err := m.AttachReader(filename, bytes.NewReader(pdf)); err != nil {
 		return failed(nil, err)
 	}

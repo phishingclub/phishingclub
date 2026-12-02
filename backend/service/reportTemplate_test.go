@@ -35,8 +35,8 @@ func TestIsDefaultReportContent(t *testing.T) {
 // (or embedded.PreviousDefaultTrainingReportHashes),
 // so installs still on it get the new default on start, then update it here.
 const (
-	currentDefaultReportHash         = "9d195de0a35be248ab154f0ffb8d2fbc34edd27c8b1fcea148eb52f6b25b0bb8"
-	currentDefaultTrainingReportHash = "682bab8f7604781b70e5110d37d29b03750b0752e3febfe7092cfeb47899effd"
+	currentDefaultReportHash         = "d5aa86f4df1ea70d8a954c64c3ddb95cb60f3a2c21eb21cfd051e76ec2dd8505"
+	currentDefaultTrainingReportHash = "25d630a54ade23c74789d3232a3e30ebbe00b8b5aa151877f54a7e8d6d80f9d4"
 )
 
 func TestDefaultReportHashesAreKept(t *testing.T) {
@@ -61,7 +61,7 @@ func TestDefaultReportHashesAreKept(t *testing.T) {
 // the hash of the current built in program report. When this test fails the
 // default changed: add the old hash to embedded.PreviousDefaultProgramReportHashes,
 // so installs still on it get the new default on start, then update it here.
-const currentDefaultProgramReportHash = "a7eca243881ea95513708572eab639e3f83237dd378ee8fcbe7d713c38b98bc9"
+const currentDefaultProgramReportHash = "757293c09fcfc2dbeb32512c247f41e017ff49249c77facaa7d07a0fc0b9d42b"
 
 func TestDefaultProgramReportHashIsKept(t *testing.T) {
 	if got := embedded.ReportContentHash(embedded.DefaultProgramReportHTML); got != currentDefaultProgramReportHash {
@@ -76,6 +76,7 @@ func TestDefaultProgramReportHashIsKept(t *testing.T) {
 		"412340b82724510037a49075e9f3509867b4171cd32b86e56d48cce57fe748c0",
 		"7551b1da0ba3429dc10e14930d4cd8cc938fa952c8ca7b0598546f6dbbe4f2c7",
 		"f546287733dbd26da8f3ef5952a7431840766f2c2f57682e7bb481e3791dba96",
+		"a7eca243881ea95513708572eab639e3f83237dd378ee8fcbe7d713c38b98bc9",
 	} {
 		if !embedded.PreviousDefaultProgramReportHashes[h] {
 			t.Errorf("earlier program default %s must stay listed", h)
