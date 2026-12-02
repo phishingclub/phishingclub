@@ -301,8 +301,8 @@
 			{ label: 'Campaign name', text: '{{.CampaignName}}' },
 			{ label: 'Company name', text: '{{.CompanyName}}' },
 			{ label: 'Report date', text: '{{.ReportDate}}' },
-			{ label: 'Start date', text: '{{.CampaignStartDate}}' },
-			{ label: 'End date', text: '{{.CampaignEndDate}}' },
+			{ label: 'Delivery start date', text: '{{.CampaignStartDate}}' },
+			{ label: 'Delivery end date', text: '{{.CampaignEndDate}}' },
 			{ label: 'Closed date', text: '{{.CampaignClosedAt}}' },
 			{ label: 'Anonymous campaign (if)', text: '{{if .Anonymous}}\n\n{{end}}' }
 		],

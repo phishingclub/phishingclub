@@ -89,9 +89,13 @@ func (r *ReportTemplate) ToDBMap() map[string]any {
 // Date fields are pre-formatted as "YYYY-MM-DD" strings (empty when not set).
 type ReportData struct {
 	// Campaign identity
-	CampaignName      string
-	CompanyName       string
-	ReportDate        string
+	CampaignName string
+	CompanyName  string
+	ReportDate   string
+
+	// CampaignStartDate and CampaignEndDate are the delivery window, when
+	// sending is set to begin and when the last email may be sent. Empty for a
+	// campaign without a delivery schedule
 	CampaignStartDate string
 	CampaignEndDate   string
 	CampaignClosedAt  string
