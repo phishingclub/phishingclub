@@ -101,6 +101,13 @@ type ReportData struct {
 	CampaignEndDate   string
 	CampaignClosedAt  string
 
+	// The same dates as Unix time in seconds, 0 when not set, for the
+	// dateUnix function: {{dateUnix "d/m/Y" .DeliveryStartUnix}}
+	DeliveryStartUnix int64
+	DeliveryEndUnix   int64
+	ClosedUnix        int64
+	ReportUnix        int64
+
 	// Counts. TotalTargets is every recipient in the campaign, and the base
 	// of every "of targets" value below.
 	TotalTargets int64

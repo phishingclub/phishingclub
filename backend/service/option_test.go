@@ -114,4 +114,12 @@ func TestInstallTimeZone(t *testing.T) {
 	if got := date("Y-m-d H"); got != want {
 		t.Errorf("date printed %q, want %q in the install zone", got, want)
 	}
+	// 2025-12-31 12:00 UTC is already the next day in Kiritimati
+	dateUnix := TemplateFuncs()["dateUnix"].(func(string, int64) string)
+	if got := dateUnix("Y-m-d H:i", 1767182400); got != "2026-01-01 02:00" {
+		t.Errorf("dateUnix printed %q, want the install zone time", got)
+	}
+	if got := dateUnix("Y-m-d", 0); got != "" {
+		t.Errorf("dateUnix of 0 must print nothing, got %q", got)
+	}
 }

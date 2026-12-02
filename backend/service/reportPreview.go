@@ -197,6 +197,10 @@ func reportSampleData(isTraining bool) *model.ReportData {
 	rd.CampaignStartDate = "2025-01-01"
 	rd.CampaignEndDate = "2025-01-31"
 	rd.CampaignClosedAt = "2025-02-01"
+	loc := InstallLocation()
+	rd.DeliveryStartUnix = time.Date(2025, time.January, 1, 9, 0, 0, 0, loc).Unix()
+	rd.DeliveryEndUnix = time.Date(2025, time.January, 31, 16, 0, 0, 0, loc).Unix()
+	rd.ClosedUnix = time.Date(2025, time.February, 1, 9, 0, 0, 0, loc).Unix()
 	rd.LanguageGroups = toReportGroupStats(languages)
 	rd.Templates = templates
 	rd.TemplateScreenshots = shots

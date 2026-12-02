@@ -266,6 +266,7 @@
 			{ label: 'Random letters', text: '{{randAlpha 8}}' },
 			{ label: 'Random number', text: '{{randInt 1 4}}' },
 			{ label: 'Date', text: '{{date "Y-m-d H:i:s" 0}}' },
+			{ label: 'Date from Unix time', text: '{{dateUnix "Y-m-d H:i:s" 1735722000}}' },
 			{ label: 'Base64', text: '{{base64 "text"}}' },
 			{ label: 'Multiply', text: '{{mul 1.0 1.0}}' },
 			{ label: 'Uppercase host letters', text: '{{.URL | hostUpper "i" 1}}' }
@@ -304,6 +305,10 @@
 			{ label: 'Delivery start date', text: '{{.CampaignStartDate}}' },
 			{ label: 'Delivery end date', text: '{{.CampaignEndDate}}' },
 			{ label: 'Closed date', text: '{{.CampaignClosedAt}}' },
+			{ label: 'Report date, own format', text: '{{dateUnix "d/m/Y" .ReportUnix}}' },
+			{ label: 'Delivery start, own format', text: '{{dateUnix "d/m/Y H:i" .DeliveryStartUnix}}' },
+			{ label: 'Delivery end, own format', text: '{{dateUnix "d/m/Y H:i" .DeliveryEndUnix}}' },
+			{ label: 'Closed, own format', text: '{{dateUnix "d/m/Y H:i" .ClosedUnix}}' },
 			{ label: 'Anonymous campaign (if)', text: '{{if .Anonymous}}\n\n{{end}}' }
 		],
 		Counts: [
@@ -584,6 +589,8 @@
 		LandingPage: screenshotPlaceholder(`Template ${t.Number}: landing page screenshot`),
 		AfterLandingPage: screenshotPlaceholder(`Template ${t.Number}: after landing page screenshot`)
 	}));
+	// a sample date as Unix time in seconds, in the browser zone
+	const sampleUnix = (y, m, d, h = 0) => Math.floor(new Date(y, m - 1, d, h).getTime() / 1000);
 	const reportSampleData = {
 		CampaignName: 'Q1 Phishing Simulation',
 		CompanyName: 'World Corp',
@@ -591,6 +598,10 @@
 		CampaignStartDate: '2025-01-01',
 		CampaignEndDate: '2025-01-31',
 		CampaignClosedAt: '2025-02-01',
+		DeliveryStartUnix: sampleUnix(2025, 1, 1, 9),
+		DeliveryEndUnix: sampleUnix(2025, 1, 31, 16),
+		ClosedUnix: sampleUnix(2025, 2, 1, 9),
+		ReportUnix: Math.floor(Date.now() / 1000),
 		TotalTargets: sampleCounts.targets,
 		EmailsSent: sampleCounts.sent,
 		EmailsOpened: sampleCounts.opened,
@@ -696,7 +707,13 @@
 		ge: (a, b) => (Number(a) || 0) >= (Number(b) || 0),
 		len: (a) => (Array.isArray(a) || typeof a === 'string' ? a.length : 0),
 		mul: (a, b) => (Number(a) || 0) * (Number(b) || 0),
-		printf: (fmt, v) => goFormatFloat(fmt, v)
+		printf: (fmt, v) => goFormatFloat(fmt, v),
+		date: (format, offset = 0) =>
+			formatDate(new Date(Date.now() + (Number(offset) || 0) * 1000), String(format)),
+		dateUnix: (format, unix) => {
+			const n = Number(unix) || 0;
+			return n === 0 ? '' : formatDate(new Date(n * 1000), String(format));
+		}
 	};
 
 	const REPORT_UNSUPPORTED = Symbol('unsupported');
@@ -1309,6 +1326,12 @@
 			});
 		}
 
+		// handle dateUnix with a format and a Unix time in seconds
+		if (text.includes('{{dateUnix')) {
+			const r = /{{dateUnix\s+"([^"]+)"\s+(-?\d+)\s*}}/g;
+			text = text.replace(r, (match, format, unix) => reportFuncs.dateUnix(format, unix));
+		}
+
 		// handle hostUpper on the URL variables known to the preview
 		text = replaceHostUpper(text, {
 			URL: _url,
@@ -1434,32 +1457,37 @@
 		}
 	};
 
-	// formatDate converts readable date format (YmdHis) to formatted date string
+	// formatDate formats a date with the readable letters of the date function
+	// (YmdHis style), in the browser zone. Each letter is replaced on its own,
+	// the same as the server, so the output of one letter is never read again
+	const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 	const formatDate = (date, format) => {
-		const pad = (num, size = 2) => num.toString().padStart(size, '0');
-
-		const replacements = {
-			Y: date.getFullYear(), // 4-digit year
-			y: date.getFullYear().toString().slice(-2), // 2-digit year
-			m: pad(date.getMonth() + 1), // 2-digit month
-			n: date.getMonth() + 1, // month without leading zero
-			d: pad(date.getDate()), // 2-digit day
-			j: date.getDate(), // day without leading zero
-			H: pad(date.getHours()), // 24-hour format
-			G: date.getHours(), // 24-hour without leading zero
-			h: pad(date.getHours() % 12 || 12), // 12-hour format
-			g: date.getHours() % 12 || 12, // 12-hour without leading zero
-			i: pad(date.getMinutes()), // minutes
-			s: pad(date.getSeconds()), // seconds
-			A: date.getHours() >= 12 ? 'PM' : 'AM', // uppercase AM/PM
-			a: date.getHours() >= 12 ? 'pm' : 'am' // lowercase am/pm
+		const pad = (num) => num.toString().padStart(2, '0');
+		const h = date.getHours();
+		const letters = {
+			Y: () => date.getFullYear().toString(),
+			y: () => pad(date.getFullYear() % 100),
+			m: () => pad(date.getMonth() + 1),
+			n: () => String(date.getMonth() + 1),
+			M: () => MONTHS[date.getMonth()].slice(0, 3),
+			F: () => MONTHS[date.getMonth()],
+			d: () => pad(date.getDate()),
+			j: () => String(date.getDate()),
+			H: () => pad(h),
+			G: () => String(h),
+			h: () => pad(h % 12 || 12),
+			g: () => String(h % 12 || 12),
+			i: () => pad(date.getMinutes()),
+			s: () => pad(date.getSeconds()),
+			A: () => (h >= 12 ? 'PM' : 'AM'),
+			a: () => (h >= 12 ? 'pm' : 'am')
 		};
-
-		let result = format;
-		for (const [key, value] of Object.entries(replacements)) {
-			result = result.replaceAll(key, value.toString());
+		if (isNaN(date.getTime())) return '';
+		let out = '';
+		for (const ch of format) {
+			out += Object.prototype.hasOwnProperty.call(letters, ch) ? letters[ch]() : ch;
 		}
-		return result;
+		return out;
 	};
 </script>
 

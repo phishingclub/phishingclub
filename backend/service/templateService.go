@@ -1022,6 +1022,9 @@ func TemplateFuncs() template.FuncMap {
 			targetTime := time.Now().In(InstallLocation()).Add(time.Duration(offset) * time.Second)
 			return formatDate(targetTime, format)
 		},
+		"dateUnix": func(format string, unix int64) string {
+			return formatUnixDate(format, unix, InstallLocation())
+		},
 		"base64": func(s string) string {
 			return base64.StdEncoding.EncodeToString([]byte(s))
 		},
@@ -1438,6 +1441,15 @@ func (q *QRHTMLWriter) Close() error {
 		return closer.Close()
 	}
 	return nil
+}
+
+// formatUnixDate formats a Unix time in seconds in loc with the format letters
+// of formatDate. 0 is no date and prints nothing.
+func formatUnixDate(format string, unix int64, loc *time.Location) string {
+	if unix == 0 {
+		return ""
+	}
+	return formatDate(time.Unix(unix, 0).In(loc), format)
 }
 
 // formatDate formats t with a readable format (YmdHis style). Each letter is mapped on

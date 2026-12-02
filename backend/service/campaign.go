@@ -9794,22 +9794,31 @@ func buildReportData(
 		return t.In(loc).Format("2006-01-02")
 	}
 	var startDate, endDate, closedAt string
+	var startUnix, endUnix, closedUnix int64
 	if v, err := campaign.SendStartAt.Get(); err == nil {
 		startDate = formatDate(&v)
+		startUnix = v.Unix()
 	}
 	if v, err := campaign.SendEndAt.Get(); err == nil {
 		endDate = formatDate(&v)
+		endUnix = v.Unix()
 	}
 	if v, err := campaign.ClosedAt.Get(); err == nil {
 		closedAt = formatDate(&v)
+		closedUnix = v.Unix()
 	}
+	now := time.Now()
 	return &model.ReportData{
 		CampaignName:           campaignName,
 		CompanyName:            companyName,
-		ReportDate:             time.Now().In(loc).Format("January 2, 2006"),
+		ReportDate:             now.In(loc).Format("January 2, 2006"),
 		CampaignStartDate:      startDate,
 		CampaignEndDate:        endDate,
 		CampaignClosedAt:       closedAt,
+		DeliveryStartUnix:      startUnix,
+		DeliveryEndUnix:        endUnix,
+		ClosedUnix:             closedUnix,
+		ReportUnix:             now.Unix(),
 		TotalTargets:           stats.Recipients,
 		EmailsSent:             stats.EmailsSent,
 		EmailsOpened:           stats.TrackingPixelLoaded,

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/phishingclub/phishingclub/embedded"
 	"github.com/phishingclub/phishingclub/model"
@@ -97,6 +98,13 @@ func TestRenderProgramReportContent(t *testing.T) {
 	// the template functions of the campaign report are there
 	if _, err := renderProgramReportContent(`{{htmlEscape .Name}} {{len .Months}} {{index (index .Months 0).Cells 0}}`, programReportSampleData()); err != nil {
 		t.Fatalf("functions: %v", err)
+	}
+	// the date functions print in the program zone, not the install zone
+	d0 := programReportSampleData()
+	d0.loc = time.FixedZone("plus14", 14*3600)
+	d0.ClosedUnix = 1767182400
+	if out, err := renderProgramReportContent(`{{dateUnix "Y-m-d H:i" .ClosedUnix}}|{{dateUnix "Y" .ClosedUnix | printf "%s"}}`, d0); err != nil || out != "2026-01-01 02:00|2026" {
+		t.Fatalf("dateUnix in the program zone: %q %v", out, err)
 	}
 	if _, err := renderProgramReportContent(`{{.Nope`, programReportSampleData()); err == nil {
 		t.Fatalf("a template that does not parse must fail")

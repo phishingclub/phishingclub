@@ -64,6 +64,11 @@ export const programReportSampleData = {
 	Period: '1 Oct 2025 to 31 Dec 2025',
 	Started: '1 Sep 2025',
 	Closed: '',
+	GeneratedUnix: Math.floor(Date.now() / 1000),
+	PeriodStartUnix: Math.floor(new Date(2025, 9, 1).getTime() / 1000),
+	PeriodEndUnix: Math.floor(new Date(2026, 0, 1).getTime() / 1000) - 1,
+	StartedUnix: Math.floor(new Date(2025, 8, 1, 9).getTime() / 1000),
+	ClosedUnix: 0,
 	Anonymous: false,
 	HiddenText: 'Hidden',
 	MinGroup: 5,
@@ -162,6 +167,11 @@ export const programReportCategories = {
 		{ label: 'Generated', text: '{{.Generated}}' },
 		{ label: 'Started (if)', text: '{{if .Started}}{{.Started}}{{end}}' },
 		{ label: 'Closed (if)', text: '{{if .Closed}}{{.Closed}}{{end}}' },
+		{ label: 'Period start, own format (if)', text: '{{if .PeriodStartUnix}}{{dateUnix "d/m/Y" .PeriodStartUnix}}{{end}}' },
+		{ label: 'Period end, own format (if)', text: '{{if .PeriodEndUnix}}{{dateUnix "d/m/Y" .PeriodEndUnix}}{{end}}' },
+		{ label: 'Generated, own format', text: '{{dateUnix "d/m/Y H:i" .GeneratedUnix}}' },
+		{ label: 'Started, own format (if)', text: '{{if .StartedUnix}}{{dateUnix "d/m/Y" .StartedUnix}}{{end}}' },
+		{ label: 'Closed, own format (if)', text: '{{if .ClosedUnix}}{{dateUnix "d/m/Y" .ClosedUnix}}{{end}}' },
 		{
 			label: 'Anonymous note (if)',
 			text: `{{if .Anonymous}}Anonymous program. Results that could single out fewer than {{.MinGroup}} recipients are shown as {{.HiddenText}}.{{end}}`

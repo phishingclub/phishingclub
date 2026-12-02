@@ -194,7 +194,7 @@
 				size="full"
 				options={timeZoneOptions}
 				bind:value={formValues.timeZone}
-				toolTipText="Campaign report dates and the date template function in emails and pages use this zone. Programs and scheduling keep their own zone."
+				toolTipText="Campaign report dates and the date and dateUnix template functions in emails and pages use this zone. Programs and scheduling keep their own zone."
 				>Time zone</TextFieldSelect
 			>
 			<FormError message={updateSettingsError} />

@@ -74,7 +74,16 @@ type programReportData struct {
 	Period      string
 	Started     string
 	Closed      string
-	Anonymous   bool
+	// The same dates as Unix time in seconds, 0 when not set, for the
+	// dateUnix function. PeriodEndUnix is the last second of the period.
+	GeneratedUnix   int64
+	PeriodStartUnix int64
+	PeriodEndUnix   int64
+	StartedUnix     int64
+	ClosedUnix      int64
+	// loc is the program time zone the date functions print in
+	loc       *time.Location
+	Anonymous bool
 	// HiddenText is the text a withheld value is shown as
 	HiddenText string
 	Details    []programReportLine
@@ -554,16 +563,27 @@ func programReportFromResults(
 		HasPhishing:          sum.HasPhishing,
 		// HasSent is known also when an anonymous program withholds the counts,
 		// so a small month report does not read as nothing sent
-		HasSends: sum.HasSent,
+		HasSends:      sum.HasSent,
+		GeneratedUnix: now.Unix(),
+		loc:           loc,
+	}
+	if from != nil {
+		d.PeriodStartUnix = from.Unix()
+	}
+	if to != nil {
+		d.PeriodEndUnix = to.Unix() - 1
 	}
 	// the cover names the day the program first ran, else its planned start
 	if t := program.StartedAt; t != nil {
 		d.Started = t.In(loc).Format("2 Jan 2006")
+		d.StartedUnix = t.Unix()
 	} else if t := program.StartAtTime(); t != nil {
 		d.Started = t.In(loc).Format("2 Jan 2006")
+		d.StartedUnix = t.Unix()
 	}
 	if t, err := program.ClosedAt.Get(); err == nil {
 		d.Closed = t.In(loc).Format("2 Jan 2006")
+		d.ClosedUnix = t.Unix()
 	}
 	// card is a result card. Its sub line is the share of a base of the same
 	// people, named as on the program page tiles: an outcome of the people

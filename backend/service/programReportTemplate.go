@@ -50,9 +50,24 @@ func (s *Program) renderProgramReport(ctx context.Context, program *model.Progra
 
 // renderProgramReportContent renders a program report template the way a
 // campaign report is rendered: text/template with the report functions, on a
-// copy of the data with every text HTML escaped.
+// copy of the data with every text HTML escaped. The date functions print in
+// the program time zone, like every other date of the report.
 func renderProgramReportContent(content string, d *programReportData) (string, error) {
-	tmpl, err := template.New("report").Funcs(TemplateFuncs()).Parse(content)
+	funcs := TemplateFuncs()
+	if d != nil && d.loc != nil {
+		loc := d.loc
+		funcs["date"] = func(format string, offsetSeconds ...int) string {
+			offset := 0
+			if len(offsetSeconds) > 0 {
+				offset = offsetSeconds[0]
+			}
+			return formatDate(time.Now().In(loc).Add(time.Duration(offset)*time.Second), format)
+		}
+		funcs["dateUnix"] = func(format string, unix int64) string {
+			return formatUnixDate(format, unix, loc)
+		}
+	}
+	tmpl, err := template.New("report").Funcs(funcs).Parse(content)
 	if err != nil {
 		return "", fmt.Errorf("template does not parse: %w", err)
 	}
@@ -171,6 +186,9 @@ func programReportSampleData() *programReportData {
 	d.Name = "Sample Program"
 	d.Period = "1 Oct 2025 to 31 Dec 2025"
 	d.Started = "1 Sep 2025"
+	d.PeriodStartUnix = time.Date(2025, time.October, 1, 0, 0, 0, 0, time.UTC).Unix()
+	d.PeriodEndUnix = time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC).Unix() - 1
+	d.StartedUnix = time.Date(2025, time.September, 1, 9, 0, 0, 0, time.UTC).Unix()
 	d.Details = []programReportLine{
 		l("Status", "Active"),
 		l("Anonymous", "No"),
