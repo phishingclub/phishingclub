@@ -5755,7 +5755,7 @@ func (c *Campaign) closeCampaign(
 		campaignRecipientID := cr.ID.MustGet()
 		campaignRecipientUUIDs = append(campaignRecipientUUIDs, &campaignRecipientID)
 	}
-	err = c.CampaignRecipientRepository.Cancel(ctx, campaignRecipientUUIDs)
+	err = c.CampaignRecipientRepository.CancelNotStarted(ctx, campaignRecipientUUIDs)
 	if err != nil {
 		c.Logger.Errorw("failed to cancel recipients", "error", err)
 		return errs.Wrap(err)

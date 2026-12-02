@@ -799,3 +799,38 @@ func TestCancelInActiveCampaignsKeepsSentRows(t *testing.T) {
 		}
 	}
 }
+
+// TestCancelNotStartedKeepsTakenRows checks the cancel of a campaign close
+// leaves a row the sender took after close read it: that send goes out and the
+// row must end sent, not cancelled. A row not taken is cancelled.
+func TestCancelNotStartedKeepsTakenRows(t *testing.T) {
+	db := newProgramTestDB(t)
+	ctx := context.Background()
+	campaignID := ptrUUID()
+	if err := db.Create(&database.Campaign{ID: campaignID, CreatedAt: ptrNow(), UpdatedAt: ptrNow(), Name: "closing"}).Error; err != nil {
+		t.Fatalf("create campaign: %v", err)
+	}
+	waiting := addCampaignRecipient(t, db, campaignID, ptrUUID(), nil, false)
+	taken := addCampaignRecipient(t, db, campaignID, ptrUUID(), nil, false)
+	cr := &CampaignRecipient{DB: db}
+	// close has read both ids, then the sender takes one of them
+	if err := cr.SetLastAttemptAtByID(ctx, taken, time.Now()); err != nil {
+		t.Fatalf("take row: %v", err)
+	}
+	if err := cr.CancelNotStarted(ctx, []*uuid.UUID{waiting, taken}); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	cancelled := func(id *uuid.UUID) bool {
+		var row database.CampaignRecipient
+		if err := db.Where("id = ?", id).First(&row).Error; err != nil {
+			t.Fatalf("read row: %v", err)
+		}
+		return row.CancelledAt != nil
+	}
+	if !cancelled(waiting) {
+		t.Error("a row the sender did not take must be cancelled")
+	}
+	if cancelled(taken) {
+		t.Error("a row the sender took must not be cancelled")
+	}
+}

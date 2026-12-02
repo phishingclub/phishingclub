@@ -76,9 +76,24 @@ func (r *CampaignRecipient) Cancel(
 	ctx context.Context,
 	campaignRecipientUUIDs []*uuid.UUID,
 ) error {
-	for start := 0; start < len(campaignRecipientUUIDs); start += cancelBatch {
-		end := min(start+cancelBatch, len(campaignRecipientUUIDs))
-		if err := r.cancelBatch(ctx, campaignRecipientUUIDs[start:end]); err != nil {
+	return r.cancel(ctx, campaignRecipientUUIDs, false)
+}
+
+// CancelNotStarted cancels the recipients whose send has not started: not
+// sent and not taken by the sender. A row the sender took after the ids were
+// read is left as it is, so a send that goes out while a campaign closes ends
+// sent and not cancelled.
+func (r *CampaignRecipient) CancelNotStarted(
+	ctx context.Context,
+	campaignRecipientUUIDs []*uuid.UUID,
+) error {
+	return r.cancel(ctx, campaignRecipientUUIDs, true)
+}
+
+func (r *CampaignRecipient) cancel(ctx context.Context, ids []*uuid.UUID, notStarted bool) error {
+	for start := 0; start < len(ids); start += cancelBatch {
+		end := min(start+cancelBatch, len(ids))
+		if err := r.cancelBatch(ctx, ids[start:end], notStarted); err != nil {
 			return err
 		}
 	}
@@ -89,16 +104,21 @@ func (r *CampaignRecipient) Cancel(
 // on the rows not sent. The rows are found by id: sent_at, cancelled_at and
 // notable_event_id are not read through an index, or sqlite picks one of
 // those indexes and walks every row not sent or with no notable event.
-func (r *CampaignRecipient) cancelBatch(ctx context.Context, ids []*uuid.UUID) error {
+func (r *CampaignRecipient) cancelBatch(ctx context.Context, ids []*uuid.UUID, notStarted bool) error {
 	byID := clause.IN{Column: clause.Column{Name: "id"}, Values: uuidValues(ids)}
 	row := map[string]any{
 		"cancelled_at": utils.NowRFC3339UTC(),
 	}
 	AddUpdatedAt(row)
-	result := r.DB.WithContext(ctx).
+	q := r.DB.WithContext(ctx).
 		Model(&database.CampaignRecipient{}).
-		Where(byID).
-		Updates(row)
+		Where(byID)
+	if notStarted {
+		q = q.
+			Where(clause.Expr{SQL: "? IS NULL", Vars: []any{notIndexed(clause.Column{Name: "sent_at"})}}).
+			Where(clause.Expr{SQL: "? IS NULL", Vars: []any{notIndexed(clause.Column{Name: "last_attempt_at"})}})
+	}
+	result := q.Updates(row)
 	if result.Error != nil {
 		return result.Error
 	}
