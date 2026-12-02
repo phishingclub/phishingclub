@@ -8777,9 +8777,11 @@ func (c *Campaign) buildReportHTMLWithData(
 	rd.LanguageGroups = toReportGroupStats(c.reportLanguageGroups(ctx, campaignID, isAnon || isAnonymized))
 	rd.Anonymous = isAnon || isAnonymized
 
+	// the templates, their domain, sender and subject. A failure is logged and
+	// leaves them empty, the report is still made
+	c.attachReportTemplates(ctx, session, campaign, rd)
 	// screenshots are a best effort addition: any failure here is logged and
-	// leaves the corresponding field empty, the report still generates with
-	// everything else exactly as it does today.
+	// leaves the corresponding field empty, the report is still made
 	c.attachReportScreenshots(ctx, session, campaign, templateContent, rd, rb)
 
 	var buf bytes.Buffer
@@ -8947,6 +8949,82 @@ func runReportCaptures(
 	}
 }
 
+// reportTemplateLocation returns the domain and path the links of a campaign
+// template point at, example.test when it has no domain
+func reportTemplateLocation(tmpl *model.CampaignTemplate) (domainName string, urlPath string) {
+	domainName = "example.test"
+	if tmpl.Domain != nil {
+		if n, err := tmpl.Domain.Name.Get(); err == nil {
+			domainName = n.String()
+		}
+	}
+	urlPath = "/"
+	if p, err := tmpl.URLPath.Get(); err == nil && p.String() != "" {
+		urlPath = p.String()
+	}
+	return domainName, urlPath
+}
+
+// attachReportTemplates fills the templates of the campaign's template pool,
+// up to model.MaxCampaignTemplates, with the name, domain, sender and subject
+// of each, and the top level Domain, EmailFrom and EmailSubject from the first.
+// It reads the database only, so it does not depend on the screenshots. A
+// template that can not be read keeps its number with the rest left empty.
+func (c *Campaign) attachReportTemplates(
+	ctx context.Context,
+	session *model.Session,
+	campaign *model.Campaign,
+	rd *model.ReportData,
+) {
+	pool, err := c.templatePool(ctx, campaign)
+	if err != nil {
+		c.Logger.Warnw("failed to load campaign templates for report", "error", err)
+		return
+	}
+	rd.TemplateCount = len(pool)
+	if len(pool) > model.MaxCampaignTemplates {
+		pool = pool[:model.MaxCampaignTemplates]
+	}
+	for i, templateID := range pool {
+		entry := model.ReportCampaignTemplate{Number: i + 1}
+		tmpl, err := c.CampaignTemplateService.GetByID(
+			ctx,
+			session,
+			&templateID,
+			&repository.CampaignTemplateOption{WithDomain: true, WithEmail: true},
+		)
+		if err != nil {
+			c.Logger.Warnw("failed to load campaign template for report", "error", err)
+			rd.Templates = append(rd.Templates, entry)
+			continue
+		}
+		if n, nErr := tmpl.Name.Get(); nErr == nil {
+			entry.Name = n.String()
+		}
+		domainName, urlPath := reportTemplateLocation(tmpl)
+		if tmpl.Domain != nil {
+			entry.Domain = domainName
+		}
+		if tmpl.Email != nil {
+			if from, fromErr := tmpl.Email.MailHeaderFrom.Get(); fromErr == nil {
+				entry.EmailFrom = from.String()
+			}
+			subject, subjectErr := c.TemplateService.CreateMailSubjectForReport(tmpl.Email, domainName, urlPath)
+			if subjectErr != nil {
+				c.Logger.Warnw("failed to render email subject for report", "error", subjectErr)
+			} else {
+				entry.EmailSubject = subject
+			}
+		}
+		rd.Templates = append(rd.Templates, entry)
+	}
+	if len(rd.Templates) > 0 {
+		rd.Domain = rd.Templates[0].Domain
+		rd.EmailFrom = rd.Templates[0].EmailFrom
+		rd.EmailSubject = rd.Templates[0].EmailSubject
+	}
+}
+
 // attachReportScreenshots captures the email and pages of the campaign's
 // templates, rendered with a fake recipient, and adds them to rd as JPEG data
 // URIs. The first template fills the four single fields, and every template
@@ -8982,8 +9060,6 @@ func (c *Campaign) attachReportScreenshots(
 		c.Logger.Warnw("failed to load campaign templates for report screenshots", "error", err)
 		return
 	}
-	rd.TemplateCount = len(pool)
-
 	var companyID *uuid.UUID
 	if id, idErr := campaign.CompanyID.Get(); idErr == nil {
 		companyID = &id
@@ -9041,8 +9117,6 @@ func (c *Campaign) attachReportScreenshots(
 		name                          string
 		loaded                        bool
 		email, before, landing, after *reportCaptureJob
-		// the From header and rendered subject shown with the email
-		emailFrom, emailSubject string
 	}
 
 	// prepareTemplate renders the wanted email and pages of one template
@@ -9070,16 +9144,7 @@ func (c *Campaign) attachReportScreenshots(
 		}
 		// links and asset URLs point at the template domain, and its requests
 		// are answered from the asset folder, as the public server serves them
-		domainName := "example.test"
-		if tmpl.Domain != nil {
-			if n, nErr := tmpl.Domain.Name.Get(); nErr == nil {
-				domainName = n.String()
-			}
-		}
-		urlPath := "/"
-		if p, pErr := tmpl.URLPath.Get(); pErr == nil && p.String() != "" {
-			urlPath = p.String()
-		}
+		domainName, urlPath := reportTemplateLocation(tmpl)
 
 		if want.email && tmpl.Email != nil {
 			emailHTML, mailErr := c.reportEmailHTML(ctx, session, tmpl.Email, companyID, domainName, urlPath)
@@ -9087,15 +9152,6 @@ func (c *Campaign) attachReportScreenshots(
 				c.Logger.Warnw("failed to render email for report screenshot", "error", mailErr)
 			} else {
 				t.email = addJob(fmt.Sprintf("template %d email", number), emailHTML, emailCapture)
-			}
-			if from, fromErr := tmpl.Email.MailHeaderFrom.Get(); fromErr == nil {
-				t.emailFrom = from.String()
-			}
-			subject, subjectErr := c.TemplateService.CreateMailSubjectForReport(tmpl.Email, domainName, urlPath)
-			if subjectErr != nil {
-				c.Logger.Warnw("failed to render email subject for report", "error", subjectErr)
-			} else {
-				t.emailSubject = subject
 			}
 		}
 		preparePage := func(name string, wanted bool, page *model.Page) *reportCaptureJob {
@@ -9166,16 +9222,16 @@ func (c *Campaign) attachReportScreenshots(
 			LandingPage:       uriOf(t.landing),
 			AfterLandingPage:  uriOf(t.after),
 		}
-		// the sender and subject go with the email screenshot
-		if shots.Email != "" {
-			shots.EmailFrom = t.emailFrom
-			shots.EmailSubject = t.emailSubject
+		// the domain, sender and subject are read for every template, with or
+		// without a screenshot
+		if i < len(rd.Templates) {
+			shots.Domain = rd.Templates[i].Domain
+			shots.EmailFrom = rd.Templates[i].EmailFrom
+			shots.EmailSubject = rd.Templates[i].EmailSubject
 		}
 		if i == 0 && t.loaded {
 			if single.email {
 				rd.EmailScreenshot = shots.Email
-				rd.EmailFrom = shots.EmailFrom
-				rd.EmailSubject = shots.EmailSubject
 			}
 			if single.before {
 				rd.BeforeLandingPageScreenshot = shots.BeforeLandingPage
@@ -9861,8 +9917,19 @@ func htmlEscapeReportData(rd *model.ReportData) *model.ReportData {
 		cp.Recipients[i] = r
 	}
 	cp.GroupsBy = template.HTMLEscapeString(rd.GroupsBy)
+	cp.Domain = template.HTMLEscapeString(rd.Domain)
 	cp.EmailFrom = template.HTMLEscapeString(rd.EmailFrom)
 	cp.EmailSubject = template.HTMLEscapeString(rd.EmailSubject)
+	if rd.Templates != nil {
+		cp.Templates = make([]model.ReportCampaignTemplate, len(rd.Templates))
+		for i, t := range rd.Templates {
+			t.Name = template.HTMLEscapeString(t.Name)
+			t.Domain = template.HTMLEscapeString(t.Domain)
+			t.EmailFrom = template.HTMLEscapeString(t.EmailFrom)
+			t.EmailSubject = template.HTMLEscapeString(t.EmailSubject)
+			cp.Templates[i] = t
+		}
+	}
 	escapeGroups := func(in []model.ReportGroupStat) []model.ReportGroupStat {
 		out := make([]model.ReportGroupStat, len(in))
 		for i, g := range in {
@@ -9878,6 +9945,7 @@ func htmlEscapeReportData(rd *model.ReportData) *model.ReportData {
 	cp.TemplateScreenshots = make([]model.ReportTemplateScreenshots, len(rd.TemplateScreenshots))
 	for i, ts := range rd.TemplateScreenshots {
 		ts.Name = template.HTMLEscapeString(ts.Name)
+		ts.Domain = template.HTMLEscapeString(ts.Domain)
 		ts.EmailFrom = template.HTMLEscapeString(ts.EmailFrom)
 		ts.EmailSubject = template.HTMLEscapeString(ts.EmailSubject)
 		cp.TemplateScreenshots[i] = ts

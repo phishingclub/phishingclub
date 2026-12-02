@@ -730,3 +730,35 @@ func TestReportPDFFilename(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLEscapeReportDataTemplates(t *testing.T) {
+	bad := `<img src=x onerror=alert(1)>`
+	rd := &model.ReportData{
+		Domain:       bad,
+		EmailFrom:    bad,
+		EmailSubject: bad,
+		Templates: []model.ReportCampaignTemplate{
+			{Number: 1, Name: bad, Domain: bad, EmailFrom: bad, EmailSubject: bad},
+		},
+		TemplateScreenshots: []model.ReportTemplateScreenshots{
+			{Number: 1, Name: bad, Domain: bad, EmailFrom: bad, EmailSubject: bad},
+		},
+	}
+	cp := htmlEscapeReportData(rd)
+	tt := cp.Templates[0]
+	ts := cp.TemplateScreenshots[0]
+	for name, v := range map[string]string{
+		"Domain": cp.Domain, "EmailFrom": cp.EmailFrom, "EmailSubject": cp.EmailSubject,
+		"Templates.Name": tt.Name, "Templates.Domain": tt.Domain,
+		"Templates.EmailFrom": tt.EmailFrom, "Templates.EmailSubject": tt.EmailSubject,
+		"TemplateScreenshots.Domain": ts.Domain,
+	} {
+		if strings.Contains(v, "<") {
+			t.Errorf("%s is not escaped: %q", name, v)
+		}
+	}
+	// the raw data is kept for plain text use, such as the email subject
+	if rd.Templates[0].Name != bad || rd.Domain != bad {
+		t.Error("escaping changed the raw report data")
+	}
+}

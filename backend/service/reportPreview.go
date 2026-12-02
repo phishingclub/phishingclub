@@ -107,14 +107,24 @@ func reportScreenshotPlaceholder(label string) string {
 // reportSampleData is the report data a template preview is rendered with. It
 // matches the sample data of the report editor preview.
 func reportSampleData(isTraining bool) *model.ReportData {
+	var templates []model.ReportCampaignTemplate
 	var shots []model.ReportTemplateScreenshots
 	for n := 1; n <= 2; n++ {
+		t := model.ReportCampaignTemplate{
+			Number:       n,
+			Name:         fmt.Sprintf("Sample template %d", n),
+			Domain:       fmt.Sprintf("sample%d.test", n),
+			EmailFrom:    fmt.Sprintf("it-support@sample%d.test", n),
+			EmailSubject: fmt.Sprintf("Sample subject for template %d", n),
+		}
+		templates = append(templates, t)
 		shots = append(shots, model.ReportTemplateScreenshots{
 			Number:            n,
-			Name:              fmt.Sprintf("Sample template %d", n),
+			Name:              t.Name,
 			Email:             reportScreenshotPlaceholder(fmt.Sprintf("Template %d: email screenshot", n)),
-			EmailFrom:         fmt.Sprintf("it-support@sample%d.test", n),
-			EmailSubject:      fmt.Sprintf("Sample subject for template %d", n),
+			Domain:            t.Domain,
+			EmailFrom:         t.EmailFrom,
+			EmailSubject:      t.EmailSubject,
 			BeforeLandingPage: reportScreenshotPlaceholder(fmt.Sprintf("Template %d: before landing page screenshot", n)),
 			LandingPage:       reportScreenshotPlaceholder(fmt.Sprintf("Template %d: landing page screenshot", n)),
 			AfterLandingPage:  reportScreenshotPlaceholder(fmt.Sprintf("Template %d: after landing page screenshot", n)),
@@ -188,11 +198,13 @@ func reportSampleData(isTraining bool) *model.ReportData {
 	rd.CampaignEndDate = "2025-01-31"
 	rd.CampaignClosedAt = "2025-02-01"
 	rd.LanguageGroups = toReportGroupStats(languages)
+	rd.Templates = templates
 	rd.TemplateScreenshots = shots
-	rd.TemplateCount = len(shots)
+	rd.TemplateCount = len(templates)
+	rd.Domain = templates[0].Domain
+	rd.EmailFrom = templates[0].EmailFrom
+	rd.EmailSubject = templates[0].EmailSubject
 	rd.EmailScreenshot = shots[0].Email
-	rd.EmailFrom = shots[0].EmailFrom
-	rd.EmailSubject = shots[0].EmailSubject
 	rd.BeforeLandingPageScreenshot = shots[0].BeforeLandingPage
 	rd.LandingPageScreenshot = shots[0].LandingPage
 	rd.AfterLandingPageScreenshot = shots[0].AfterLandingPage

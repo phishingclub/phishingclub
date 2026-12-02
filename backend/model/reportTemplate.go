@@ -163,17 +163,37 @@ type ReportData struct {
 	BeforeLandingPageScreenshot string
 	LandingPageScreenshot       string
 	AfterLandingPageScreenshot  string
-	// EmailFrom and EmailSubject are the From header and the subject of the
-	// first template's email, the subject rendered with the example
-	// recipient. Empty when the email screenshot is not taken.
+	// Domain, EmailFrom and EmailSubject are of the first template in the
+	// campaign's template pool: its domain, the From header of its email and
+	// the subject rendered with the example recipient. They are filled with or
+	// without screenshots.
+	Domain       string
 	EmailFrom    string
 	EmailSubject string
+
+	// Templates holds the name, domain, sender and subject of every template
+	// in the campaign's template pool, in pool order.
+	Templates []ReportCampaignTemplate
 
 	// TemplateScreenshots holds the screenshots of each template in the
 	// campaign's template pool, in pool order, up to ten templates.
 	TemplateScreenshots []ReportTemplateScreenshots
 	// TemplateCount is the number of templates in the campaign's template pool.
 	TemplateCount int
+}
+
+// ReportCampaignTemplate is one template of a campaign as a report shows it
+type ReportCampaignTemplate struct {
+	// Number is the template's place in the pool, starting at 1.
+	Number int
+	Name   string
+	// Domain is the domain the template's links point at.
+	Domain string
+	// EmailFrom is the From header of the template's email.
+	EmailFrom string
+	// EmailSubject is the subject of the template's email, rendered with the
+	// example recipient.
+	EmailSubject string
 }
 
 // ReportTemplateScreenshots are the screenshots of one campaign template, each
@@ -186,8 +206,9 @@ type ReportTemplateScreenshots struct {
 	BeforeLandingPage string
 	LandingPage       string
 	AfterLandingPage  string
-	// EmailFrom and EmailSubject are the From header and the rendered subject
-	// of the template's email, empty when its screenshot is not taken.
+	// Domain, EmailFrom and EmailSubject are the template's domain, the From
+	// header and the rendered subject of its email, the same as in Templates.
+	Domain       string
 	EmailFrom    string
 	EmailSubject string
 }

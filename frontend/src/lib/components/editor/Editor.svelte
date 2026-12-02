@@ -423,13 +423,39 @@
 {{end}}`
 			}
 		],
+		// the first template's values, and every template in the loop. they are
+		// filled with or without screenshots
+		Template: [
+			{ label: 'Domain (first template)', text: '{{.Domain}}' },
+			{ label: 'Email from (first template)', text: '{{.EmailFrom}}' },
+			{ label: 'Email subject (first template)', text: '{{.EmailSubject}}' },
+			{ label: 'Templates (count)', text: '{{.TemplateCount}}' },
+			{
+				label: 'More than one template (if)',
+				text: `{{if gt .TemplateCount 1}}
+
+{{else}}
+
+{{end}}`
+			},
+			{
+				label: 'Template rows (loop)',
+				text: `{{range .Templates}}
+<tr>
+  <td>{{.Number}}</td>
+  <td>{{.Name}}</td>
+  <td>{{.Domain}}</td>
+  <td>{{.EmailFrom}}</td>
+  <td>{{.EmailSubject}}</td>
+</tr>
+{{end}}`
+			}
+		],
 		Screenshots: [
 			{
 				label: 'Email screenshot',
 				text: '{{if .EmailScreenshot}}<img src="{{.EmailScreenshot}}" style="width:100%">{{end}}'
 			},
-			{ label: 'Email from', text: '{{.EmailFrom}}' },
-			{ label: 'Email subject', text: '{{.EmailSubject}}' },
 			{
 				label: 'Before landing page screenshot',
 				text: '{{if .BeforeLandingPageScreenshot}}<img src="{{.BeforeLandingPageScreenshot}}" style="width:100%">{{end}}'
@@ -441,15 +467,6 @@
 			{
 				label: 'After landing page screenshot',
 				text: '{{if .AfterLandingPageScreenshot}}<img src="{{.AfterLandingPageScreenshot}}" style="width:100%">{{end}}'
-			},
-			{ label: 'Templates (count)', text: '{{.TemplateCount}}' },
-			{
-				label: 'More than one template (if)',
-				text: `{{if gt .TemplateCount 1}}
-
-{{else}}
-
-{{end}}`
 			},
 			{
 				label: 'Screenshots per template (loop)',
@@ -552,15 +569,20 @@
 				`<text x="400" y="282" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#9ca3af">Sample placeholder</text>` +
 				`</svg>`
 		);
-	const sampleTemplateScreenshots = [1, 2].map((n) => ({
+	// two templates, so the default report previews its per template section
+	const sampleTemplates = [1, 2].map((n) => ({
 		Number: n,
 		Name: `Sample template ${n}`,
-		Email: screenshotPlaceholder(`Template ${n}: email screenshot`),
+		Domain: `sample${n}.test`,
 		EmailFrom: `it-support@sample${n}.test`,
-		EmailSubject: `Sample subject for template ${n}`,
-		BeforeLandingPage: screenshotPlaceholder(`Template ${n}: before landing page screenshot`),
-		LandingPage: screenshotPlaceholder(`Template ${n}: landing page screenshot`),
-		AfterLandingPage: screenshotPlaceholder(`Template ${n}: after landing page screenshot`)
+		EmailSubject: `Sample subject for template ${n}`
+	}));
+	const sampleTemplateScreenshots = sampleTemplates.map((t) => ({
+		...t,
+		Email: screenshotPlaceholder(`Template ${t.Number}: email screenshot`),
+		BeforeLandingPage: screenshotPlaceholder(`Template ${t.Number}: before landing page screenshot`),
+		LandingPage: screenshotPlaceholder(`Template ${t.Number}: landing page screenshot`),
+		AfterLandingPage: screenshotPlaceholder(`Template ${t.Number}: after landing page screenshot`)
 	}));
 	const reportSampleData = {
 		CampaignName: 'Q1 Phishing Simulation',
@@ -601,12 +623,13 @@
 		DepartmentGroups: sampleDepartmentGroups,
 		PositionGroups: samplePositionGroups,
 		LanguageGroups: sampleLanguageGroups,
-		// two templates, so the default report previews its per template section
-		TemplateCount: sampleTemplateScreenshots.length,
+		TemplateCount: sampleTemplates.length,
+		Templates: sampleTemplates,
+		Domain: sampleTemplates[0].Domain,
+		EmailFrom: sampleTemplates[0].EmailFrom,
+		EmailSubject: sampleTemplates[0].EmailSubject,
 		TemplateScreenshots: sampleTemplateScreenshots,
 		EmailScreenshot: sampleTemplateScreenshots[0].Email,
-		EmailFrom: sampleTemplateScreenshots[0].EmailFrom,
-		EmailSubject: sampleTemplateScreenshots[0].EmailSubject,
 		BeforeLandingPageScreenshot: sampleTemplateScreenshots[0].BeforeLandingPage,
 		LandingPageScreenshot: sampleTemplateScreenshots[0].LandingPage,
 		AfterLandingPageScreenshot: sampleTemplateScreenshots[0].AfterLandingPage,
