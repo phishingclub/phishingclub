@@ -83,7 +83,7 @@ func createDevelopmentDomains(
 		managedTLS := nullable.NewNullableWithValue(true)
 		hostWebsite := nullable.NewNullableWithValue(true)
 		pageContent := nullable.NewNullableWithValue(*vo.NewOptionalString1MBMust(faker.HackerPhrase()))
-		pageNotFoundContent := nullable.NewNullableWithValue(*vo.NewOptionalString1MBMust("not found - " + faker.HipsterSentence(5)))
+		pageNotFoundContent := nullable.NewNullableWithValue(*vo.NewOptionalString1MBMust("not found - " + faker.HipsterSentence()))
 		redirectURL := nullable.NewNullableWithValue(*vo.NewOptionalString1024Must(""))
 
 		createDomain := model.Domain{

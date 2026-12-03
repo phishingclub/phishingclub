@@ -46,7 +46,7 @@ func csvFunc(f *Faker, co *CSVOptions) ([]byte, error) {
 	}
 
 	// Check fields
-	if co.Fields == nil || len(co.Fields) <= 0 {
+	if len(co.Fields) <= 0 {
 		return nil, errors.New("must pass fields in order to build json object(s)")
 	}
 
@@ -97,11 +97,15 @@ func csvFunc(f *Faker, co *CSVOptions) ([]byte, error) {
 				value = v
 			}
 
+			// An error is written as its message instead of {}, and a time without the quotes of json
+			value, err = fieldValue(value)
+			if err != nil {
+				return nil, err
+			}
+
 			// If the value is a list of possible values, marsha it into a string
-			if reflect.TypeOf(value).Kind() == reflect.Struct ||
-				reflect.TypeOf(value).Kind() == reflect.Ptr ||
-				reflect.TypeOf(value).Kind() == reflect.Map ||
-				reflect.TypeOf(value).Kind() == reflect.Slice {
+			switch reflect.ValueOf(value).Kind() {
+			case reflect.Struct, reflect.Pointer, reflect.Map, reflect.Slice:
 				b, err := json.Marshal(value)
 				if err != nil {
 					return nil, err
@@ -134,6 +138,12 @@ func addFileCSVLookup() {
 2,Osborne,Hilll,XPJ9OVNbs5lm`,
 		Output:      "[]byte",
 		ContentType: "text/csv",
+		Aliases: []string{
+			"comma separated", "csv file", "data table", "flat file", "spreadsheet format", "tabular data",
+		},
+		Keywords: []string{
+			"comma", "separated", "values", "format", "data", "spreadsheet", "entries", "rows", "columns", "dataset", "records",
+		},
 		Params: []Param{
 			{Field: "delimiter", Display: "Delimiter", Type: "string", Default: ",", Description: "Separator in between row values"},
 			{Field: "rowcount", Display: "Row Count", Type: "int", Default: "100", Description: "Number of rows"},

@@ -27,13 +27,11 @@ func New(seed uint64) *Faker {
 	// If seed is 0, use a random crypto seed
 	if seed == 0 {
 		faker := NewFaker(source.NewCrypto(), false)
-		seed = faker.Uint64()
+
+		return NewFaker(rand.NewPCG(faker.Uint64(), faker.Uint64()), true)
 	}
 
-	return &Faker{
-		Rand:   rand.NewPCG(seed, seed),
-		Locked: true,
-	}
+	return NewFaker(rand.NewPCG(seed, seed), true)
 }
 
 // NewFaker takes in a rand.Source and thread lock state and returns a new Faker struct
@@ -52,9 +50,9 @@ func (f *Faker) Seed(args ...any) error {
 		defer f.mu.Unlock()
 	}
 
-	// Ensure GlobalFaker is not nil and Rand is initialized
-	if GlobalFaker == nil || GlobalFaker.Rand == nil {
-		return errors.New("GlobalFaker or GlobalFaker.Rand is nil")
+	// Ensure the receiver has a random source.
+	if f.Rand == nil {
+		return errors.New("Faker.Rand is nil")
 	}
 
 	// If args is empty or 0, seed with a random crypto seed
@@ -69,7 +67,7 @@ func (f *Faker) Seed(args ...any) error {
 	}
 
 	// Retrieve the Seed method
-	method := reflect.ValueOf(GlobalFaker.Rand).MethodByName("Seed")
+	method := reflect.ValueOf(f.Rand).MethodByName("Seed")
 	if !method.IsValid() {
 		return errors.New("Seed method not found")
 	}

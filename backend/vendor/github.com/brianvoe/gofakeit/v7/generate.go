@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp/syntax"
 	"strings"
+	"unicode/utf8"
 )
 
 // Generate fake information from given string.
@@ -47,83 +48,76 @@ func generate(f *Faker, dataVal string) (string, error) {
 	dataVal = replaceWithLetters(f, dataVal)
 
 	// Check if string has any replaceable values
-	// Even if it doesnt its ok we will just return the string
-	if !strings.Contains(dataVal, "{") && !strings.Contains(dataVal, "}") {
+	if !strings.Contains(dataVal, "{") {
 		return dataVal, nil
 	}
 
-	// Variables to identify the index in which it exists
-	startCurly := -1
-	startCurlyIgnore := []int{}
-	endCurly := -1
-	endCurlyIgnore := []int{}
+	var result strings.Builder
+	result.Grow(len(dataVal) * 2) // Pre-allocate with estimate
 
-	// Loop through string characters
-	for i := 0; i < len(dataVal); i++ {
-		// Check for ignores if equal skip
-		shouldSkip := false
-		for _, igs := range startCurlyIgnore {
-			if i == igs {
-				shouldSkip = true
+	i := 0
+	for i < len(dataVal) {
+		// Find next opening brace
+		start := strings.IndexByte(dataVal[i:], '{')
+		if start == -1 {
+			// No more replacements, append rest and break
+			result.WriteString(dataVal[i:])
+			break
+		}
+		start += i
+
+		// Append everything before the brace
+		result.WriteString(dataVal[i:start])
+
+		// Find matching closing brace (handle nested brackets)
+		end := -1
+		depth := 0
+		for j := start; j < len(dataVal); j++ {
+			if dataVal[j] == '{' {
+				depth++
+			} else if dataVal[j] == '}' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
 			}
 		}
-		for _, ige := range endCurlyIgnore {
-			if i == ige {
-				shouldSkip = true
-			}
-		}
-		if shouldSkip {
-			continue
+
+		if end == -1 {
+			// No closing brace, append rest and break
+			result.WriteString(dataVal[start:])
+			break
 		}
 
-		// Identify items between brackets. Ex: {firstname}
-		if string(dataVal[i]) == "{" {
-			startCurly = i
-			continue
-		}
-		if startCurly != -1 && string(dataVal[i]) == "}" {
-			endCurly = i
-		}
-		if startCurly == -1 || endCurly == -1 {
-			continue
-		}
+		// Extract function name and params
+		fParts := dataVal[start+1 : end]
+		fName, fParams, _ := strings.Cut(fParts, ":")
 
-		// Get the value between brackets
-		fParts := dataVal[startCurly+1 : endCurly]
-
-		// Check if has params separated by :
-		fNameSplit := strings.SplitN(fParts, ":", 2)
-		fName := ""
-		fParams := ""
-		if len(fNameSplit) >= 1 {
-			fName = fNameSplit[0]
-		}
-		if len(fNameSplit) >= 2 {
-			fParams = fNameSplit[1]
-		}
-
-		// Check to see if its a replaceable lookup function
+		// Check if it's a replaceable lookup function
 		if info := GetFuncLookup(fName); info != nil {
-			// Get parameters, make sure params and the split both have values
-			mapParams := NewMapParams()
+			// Get parameters
+			var mapParams *MapParams
 			paramsLen := len(info.Params)
 
-			// If just one param and its a string simply just pass it
-			if paramsLen == 1 && info.Params[0].Type == "string" {
-				mapParams.Add(info.Params[0].Field, fParams)
-			} else if paramsLen > 0 && fParams != "" {
-				var err error
-				splitVals, err := funcLookupSplit(fParams)
-				if err != nil {
-					return "", err
+			if paramsLen > 0 && fParams != "" {
+				mapParams = NewMapParams()
+				// If just one param and its a string simply just pass it
+				if paramsLen == 1 && info.Params[0].Type == "string" {
+					mapParams.Add(info.Params[0].Field, fParams)
+				} else {
+					splitVals, err := funcLookupSplit(fParams)
+					if err != nil {
+						return "", err
+					}
+					mapParams, err = addSplitValsToMapParams(splitVals, info, mapParams)
+					if err != nil {
+						return "", err
+					}
 				}
-				mapParams, err = addSplitValsToMapParams(splitVals, info, mapParams)
-				if err != nil {
-					return "", err
+				if mapParams.Size() == 0 {
+					mapParams = nil
 				}
-			}
-			if mapParams.Size() == 0 {
-				mapParams = nil
 			}
 
 			// Call function
@@ -132,30 +126,17 @@ func generate(f *Faker, dataVal string) (string, error) {
 				return "", err
 			}
 
-			// Successfully found, run replace with new value
-			dataVal = strings.Replace(dataVal, "{"+fParts+"}", fmt.Sprintf("%v", fValue), 1)
-
-			// Reset the curly index back to -1 and reset ignores
-			startCurly = -1
-			startCurlyIgnore = []int{}
-			endCurly = -1
-			endCurlyIgnore = []int{}
-			i = -1 // Reset back to the start of the string
-			continue
+			// Write the generated value
+			result.WriteString(fmt.Sprintf("%v", fValue))
+			i = end + 1
+		} else {
+			// Not a valid function, keep the braces
+			result.WriteString(dataVal[start : end+1])
+			i = end + 1
 		}
-
-		// Couldnt find anything - mark curly brackets to skip and rerun
-		startCurlyIgnore = append(startCurlyIgnore, startCurly)
-		endCurlyIgnore = append(endCurlyIgnore, endCurly)
-
-		// Reset the curly index back to -1
-		startCurly = -1
-		endCurly = -1
-		i = -1 // Reset back to the start of the string
-		continue
 	}
 
-	return dataVal, nil
+	return result.String(), nil
 }
 
 // FixedWidthOptions defines values needed for csv generation
@@ -290,17 +271,99 @@ func regex(f *Faker, regexStr string) (gen string) {
 	// Panic catch
 	defer func() {
 		if r := recover(); r != nil {
-			gen = fmt.Sprint(f)
+			gen = fmt.Sprint(r)
 			return
 
 		}
 	}()
 
-	return regexGenerate(f, re, len(regexStr)*100)
+	// The limit has to hold the shortest match, a{1000} is 1000 characters from 7 of the pattern
+	limit := max(len(regexStr)*100, regexReserve(re))
+	return regexGenerate(f, re, limit)
+}
+
+// regexReserve is the number of bytes to keep free for the shortest match of re,
+// a character can be up to utf8.UTFMax bytes
+func regexReserve(re *syntax.Regexp) int {
+	return regexMinLength(re) * utf8.UTFMax
+}
+
+// regexConcat writes each of subs to b one after the other. Each sub gets what is left of the limit
+// after the room the subs behind it need, so a sub never takes the room of the ones that follow.
+func regexConcat(f *Faker, b *strings.Builder, subs []*syntax.Regexp, limit int) {
+	// A single sub needs no room kept behind it
+	if len(subs) == 1 {
+		b.WriteString(regexGenerate(f, subs[0], limit))
+		return
+	}
+
+	reserved := 0
+	for _, rs := range subs {
+		reserved += regexReserve(rs)
+	}
+
+	start := b.Len()
+	for _, rs := range subs {
+		reserved -= regexReserve(rs)
+		b.WriteString(regexGenerate(f, rs, limit-(b.Len()-start)-reserved))
+	}
+}
+
+// regexRepeat generates the subs of re mandatory times and then up to optional more times.
+// An optional repeat is only added while the rest of the limit can hold it, so the output stays a match
+// even when repeats are nested, like (((a+)+)+)+.
+func regexRepeat(f *Faker, re *syntax.Regexp, mandatory, optional, limit int) string {
+	size := 0
+	for _, rs := range re.Sub {
+		size += regexReserve(rs)
+	}
+
+	var b strings.Builder
+	for i := range mandatory + optional {
+		left := limit - b.Len()
+		if i < mandatory {
+			// Keep room for the mandatory repeats after this one
+			left -= (mandatory - 1 - i) * size
+		} else if left < size {
+			break
+		}
+		regexConcat(f, &b, re.Sub, left)
+	}
+	return b.String()
+}
+
+// regexMinLength is the number of characters in the shortest string that the regexp matches
+func regexMinLength(re *syntax.Regexp) int {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return len(re.Rune)
+	case syntax.OpCharClass, syntax.OpAnyCharNotNL, syntax.OpAnyChar:
+		return 1
+	case syntax.OpCapture, syntax.OpPlus:
+		return regexMinLength(re.Sub[0])
+	case syntax.OpRepeat:
+		return re.Min * regexMinLength(re.Sub[0])
+	case syntax.OpConcat:
+		sum := 0
+		for _, sub := range re.Sub {
+			sum += regexMinLength(sub)
+		}
+		return sum
+	case syntax.OpAlternate:
+		shortest := regexMinLength(re.Sub[0])
+		for _, sub := range re.Sub[1:] {
+			shortest = min(shortest, regexMinLength(sub))
+		}
+		return shortest
+	}
+
+	return 0
 }
 
 func regexGenerate(f *Faker, re *syntax.Regexp, limit int) string {
-	if limit <= 0 {
+	// Every part gets at least the room for its shortest match (regexConcat and regexRepeat keep it free),
+	// so this is a safety net that should not be reached
+	if limit < 0 {
 		panic("Length limit reached when generating output")
 	}
 
@@ -330,7 +393,7 @@ func regexGenerate(f *Faker, re *syntax.Regexp, limit int) string {
 		// pick random char in range (inverse match group)
 		if sum == -1 {
 			chars := []uint8{}
-			for j := 0; j < len(allStr); j++ {
+			for j := range len(allStr) {
 				c := allStr[j]
 
 				// Check c in range
@@ -370,50 +433,53 @@ func regexGenerate(f *Faker, re *syntax.Regexp, limit int) string {
 	case syntax.OpCapture: // capturing subexpression with index Cap, optional name Name
 		return regexGenerate(f, re.Sub0[0], limit)
 	case syntax.OpStar: // matches Sub[0] zero or more times
-		var b strings.Builder
-		for i := 0; i < number(f, 0, 10); i++ {
-			for _, rs := range re.Sub {
-				b.WriteString(regexGenerate(f, rs, limit-b.Len()))
-			}
-		}
-		return b.String()
+		return regexRepeat(f, re, 0, number(f, 0, 10), limit)
 	case syntax.OpPlus: // matches Sub[0] one or more times
-		var b strings.Builder
-		for i := 0; i < number(f, 1, 10); i++ {
-			for _, rs := range re.Sub {
-				b.WriteString(regexGenerate(f, rs, limit-b.Len()))
-			}
-		}
-		return b.String()
+		return regexRepeat(f, re, 1, number(f, 1, 10)-1, limit)
 	case syntax.OpQuest: // matches Sub[0] zero or one times
+		size := 0
+		for _, rs := range re.Sub {
+			size += regexReserve(rs)
+		}
+
+		// The bound is drawn on each pass on purpose, it is at most 1 so the count is right,
+		// and drawing it once would change the seeded output
 		var b strings.Builder
 		for i := 0; i < number(f, 0, 1); i++ {
-			for _, rs := range re.Sub {
-				b.WriteString(regexGenerate(f, rs, limit-b.Len()))
+			if limit-b.Len() < size {
+				break
 			}
+			regexConcat(f, &b, re.Sub, limit-b.Len())
 		}
 		return b.String()
 	case syntax.OpRepeat: // matches Sub[0] at least Min times, at most Max (Max == -1 is no limit)
-		var b strings.Builder
 		count := 0
 		re.Max = int(math.Min(float64(re.Max), float64(10)))
 		if re.Max > re.Min {
 			count = f.IntN(re.Max - re.Min + 1)
 		}
-		for i := 0; i < re.Min || i < (re.Min+count); i++ {
-			for _, rs := range re.Sub {
-				b.WriteString(regexGenerate(f, rs, limit-b.Len()))
-			}
-		}
-		return b.String()
+		return regexRepeat(f, re, re.Min, count, limit)
 	case syntax.OpConcat: // matches concatenation of Subs
 		var b strings.Builder
-		for _, rs := range re.Sub {
-			b.WriteString(regexGenerate(f, rs, limit-b.Len()))
-		}
+		regexConcat(f, &b, re.Sub, limit)
 		return b.String()
 	case syntax.OpAlternate: // matches alternation of Subs
-		return regexGenerate(f, re.Sub[number(f, 0, len(re.Sub)-1)], limit)
+		// Pick from the subs that fit in the limit, at least the shortest one does
+		subs := re.Sub
+		for _, rs := range re.Sub {
+			if regexReserve(rs) > limit {
+				subs = nil
+				break
+			}
+		}
+		if subs == nil {
+			for _, rs := range re.Sub {
+				if regexReserve(rs) <= limit {
+					subs = append(subs, rs)
+				}
+			}
+		}
+		return regexGenerate(f, subs[number(f, 0, len(subs)-1)], limit)
 	}
 
 	return ""
@@ -445,13 +511,13 @@ func mapFunc(f *Faker) map[string]any {
 
 	randSlice := func() []string {
 		var sl []string
-		for ii := 0; ii < number(f, 3, 10); ii++ {
+		for range number(f, 3, 10) {
 			sl = append(sl, word(f))
 		}
 		return sl
 	}
 
-	for i := 0; i < number(f, 3, 10); i++ {
+	for range number(f, 3, 10) {
 		t := randomString(f, []string{"string", "int", "float", "slice", "map"})
 		switch t {
 		case "string":
@@ -489,6 +555,19 @@ func addGenerateLookup() {
 		Description: "Random string generated from string value based upon available data sets",
 		Example:     "{firstname} {lastname} {email} - Markus Moen markusmoen@pagac.net",
 		Output:      "string",
+		Aliases: []string{
+			"template expander",
+			"placeholder interpolator",
+			"variable substitution",
+			"token formatter",
+			"pattern builder",
+			"macro resolver",
+		},
+		Keywords: []string{
+			"upon", "datasets", "random",
+			"string", "value", "available", "data",
+			"sets", "based",
+		},
 		Params: []Param{
 			{Field: "str", Display: "String", Type: "string", Description: "String value to generate from"},
 		},
@@ -517,6 +596,12 @@ Alayna Wuckert     santinostanton@carroll.biz     g7sLrS0gEwLO     46
 Lura Lockman       zacherykuhic@feil.name         S8gV7Z64KlHG     12`,
 		Output:      "[]byte",
 		ContentType: "text/plain",
+		Aliases: []string{
+			"fixed rows", "columnar data", "padded text", "aligned output", "structured fields",
+		},
+		Keywords: []string{
+			"tabular", "data", "format", "alignment", "columns", "rows", "layout", "monospace", "table", "presentation",
+		},
 		Params: []Param{
 			{Field: "rowcount", Display: "Row Count", Type: "int", Default: "10", Description: "Number of rows"},
 			{Field: "fields", Display: "Fields", Type: "[]Field", Description: "Fields name, function and params"},
@@ -562,6 +647,19 @@ Lura Lockman       zacherykuhic@feil.name         S8gV7Z64KlHG     12`,
 		Description: "Pattern-matching tool used in text processing to search and manipulate strings",
 		Example:     "[abcdef]{5} - affec",
 		Output:      "string",
+		Aliases: []string{
+			"regular expression",
+			"string matcher",
+			"text parser",
+			"pattern engine",
+			"token analyzer",
+			"rule evaluator",
+		},
+		Keywords: []string{
+			"strings", "re2", "syntax",
+			"pattern-matching", "tool", "search",
+			"validation", "compile", "replace",
+		},
 		Params: []Param{
 			{Field: "str", Display: "String", Type: "string", Description: "Regex RE2 syntax string"},
 		},
@@ -593,6 +691,19 @@ Lura Lockman       zacherykuhic@feil.name         S8gV7Z64KlHG     12`,
 }`,
 		Output:      "map[string]any",
 		ContentType: "application/json",
+		Aliases: []string{
+			"associative array",
+			"lookup table",
+			"symbol table",
+			"keyed collection",
+			"map structure",
+			"object store",
+		},
+		Keywords: []string{
+			"stores", "key", "value",
+			"dictionary", "hash", "collection",
+			"pairs", "keys", "values", "structure",
+		},
 		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
 			return mapFunc(f), nil
 		},

@@ -16,6 +16,7 @@ package certmagic
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"regexp"
 	"strings"
@@ -42,8 +43,9 @@ import (
 // whereas "directories" are only implicit by leading up to the
 // file.
 //
-// The Load, Delete, List, and Stat methods should return
-// fs.ErrNotExist if the key does not exist.
+// The Load, List, and Stat methods should return fs.ErrNotExist
+// if the key does not exist. Delete is different: see its method
+// comment (missing keys are not an error).
 //
 // Processes running in a cluster should use the same Storage
 // value (with the same configuration) in order to share
@@ -81,9 +83,11 @@ type Storage interface {
 
 	// Delete deletes the named key. If the name is a
 	// directory (i.e. prefix of other keys), all keys
-	// prefixed by this key should be deleted. An error
-	// should be returned only if the key still exists
-	// when the method returns.
+	// prefixed by this key should be deleted. It is not
+	// an error if the key does not exist (including when
+	// it was already deleted); return nil in that case.
+	// Return an error only if the key still exists when
+	// the method returns (the delete did not fully apply).
 	Delete(ctx context.Context, key string) error
 
 	// Exists returns true if the key exists either as
@@ -133,7 +137,7 @@ type Locker interface {
 	// is released or becomes stale.
 	//
 	// If the named lock represents an idempotent operation, callers
-	// should awlays check to make sure the work still needs to be
+	// should always check to make sure the work still needs to be
 	// completed after acquiring the lock. You never know if another
 	// process already completed the task while you were waiting to
 	// acquire it.
@@ -147,6 +151,32 @@ type Locker interface {
 	// cleans up any resources allocated during Lock. Unlock should
 	// only return an error if the lock was unable to be released.
 	Unlock(ctx context.Context, name string) error
+}
+
+type TryLocker interface {
+	// TryLock attempts to acquire the lock for name, and returns a
+	// boolean that reports whether the lock was successfully aquired
+	// or not along with any errors that may have occurred.
+	//
+	// Implementations should honor context cancellation.
+	TryLock(ctx context.Context, name string) (bool, error)
+
+	// Unlock releases named lock. This method must ONLY be called
+	// after a successful call to TryLock, and only after the critical
+	// section is finished, even if it errored or timed out. Unlock
+	// cleans up any resources allocated during TryLock. Unlock should
+	// only return an error if the lock was unable to be released.
+	Unlock(ctx context.Context, name string) error
+}
+
+// LockLeaseRenewer is an optional interface that can be implemented by a Storage
+// implementation to support renewing the lease on a lock. This is useful for
+// long-running operations that need to be synchronized across a cluster.
+type LockLeaseRenewer interface {
+	// RenewLockLease renews the lease on the lock for the given lockKey for the
+	// given leaseDuration. This is used to prevent the lock from being acquired
+	// by another process.
+	RenewLockLease(ctx context.Context, lockKey string, leaseDuration time.Duration) error
 }
 
 // KeyInfo holds information about a key in storage.
@@ -288,8 +318,23 @@ func acquireLock(ctx context.Context, storage Storage, lockKey string) error {
 	return err
 }
 
+func tryAcquireLock(ctx context.Context, storage Storage, lockKey string) (bool, error) {
+	locker, ok := storage.(TryLocker)
+	if !ok {
+		return false, fmt.Errorf("%T does not implement TryLocker", storage)
+	}
+
+	ok, err := locker.TryLock(ctx, lockKey)
+	if ok && err == nil {
+		locksMu.Lock()
+		locks[lockKey] = storage
+		locksMu.Unlock()
+	}
+	return ok, err
+}
+
 func releaseLock(ctx context.Context, storage Storage, lockKey string) error {
-	err := storage.Unlock(context.TODO(), lockKey) // TODO: in Go 1.21, use WithoutCancel (see #247)
+	err := storage.Unlock(context.WithoutCancel(ctx), lockKey)
 	if err == nil {
 		locksMu.Lock()
 		delete(locks, lockKey)

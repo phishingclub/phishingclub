@@ -18,7 +18,7 @@ func (f *Faker) Cusip() string {
 
 func cusip(f *Faker) string {
 	cusipBytes := make([]byte, 8)
-	for i := 0; i < len(cusipBytes); i++ {
+	for i := range cusipBytes {
 		cusipBytes[i] = byte(cusipStr[f.IntN(len(cusipStr))])
 	}
 
@@ -82,24 +82,25 @@ func isinChecksumDigit(isin string) string {
 		}
 	}
 
-	oddSum := 0
-	evenSum := 0
+	plainSum := 0
+	doubledSum := 0
 
-	// Take the per digit sum of the digitized ISIN, doubling even indexed digits
+	// Take the per digit sum of the digitized ISIN, doubling every second digit counted from the
+	// right, starting with the last one (the check digit goes after it, so it is not doubled)
 	for i, d := range isinDigits {
-		if i%2 == 0 {
+		if (len(isinDigits)-1-i)%2 == 0 {
 			elem := 2 * d
 			if elem > 9 {
 				// If the element now has two digits, sum those digits
 				elem = (elem % 10) + (elem / 10)
 			}
-			evenSum += elem
+			doubledSum += elem
 		} else {
-			oddSum += d
+			plainSum += d
 		}
 	}
 
-	return strconv.Itoa((10 - (oddSum+evenSum)%10) % 10)
+	return strconv.Itoa((10 - (plainSum+doubledSum)%10) % 10)
 }
 
 // Lookup Adds
@@ -110,6 +111,8 @@ func addFinanceLookup() {
 		Description: "Unique identifier for securities, especially bonds, in the United States and Canada",
 		Example:     "38259P508",
 		Output:      "string",
+		Aliases:     []string{"identifier", "bond", "security", "us", "canada", "unique"},
+		Keywords:    []string{"finance", "investment", "trading", "securities", "38259p508", "checksum", "validation", "market"},
 		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
 			return cusip(f), nil
 		},
@@ -120,6 +123,8 @@ func addFinanceLookup() {
 		Description: "International standard code for uniquely identifying securities worldwide",
 		Example:     "CVLRQCZBXQ97",
 		Output:      "string",
+		Aliases:     []string{"international", "securities", "identifier", "stock", "bond", "security"},
+		Keywords:    []string{"finance", "investment", "trading", "cvlrqczbxq97", "worldwide", "standard", "code", "global"},
 		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
 			return isin(f), nil
 		},

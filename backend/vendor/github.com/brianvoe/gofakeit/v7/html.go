@@ -62,34 +62,35 @@ func svg(f *Faker, options *SVGOptions) string {
 	}
 
 	// Start svg string
-	svgStr := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ` + widthStr + ` ` + heightStr + `" width="` + widthStr + `" height="` + heightStr + `">`
+	var svgStr strings.Builder
+	svgStr.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ` + widthStr + ` ` + heightStr + `" width="` + widthStr + `" height="` + heightStr + `">`)
 
 	// Add a rect for the background
-	svgStr += `<rect x="0" y="0" width="100%" height="100%" fill="` + randomString(f, options.Colors) + `" />`
+	svgStr.WriteString(`<rect x="0" y="0" width="100%" height="100%" fill="` + randomString(f, options.Colors) + `" />`)
 
 	// Add a random number of shapes
-	for i := 0; i < number(f, 10, 20); i++ {
+	for range number(f, 10, 20) {
 		// Add a random shape
 		switch options.Type {
 		case "rect":
-			svgStr += `<rect x="` + strconv.Itoa(number(f, 0, options.Width)) + `" y="` + strconv.Itoa(number(f, 0, options.Height)) + `" width="` + strconv.Itoa(number(f, 0, options.Width)) + `" height="` + strconv.Itoa(number(f, 0, options.Height)) + `" fill="` + randomString(f, options.Colors) + `" />`
+			svgStr.WriteString(`<rect x="` + strconv.Itoa(number(f, 0, options.Width)) + `" y="` + strconv.Itoa(number(f, 0, options.Height)) + `" width="` + strconv.Itoa(number(f, 0, options.Width)) + `" height="` + strconv.Itoa(number(f, 0, options.Height)) + `" fill="` + randomString(f, options.Colors) + `" />`)
 		case "circle":
-			svgStr += `<circle cx="` + strconv.Itoa(number(f, 0, options.Width)) + `" cy="` + strconv.Itoa(number(f, 0, options.Height)) + `" r="` + strconv.Itoa(number(f, 0, options.Width)) + `" fill="` + randomString(f, options.Colors) + `" />`
+			svgStr.WriteString(`<circle cx="` + strconv.Itoa(number(f, 0, options.Width)) + `" cy="` + strconv.Itoa(number(f, 0, options.Height)) + `" r="` + strconv.Itoa(number(f, 0, options.Width)) + `" fill="` + randomString(f, options.Colors) + `" />`)
 		case "ellipse":
-			svgStr += `<ellipse cx="` + strconv.Itoa(number(f, 0, options.Width)) + `" cy="` + strconv.Itoa(number(f, 0, options.Height)) + `" rx="` + strconv.Itoa(number(f, 0, options.Width)) + `" ry="` + strconv.Itoa(number(f, 0, options.Height)) + `" fill="` + randomString(f, options.Colors) + `" />`
+			svgStr.WriteString(`<ellipse cx="` + strconv.Itoa(number(f, 0, options.Width)) + `" cy="` + strconv.Itoa(number(f, 0, options.Height)) + `" rx="` + strconv.Itoa(number(f, 0, options.Width)) + `" ry="` + strconv.Itoa(number(f, 0, options.Height)) + `" fill="` + randomString(f, options.Colors) + `" />`)
 		case "line":
-			svgStr += `<line x1="` + strconv.Itoa(number(f, 0, options.Width)) + `" y1="` + strconv.Itoa(number(f, 0, options.Height)) + `" x2="` + strconv.Itoa(number(f, 0, options.Width)) + `" y2="` + strconv.Itoa(number(f, 0, options.Height)) + `" stroke="` + randomString(f, options.Colors) + `" />`
+			svgStr.WriteString(`<line x1="` + strconv.Itoa(number(f, 0, options.Width)) + `" y1="` + strconv.Itoa(number(f, 0, options.Height)) + `" x2="` + strconv.Itoa(number(f, 0, options.Width)) + `" y2="` + strconv.Itoa(number(f, 0, options.Height)) + `" stroke="` + randomString(f, options.Colors) + `" />`)
 		case "polyline":
-			svgStr += `<polyline points="` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + ` ` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + ` ` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + `" fill="` + randomString(f, options.Colors) + `" />`
+			svgStr.WriteString(`<polyline points="` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + ` ` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + ` ` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + `" fill="` + randomString(f, options.Colors) + `" />`)
 		case "polygon":
-			svgStr += `<polygon points="` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + ` ` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + ` ` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + `" fill="` + randomString(f, options.Colors) + `" />`
+			svgStr.WriteString(`<polygon points="` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + ` ` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + ` ` + strconv.Itoa(number(f, 0, options.Width)) + `,` + strconv.Itoa(number(f, 0, options.Height)) + `" fill="` + randomString(f, options.Colors) + `" />`)
 		}
 	}
 
 	// End svg string
-	svgStr += `</svg>`
+	svgStr.WriteString(`</svg>`)
 
-	return svgStr
+	return svgStr.String()
 }
 
 func addHtmlLookup() {
@@ -99,6 +100,12 @@ func addHtmlLookup() {
 		Description: "Attribute used to define the name of an input element in web forms",
 		Example:     "first_name",
 		Output:      "string",
+		Aliases: []string{
+			"form field", "field name", "html input", "input identifier", "web attribute",
+		},
+		Keywords: []string{
+			"define", "attribute", "element", "parameter", "submission", "mapping", "key", "entry", "binding",
+		},
 		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
 			return inputName(f), nil
 		},
@@ -114,6 +121,13 @@ func addHtmlLookup() {
 </svg>`,
 		Output:      "string",
 		ContentType: "image/svg+xml",
+		Aliases: []string{
+			"vector graphic", "xml image", "scalable format", "web graphic", "svg file",
+		},
+		Keywords: []string{
+			"scalable", "vector", "graphics", "image", "drawing", "markup", "shape", "color", "path", "render",
+		},
+
 		Params: []Param{
 			{Field: "width", Display: "Width", Type: "int", Default: "500", Description: "Width in px"},
 			{Field: "height", Display: "Height", Type: "int", Default: "500", Description: "Height in px"},
@@ -141,11 +155,9 @@ func addHtmlLookup() {
 				return nil, errors.New("invalid image height, must be greater than 10, less than 1000")
 			}
 
-			options.Type, err = info.GetString(m, "type")
+			// The type and the colors are optional, a missing one is the same as an empty one
+			options.Type, _ = info.GetString(m, "type")
 			svgData := data.GetSubData("html", "svg")
-			if err != nil {
-				return nil, err
-			}
 
 			// If type is empty, set with random type
 			if options.Type == "" {
@@ -158,10 +170,7 @@ func addHtmlLookup() {
 			}
 
 			// Get colors
-			options.Colors, err = info.GetStringArray(m, "colors")
-			if err != nil {
-				return nil, err
-			}
+			options.Colors, _ = info.GetStringArray(m, "colors")
 
 			// If colors is empty, set with random colors
 			if len(options.Colors) == 0 {

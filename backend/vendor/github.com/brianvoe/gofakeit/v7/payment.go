@@ -1,6 +1,7 @@
 package gofakeit
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -71,10 +72,10 @@ func (f *Faker) CreditCard() *CreditCardInfo { return creditCard(f) }
 
 func creditCard(f *Faker) *CreditCardInfo {
 	ccType := randomString(f, data.CreditCardTypes)
-	ccv, _ := generate(f, strings.Repeat("#", int(data.CreditCards[randomString(f, data.CreditCardTypes)].Code.Size)))
+	ccv, _ := generate(f, strings.Repeat("#", int(data.CreditCards[ccType].Code.Size)))
 
 	return &CreditCardInfo{
-		Type:   data.CreditCards[randomString(f, data.CreditCardTypes)].Display,
+		Type:   data.CreditCards[ccType].Display,
 		Number: creditCardNumber(f, &CreditCardOptions{Types: []string{ccType}}),
 		Exp:    creditCardExp(f),
 		Cvv:    ccv,
@@ -108,7 +109,7 @@ func creditCardNumber(f *Faker, cco *CreditCardOptions) string {
 	if cco == nil {
 		cco = &CreditCardOptions{}
 	}
-	if cco.Types == nil || len(cco.Types) == 0 {
+	if len(cco.Types) == 0 {
 		cco.Types = data.CreditCardTypes
 	}
 	ccType := randomString(f, cco.Types)
@@ -206,7 +207,27 @@ func AchRouting() string { return achRouting(GlobalFaker) }
 // AchRouting will generate a 9 digit routing number
 func (f *Faker) AchRouting() string { return achRouting(f) }
 
-func achRouting(f *Faker) string { return numerify(f, "#########") }
+func achRouting(f *Faker) string {
+	// The first two digits are a Federal Reserve routing symbol: 01 to 12, 21 to 32, 61 to 72 or 80
+	symbol := 80
+	switch n := f.IntN(37); {
+	case n < 12:
+		symbol = n + 1
+	case n < 24:
+		symbol = n - 12 + 21
+	case n < 36:
+		symbol = n - 24 + 61
+	}
+
+	// Six more digits, then the check digit: 3*(d1+d4+d7) + 7*(d2+d5+d8) + (d3+d6+d9) is a multiple of 10
+	digits := fmt.Sprintf("%02d%s", symbol, numerify(f, "######"))
+	sum := 0
+	for i, weight := range [...]int{3, 7, 1, 3, 7, 1, 3, 7} {
+		sum += weight * int(digits[i]-'0')
+	}
+
+	return digits + strconv.Itoa((10-sum%10)%10)
+}
 
 // AchAccount will generate a 12 digit account number
 func AchAccount() string { return achAccount(GlobalFaker) }
@@ -216,14 +237,19 @@ func (f *Faker) AchAccount() string { return achAccount(f) }
 
 func achAccount(f *Faker) string { return numerify(f, "############") }
 
-// BitcoinAddress will generate a random bitcoin address consisting of numbers, upper and lower characters
+// BitcoinAddress will generate a random bitcoin address base58 consisting of numbers, upper and lower characters
 func BitcoinAddress() string { return bitcoinAddress(GlobalFaker) }
 
-// BitcoinAddress will generate a random bitcoin address consisting of numbers, upper and lower characters
+// BitcoinAddress will generate a random bitcoin address base58 consisting of numbers, upper and lower characters
 func (f *Faker) BitcoinAddress() string { return bitcoinAddress(f) }
 
 func bitcoinAddress(f *Faker) string {
-	return randomString(f, []string{"1", "3"}) + password(f, true, true, true, false, false, number(f, 25, 34))
+	prefix := randomString(f, []string{"1", "3"})
+	var b strings.Builder
+	for range number(f, 25, 34) {
+		b.WriteString(randCharacter(f, base58))
+	}
+	return prefix + b.String()
 }
 
 // BitcoinPrivateKey will generate a random bitcoin private key base58 consisting of numbers, upper and lower characters
@@ -234,56 +260,86 @@ func (f *Faker) BitcoinPrivateKey() string { return bitcoinPrivateKey(f) }
 
 func bitcoinPrivateKey(f *Faker) string {
 	var b strings.Builder
-	for i := 0; i < 49; i++ {
+	for range 49 {
 		b.WriteString(randCharacter(f, base58))
 	}
 	return "5" + randomString(f, []string{"H", "J", "K"}) + b.String()
 }
 
+func BankName() string { return bankName(GlobalFaker) }
+
+func (f *Faker) BankName() string { return bankName(f) }
+
+func bankName(f *Faker) string { return getRandValue(f, []string{"bank", "name"}) }
+
+func BankType() string { return bankType(GlobalFaker) }
+
+func (f *Faker) BankType() string { return bankType(f) }
+
+func bankType(f *Faker) string { return getRandValue(f, []string{"bank", "type"}) }
+
 func addPaymentLookup() {
 	AddFuncLookup("currency", Info{
 		Display:     "Currency",
 		Category:    "payment",
-		Description: "Medium of exchange, often in the form of paper money or coins, used for trade and transactions",
+		Description: "Medium of exchange, often in the form of money, used for trade and transactions",
 		Example: `{
 	"short": "IQD",
 	"long": "Iraq Dinar"
 }`,
 		Output:      "map[string]string",
 		ContentType: "application/json",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return currency(f), nil
+		Aliases: []string{
+			"currency unit", "currency code", "money type", "exchange currency", "monetary unit", "legal tender", "fiat money",
 		},
+		Keywords: []string{
+			"money", "exchange", "fiat", "unit", "code", "iso", "usd", "eur", "gbp", "jpy", "cny", "trade", "transaction", "market",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return currency(f), nil },
 	})
 
 	AddFuncLookup("currencyshort", Info{
 		Display:     "Currency Short",
 		Category:    "payment",
-		Description: "Short 3-letter word used to represent a specific currency",
+		Description: "Short 3-letter ISO code used to represent a specific currency",
 		Example:     "USD",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return currencyShort(f), nil
+		Aliases: []string{
+			"iso alpha-3", "currency ticker", "alpha-3 code", "currency shorthand", "iso-4217 code",
 		},
+		Keywords: []string{
+			"currency", "short", "iso", "code", "alpha3", "usd", "eur", "gbp", "jpy", "cad", "aud",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return currencyShort(f), nil },
 	})
 
 	AddFuncLookup("currencylong", Info{
 		Display:     "Currency Long",
 		Category:    "payment",
-		Description: "Complete name of a specific currency used for official identification in financial transactions",
+		Description: "Complete name of a specific currency used in financial transactions",
 		Example:     "United States Dollar",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return currencyLong(f), nil
+		Aliases: []string{
+			"currency name", "full currency", "long form name", "official currency", "monetary name",
 		},
+		Keywords: []string{
+			"currency", "name", "long", "full", "official", "dollar", "euro", "pound", "yen", "franc", "peso", "rupee",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return currencyLong(f), nil },
 	})
 
 	AddFuncLookup("price", Info{
 		Display:     "Price",
 		Category:    "payment",
-		Description: "The amount of money or value assigned to a product, service, or asset in a transaction",
+		Description: "The amount of money assigned to a product, service, or asset in a transaction",
 		Example:     "92.26",
 		Output:      "float64",
+		Aliases: []string{
+			"amount", "cost", "value", "fee", "charge", "rate", "unit price",
+		},
+		Keywords: []string{
+			"payment", "transaction", "retail", "wholesale", "market", "asset", "listing", "quote", "valuation",
+		},
 		Params: []Param{
 			{Field: "min", Display: "Min", Type: "float", Default: "0", Description: "Minimum price value"},
 			{Field: "max", Display: "Max", Type: "float", Default: "1000", Description: "Maximum price value"},
@@ -293,12 +349,10 @@ func addPaymentLookup() {
 			if err != nil {
 				return nil, err
 			}
-
 			max, err := info.GetFloat64(m, "max")
 			if err != nil {
 				return nil, err
 			}
-
 			return price(f, min, max), nil
 		},
 	})
@@ -306,18 +360,22 @@ func addPaymentLookup() {
 	AddFuncLookup("creditcard", Info{
 		Display:     "Credit Card",
 		Category:    "payment",
-		Description: "Plastic card allowing users to make purchases on credit, with payment due at a later date",
+		Description: "Card allowing users to make purchases on credit, with payment due at a later date",
 		Example: `{
-	"type": "UnionPay",
-	"number": "4364599489953698",
-	"exp": "02/24",
-	"cvv": "300"
+	"type": "Visa",
+	"number": "4111111111111111",
+	"exp": "02/27",
+	"cvv": "123"
 }`,
 		Output:      "map[string]any",
 		ContentType: "application/json",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return creditCard(f), nil
+		Aliases: []string{
+			"credit card", "payment card", "charge card", "credit instrument", "card account", "plastic card",
 		},
+		Keywords: []string{
+			"credit", "card", "payment", "debt", "visa", "mastercard", "amex", "discover", "unionpay", "maestro", "jcb",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return creditCard(f), nil },
 	})
 
 	AddFuncLookup("creditcardtype", Info{
@@ -326,17 +384,27 @@ func addPaymentLookup() {
 		Description: "Classification of credit cards based on the issuing company",
 		Example:     "Visa",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return creditCardType(f), nil
+		Aliases: []string{
+			"credit card type", "issuer brand", "card network", "scheme name", "card family", "issuer type",
 		},
+		Keywords: []string{
+			"credit", "card", "type", "issuer", "brand", "network", "visa", "mastercard", "amex", "discover", "unionpay", "maestro", "jcb",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return creditCardType(f), nil },
 	})
 
 	AddFuncLookup("creditcardnumber", Info{
 		Display:     "Credit Card Number",
 		Category:    "payment",
-		Description: "Unique numerical identifier on a credit card used for making electronic payments and transactions",
-		Example:     "4136459948995369",
+		Description: "Unique number on a credit card used for electronic payments",
+		Example:     "4111111111111111",
 		Output:      "string",
+		Aliases: []string{
+			"credit card", "credit card number", "card number", "cc number", "primary account number", "pan value", "payment number",
+		},
+		Keywords: []string{
+			"credit", "card", "number", "identifier", "luhn", "validation", "checksum", "bin", "tokenize", "masking", "digits",
+		},
 		Params: []Param{
 			{
 				Field: "types", Display: "Types", Type: "[]string", Default: "all",
@@ -344,7 +412,7 @@ func addPaymentLookup() {
 				Description: "A select number of types you want to use when generating a credit card number",
 			},
 			{Field: "bins", Display: "Bins", Type: "[]string", Optional: true, Description: "Optional list of prepended bin numbers to pick from"},
-			{Field: "gaps", Display: "Gaps", Type: "bool", Default: "false", Description: "Whether or not to have gaps in number"},
+			{Field: "gaps", Display: "Gaps", Type: "bool", Default: "false", Optional: true, Description: "Whether or not to have gaps in number"},
 		},
 		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
 			types, err := info.GetStringArray(m, "types")
@@ -354,23 +422,12 @@ func addPaymentLookup() {
 			if len(types) == 1 && types[0] == "all" {
 				types = []string{}
 			}
-
 			bins, _ := info.GetStringArray(m, "bins")
-
-			gaps, err := info.GetBool(m, "gaps")
-			if err != nil {
-				return nil, err
-			}
-
-			options := CreditCardOptions{
-				Types: types,
-				Gaps:  gaps,
-			}
-
+			gaps, _ := info.GetBool(m, "gaps")
+			options := CreditCardOptions{Types: types, Gaps: gaps}
 			if len(bins) >= 1 {
 				options.Bins = bins
 			}
-
 			return creditCardNumber(f, &options), nil
 		},
 	})
@@ -378,66 +435,121 @@ func addPaymentLookup() {
 	AddFuncLookup("creditcardexp", Info{
 		Display:     "Credit Card Exp",
 		Category:    "payment",
-		Description: "Date when a credit card becomes invalid and cannot be used for transactions",
-		Example:     "01/21",
+		Description: "Expiration date of a credit card",
+		Example:     "01/27",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return creditCardExp(f), nil
+		Aliases: []string{
+			"credit card exp", "credit card expiration", "expiry date", "expiration date", "exp date", "valid thru", "card expiry",
 		},
+		Keywords: []string{
+			"credit", "card", "exp", "expiry", "expiration", "month", "year", "validity", "future", "expired",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return creditCardExp(f), nil },
 	})
 
 	AddFuncLookup("creditcardcvv", Info{
 		Display:     "Credit Card CVV",
 		Category:    "payment",
-		Description: "Three or four-digit security code on a credit card used for online and remote transactions",
+		Description: "Three or four-digit security code on a credit card",
 		Example:     "513",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return creditCardCvv(f), nil
+		Aliases: []string{
+			"credit card cvv", "cvv", "cvc", "cid", "security number", "auth digits", "card check value", "security code",
 		},
+		Keywords: []string{
+			"security", "code", "verification", "authentication", "fraud", "protection", "online", "payment", "transaction",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return creditCardCvv(f), nil },
 	})
 
 	AddFuncLookup("achrouting", Info{
 		Display:     "ACH Routing Number",
 		Category:    "payment",
-		Description: "Unique nine-digit code used in the U.S. for identifying the bank and processing electronic transactions",
-		Example:     "513715684",
+		Description: "Nine-digit code used in the U.S. for identifying a bank in ACH transactions",
+		Example:     "708125274",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return achRouting(f), nil
+		Aliases: []string{
+			"routing number", "aba number", "routing transit number", "rtn code", "bank routing id",
 		},
+		Keywords: []string{
+			"ach", "routing", "aba", "us", "bank", "federal", "reserve", "clearinghouse",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return achRouting(f), nil },
 	})
 
 	AddFuncLookup("achaccount", Info{
 		Display:     "ACH Account Number",
 		Category:    "payment",
-		Description: "A bank account number used for Automated Clearing House transactions and electronic transfers",
+		Description: "Bank account number used for Automated Clearing House transactions",
 		Example:     "491527954328",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return achAccount(f), nil
+		Aliases: []string{
+			"account number", "ach account", "bank account", "checking account", "savings account", "account identifier",
 		},
+		Keywords: []string{
+			"ach", "account", "banking", "checking", "savings", "finance", "electronic", "transfer", "payment",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return achAccount(f), nil },
 	})
 
 	AddFuncLookup("bitcoinaddress", Info{
 		Display:     "Bitcoin Address",
 		Category:    "payment",
-		Description: "Cryptographic identifier used to receive, store, and send Bitcoin cryptocurrency in a peer-to-peer network",
-		Example:     "1lWLbxojXq6BqWX7X60VkcDIvYA",
+		Description: "Cryptographic identifier used to send and receive Bitcoin",
+		Example:     "1BoatSLRHtKNngkdXEeobR76b53LETtpyT",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return bitcoinAddress(f), nil
+		Aliases: []string{
+			"btc address", "bitcoin wallet", "crypto address", "public address", "payment address",
 		},
+		Keywords: []string{
+			"bitcoin", "btc", "wallet", "blockchain", "public", "key", "hash", "base58",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return bitcoinAddress(f), nil },
 	})
 
 	AddFuncLookup("bitcoinprivatekey", Info{
 		Display:     "Bitcoin Private Key",
 		Category:    "payment",
-		Description: "Secret, secure code that allows the owner to access and control their Bitcoin holdings",
-		Example:     "5vrbXTADWJ6sQBSYd6lLkG97jljNc0X9VPBvbVqsIH9lWOLcoqg",
+		Description: "Secret key that allows access and control over Bitcoin holdings",
+		Example:     "5HueCGU8rMjxEXxiPuD5BDuG6o5xjA7QkbPp",
 		Output:      "string",
-		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
-			return bitcoinPrivateKey(f), nil
+		Aliases: []string{
+			"btc private key", "wallet key", "secret key", "private wif", "signing key",
 		},
+		Keywords: []string{
+			"bitcoin", "btc", "private", "key", "blockchain", "wallet", "signature", "base58", "wif",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return bitcoinPrivateKey(f), nil },
 	})
+
+	AddFuncLookup("bankname", Info{
+		Display:     "Bank Name",
+		Category:    "payment",
+		Description: "Name of a financial institution that offers banking services",
+		Example:     "Wells Fargo",
+		Output:      "string",
+		Aliases: []string{
+			"financial institution", "banking entity", "lender name", "depository name", "institution title",
+		},
+		Keywords: []string{
+			"bank", "name", "institution", "financial", "wells", "fargo", "chase", "citibank", "pnc", "boa", "usbank",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return bankName(f), nil },
+	})
+
+	AddFuncLookup("banktype", Info{
+		Display:     "Bank Type",
+		Category:    "payment",
+		Description: "Classification of a bank based on its services and operations",
+		Example:     "Investment Bank",
+		Output:      "string",
+		Aliases: []string{
+			"bank classification", "bank category", "bank segment", "institution class", "service tier",
+		},
+		Keywords: []string{
+			"bank", "type", "classification", "category", "segment", "investment", "commercial", "retail", "savings", "credit", "union", "central", "federal",
+		},
+		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) { return bankType(f), nil },
+	})
+
 }

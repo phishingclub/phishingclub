@@ -904,8 +904,22 @@ func (d *Domain) deleteDomain(
 }
 
 // removeManagedDomainTLS
+// safeCertSiteName reports whether domain has its own certificate storage
+// folder, one that is not the shared certificates folder of the issuer
+func safeCertSiteName(domain string) bool {
+	safe := certmagic.StorageKeys.Safe(domain)
+	return safe != "" && safe != "." && safe != ".."
+}
+
 func (d *Domain) removeManagedDomainTLS(ctx context.Context, domain string) {
 	issuerKey := certmagic.DefaultACME.IssuerKey()
+	// storage Delete removes a folder with everything in it. a name that the
+	// key cleaning reduces to nothing would point the site folder at the
+	// folder holding every managed certificate, so it is never deleted.
+	if !safeCertSiteName(domain) {
+		d.Logger.Warnw("refusing to remove managed TLS for a domain name without a safe storage key", "domain", domain)
+		return
+	}
 	// check if managed certs exists
 	sitePrefix := certmagic.StorageKeys.CertsSitePrefix(issuerKey, domain)
 	if !d.CertMagicConfig.Storage.Exists(ctx, sitePrefix) {

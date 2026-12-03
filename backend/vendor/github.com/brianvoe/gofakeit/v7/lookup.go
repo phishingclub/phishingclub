@@ -1,9 +1,11 @@
 package gofakeit
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,7 +13,7 @@ import (
 
 // FuncLookups is the primary map array with mapping to all available data
 var FuncLookups map[string]Info
-var lockFuncLookups sync.Mutex
+var lockFuncLookups sync.RWMutex
 
 // MapParams is the values to pass into a lookup generate
 type MapParams map[string]MapParamsValue
@@ -20,15 +22,17 @@ type MapParamsValue []string
 
 // Info structures fields to better break down what each one generates
 type Info struct {
-	Display     string                                                `json:"display"`
-	Category    string                                                `json:"category"`
-	Description string                                                `json:"description"`
-	Example     string                                                `json:"example"`
-	Output      string                                                `json:"output"`
-	ContentType string                                                `json:"content_type"`
-	Params      []Param                                               `json:"params"`
-	Any         any                                                   `json:"any"`
-	Generate    func(f *Faker, m *MapParams, info *Info) (any, error) `json:"-"`
+	Display     string                                                `json:"display"`      // display name
+	Category    string                                                `json:"category"`     // category
+	Description string                                                `json:"description"`  // description
+	Example     string                                                `json:"example"`      // example
+	Output      string                                                `json:"output"`       // output type
+	Aliases     []string                                              `json:"aliases"`      // alt names users might type
+	Keywords    []string                                              `json:"keywords"`     // free words and domain terms
+	ContentType string                                                `json:"content_type"` // content type
+	Params      []Param                                               `json:"params"`       // params
+	Any         any                                                   `json:"any"`          // any
+	Generate    func(f *Faker, m *MapParams, info *Info) (any, error) `json:"-"`            // generate function
 }
 
 // Param is a breakdown of param requirements and type definition
@@ -54,6 +58,7 @@ func init() { initLookup() }
 // init will add all the functions to MapLookups
 func initLookup() {
 	addAddressLookup()
+	addAirlineLookup()
 	addAnimalLookup()
 	addAppLookup()
 	addAuthLookup()
@@ -78,10 +83,10 @@ func initLookup() {
 	addHackerLookup()
 	addHipsterLookup()
 	addHtmlLookup()
+	addIDLookup()
 	addImageLookup()
 	addInternetLookup()
 	addLanguagesLookup()
-	addLoremLookup()
 	addMinecraftLookup()
 	addMiscLookup()
 	addMovieLookup()
@@ -90,6 +95,7 @@ func initLookup() {
 	addPersonLookup()
 	addProductLookup()
 	addSchoolLookup()
+	addSongLookup()
 	addStringLookup()
 	addTemplateLookup()
 	addWeightedLookup()
@@ -97,15 +103,12 @@ func initLookup() {
 	addWordAdverbLookup()
 	addWordConnectiveLookup()
 	addWordGeneralLookup()
-	addWordGrammerLookup()
 	addWordNounLookup()
-	addWordPhraseLookup()
 	addWordPrepositionLookup()
 	addWordPronounLookup()
-	addWordSentenceLookup()
 	addWordVerbLookup()
-	addWordCommentLookup()
 	addWordMiscLookup()
+	addTextLookup()
 }
 
 // internalFuncLookups is the internal map array with mapping to all available data
@@ -155,17 +158,29 @@ func (m *MapParams) Size() int {
 
 // UnmarshalJSON will unmarshal the json into the []string
 func (m *MapParamsValue) UnmarshalJSON(data []byte) error {
+	// Read numbers as json.Number so 1000000 stays 1000000, as a float64 it would print as 1e+06
+	decode := func(v any) error {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		return dec.Decode(v)
+	}
+
 	// check if the data is an array
 	// if so, marshal it into m
 	if data[0] == '[' {
 		var values []any
-		err := json.Unmarshal(data, &values)
+		err := decode(&values)
 		if err != nil {
 			return err
 		}
 
 		// convert the values to array of strings
 		for _, value := range values {
+			// null is no value, reflect.TypeOf(nil) would panic below
+			if value == nil {
+				continue
+			}
+
 			typeOf := reflect.TypeOf(value).Kind().String()
 
 			if typeOf == "map" {
@@ -175,7 +190,7 @@ func (m *MapParamsValue) UnmarshalJSON(data []byte) error {
 				}
 				*m = append(*m, string(v))
 			} else {
-				*m = append(*m, fmt.Sprintf("%v", value))
+				*m = append(*m, mapParamsValueString(value))
 			}
 		}
 		return nil
@@ -183,15 +198,44 @@ func (m *MapParamsValue) UnmarshalJSON(data []byte) error {
 
 	// if not, then convert into a string and add it to m
 	var s any
-	if err := json.Unmarshal(data, &s); err != nil {
+	if err := decode(&s); err != nil {
 		return err
 	}
 
-	*m = append(*m, fmt.Sprintf("%v", s))
+	// null is no value, instead of the string "<nil>"
+	if s == nil {
+		return nil
+	}
+
+	*m = append(*m, mapParamsValueString(s))
 	return nil
 }
 
+// mapParamsValueString turns a decoded json value into the string a param getter can parse
+func mapParamsValueString(v any) string {
+	n, ok := v.(json.Number)
+	if !ok {
+		return fmt.Sprintf("%v", v)
+	}
+
+	// A whole number keeps the digits it was written with, so large ints stay exact
+	s := n.String()
+	if !strings.ContainsAny(s, ".eE") {
+		return s
+	}
+
+	// 1.0 becomes 1 and 1e3 becomes 1000, without an exponent like 1e+06
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return s
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+
 func GetRandomSimpleFunc(f *Faker) (string, Info) {
+	lockFuncLookups.RLock()
+	defer lockFuncLookups.RUnlock()
+
 	// Loop through all the functions and add them to a slice
 	var keys []string
 	for k, info := range FuncLookups {
@@ -200,6 +244,9 @@ func GetRandomSimpleFunc(f *Faker) (string, Info) {
 			keys = append(keys, k)
 		}
 	}
+
+	// A map is read in a random order, sort the keys so the same seed picks the same function
+	sort.Strings(keys)
 
 	// Randomly grab a function from the slice
 	randomKey := randomString(f, keys)
@@ -210,18 +257,19 @@ func GetRandomSimpleFunc(f *Faker) (string, Info) {
 
 // AddFuncLookup takes a field and adds it to map
 func AddFuncLookup(functionName string, info Info) {
-	if FuncLookups == nil {
-		FuncLookups = make(map[string]Info)
-	}
-
 	// Check content type
 	if info.ContentType == "" {
 		info.ContentType = "text/plain"
 	}
 
 	lockFuncLookups.Lock()
+	defer lockFuncLookups.Unlock()
+
+	if FuncLookups == nil {
+		FuncLookups = make(map[string]Info)
+	}
+
 	FuncLookups[functionName] = info
-	lockFuncLookups.Unlock()
 }
 
 // GetFuncLookup will lookup
@@ -235,7 +283,10 @@ func GetFuncLookup(functionName string) *Info {
 		return &info
 	}
 
+	lockFuncLookups.RLock()
 	info, ok = FuncLookups[functionName]
+	lockFuncLookups.RUnlock()
+
 	if ok {
 		return &info
 	}
@@ -245,14 +296,15 @@ func GetFuncLookup(functionName string) *Info {
 
 // RemoveFuncLookup will remove a function from lookup
 func RemoveFuncLookup(functionName string) {
+	lockFuncLookups.Lock()
+	defer lockFuncLookups.Unlock()
+
 	_, ok := FuncLookups[functionName]
 	if !ok {
 		return
 	}
 
-	lockFuncLookups.Lock()
 	delete(FuncLookups, functionName)
-	lockFuncLookups.Unlock()
 }
 
 // GetAny will retrieve Any field from Info
@@ -328,10 +380,13 @@ func (i *Info) GetField(m *MapParams, field string) (*Param, []string, error) {
 	// Get value from map
 	if m != nil {
 		value, ok := (*m)[field]
-		if !ok {
+
+		// A param without a value (null or []) is not given either, the getters read value[0].
+		// For a list [] is an empty list.
+		if !ok || (len(value) == 0 && !strings.HasPrefix(p.Type, "[")) {
 			// If default isnt empty use default
 			if p.Default != "" {
-				return p, []string{p.Default}, nil
+				return p, paramDefault(p), nil
 			}
 
 			return nil, nil, fmt.Errorf("could not find field: %s", field)
@@ -339,22 +394,25 @@ func (i *Info) GetField(m *MapParams, field string) (*Param, []string, error) {
 
 		return p, value, nil
 	} else if p.Default != "" {
-		// If p.Type is []uint, then we need to convert it to []string
-		if strings.HasPrefix(p.Default, "[") {
-			// Remove [] from type
-			defaultClean := p.Default[1 : len(p.Default)-1]
-
-			// Split on comma
-			defaultSplit := strings.Split(defaultClean, ",")
-
-			return p, defaultSplit, nil
-		}
-
 		// If default isnt empty use default
-		return p, []string{p.Default}, nil
+		return p, paramDefault(p), nil
 	}
 
 	return nil, nil, fmt.Errorf("could not find field: %s", field)
+}
+
+// paramDefault returns the default of a param as a list of values
+func paramDefault(p *Param) []string {
+	// If p.Type is []uint, then we need to convert it to []string
+	if strings.HasPrefix(p.Default, "[") {
+		// Remove [] from type
+		defaultClean := p.Default[1 : len(p.Default)-1]
+
+		// Split on comma
+		return strings.Split(defaultClean, ",")
+	}
+
+	return []string{p.Default}
 }
 
 // GetBool will retrieve boolean field from data
@@ -465,7 +523,7 @@ func (i *Info) GetIntArray(m *MapParams, field string) ([]int, error) {
 	}
 
 	var ints []int
-	for i := 0; i < len(value); i++ {
+	for i := range value {
 		valueInt, err := strconv.ParseInt(value[i], 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("%s value could not parse to int", value[i])
@@ -484,7 +542,7 @@ func (i *Info) GetUintArray(m *MapParams, field string) ([]uint, error) {
 	}
 
 	var uints []uint
-	for i := 0; i < len(value); i++ {
+	for i := range value {
 		valueUint, err := strconv.ParseUint(value[i], 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("%s value could not parse to uint", value[i])
@@ -503,7 +561,7 @@ func (i *Info) GetFloat32Array(m *MapParams, field string) ([]float32, error) {
 	}
 
 	var floats []float32
-	for i := 0; i < len(value); i++ {
+	for i := range value {
 		valueFloat, err := strconv.ParseFloat(value[i], 32)
 		if err != nil {
 			return nil, fmt.Errorf("%s value could not parse to float", value[i])

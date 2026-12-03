@@ -11,8 +11,9 @@ import (
 
 // a parser for CSS selectors
 type parser struct {
-	s string // the source text
-	i int    // the current position
+	s     string // the source text
+	i     int    // the current position
+	depth int    // current nesting depth
 
 	// if `false`, parsing a pseudo-element
 	// returns an error.
@@ -97,10 +98,12 @@ func nameChar(c byte) bool {
 
 // parseIdentifier parses an identifier.
 func (p *parser) parseIdentifier() (result string, err error) {
-	startingDash := false
-	if len(p.s) > p.i && p.s[p.i] == '-' {
-		startingDash = true
+	const prefix = '-'
+	var numPrefix int
+
+	for len(p.s) > p.i && p.s[p.i] == prefix {
 		p.i++
+		numPrefix++
 	}
 
 	if len(p.s) <= p.i {
@@ -112,8 +115,8 @@ func (p *parser) parseIdentifier() (result string, err error) {
 	}
 
 	result, err = p.parseName()
-	if startingDash && err == nil {
-		result = "-" + result
+	if numPrefix > 0 && err == nil {
+		result = strings.Repeat(string(prefix), numPrefix) + result
 	}
 	return
 }
@@ -864,8 +867,16 @@ func (p *parser) parseSelector() (Sel, error) {
 	}
 }
 
+const maxParseDepth = 1000
+
 // parseSelectorGroup parses a group of selectors, separated by commas.
 func (p *parser) parseSelectorGroup() (SelectorGroup, error) {
+	if p.depth > maxParseDepth {
+		return nil, fmt.Errorf("selector nesting too deep (max %d)", maxParseDepth)
+	}
+	p.depth++
+	defer func() { p.depth-- }()
+
 	current, err := p.parseSelector()
 	if err != nil {
 		return nil, err

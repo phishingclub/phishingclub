@@ -19,17 +19,20 @@ const hex = "0123456789abcdef"
 
 func (r *Runtime) builtinJSON_parse(call FunctionCall) Value {
 	d := json.NewDecoder(strings.NewReader(call.Argument(0).toString().String()))
+	// Read numbers as text: decoding them as float64 fails for values that
+	// overflow it (e.g. 1e400), which JSON.parse must turn into Infinity.
+	d.UseNumber()
 
 	value, err := r.builtinJSON_decodeValue(d)
 	if errors.Is(err, io.EOF) {
-		panic(r.newError(r.getSyntaxError(), "Unexpected end of JSON input (%v)", err.Error()))
+		panic(r.newErrorf(r.getSyntaxError(), "Unexpected end of JSON input (%v)", err.Error()))
 	}
 	if err != nil {
 		panic(r.newError(r.getSyntaxError(), err.Error()))
 	}
 
 	if tok, err := d.Token(); err != io.EOF {
-		panic(r.newError(r.getSyntaxError(), "Unexpected token at the end: %v", tok))
+		panic(r.newErrorf(r.getSyntaxError(), "Unexpected token at the end: %v", tok))
 	}
 
 	var reviver func(FunctionCall) Value
@@ -60,8 +63,13 @@ func (r *Runtime) builtinJSON_decodeToken(d *json.Decoder, tok json.Token) (Valu
 		return _null, nil
 	case string:
 		return newStringValue(tok), nil
-	case float64:
-		return floatToValue(tok), nil
+	case json.Number:
+		f, err := strconv.ParseFloat(string(tok), 64)
+		if err != nil && !errors.Is(err, strconv.ErrRange) {
+			return nil, err
+		}
+		// On overflow ParseFloat returns ±Inf along with ErrRange.
+		return floatToValue(f), nil
 	case bool:
 		if tok {
 			return valueTrue, nil
@@ -364,6 +372,10 @@ func (ctx *_builtinJSON_stringifyContext) str(key Value, holder *Object) bool {
 	case *valueBigInt:
 		ctx.r.typeErrorResult(true, "Do not know how to serialize a BigInt")
 	case *Object:
+		if value1.self.className() == classRawJSON {
+			ctx.buf.WriteString(value1.self.getStr("rawJSON", nil).String())
+			return true
+		}
 		for _, object := range ctx.stack {
 			if value1.SameAs(object) {
 				ctx.r.typeErrorResult(true, "Converting circular structure to JSON")
@@ -394,6 +406,7 @@ func (ctx *_builtinJSON_stringifyContext) ja(array *Object) {
 	}
 	length := toLength(array.self.getStr("length", nil))
 	if length == 0 {
+		ctx.indent = stepback
 		ctx.buf.WriteString("[]")
 		return
 	}
@@ -472,6 +485,7 @@ func (ctx *_builtinJSON_stringifyContext) jo(object *Object) {
 
 	if empty {
 		ctx.buf.Truncate(mark)
+		ctx.indent = stepback
 	} else {
 		if ctx.gap != "" {
 			ctx.buf.WriteByte('\n')
@@ -528,6 +542,50 @@ func (ctx *_builtinJSON_stringifyContext) quote(str String) {
 	ctx.buf.WriteByte('"')
 }
 
+func (r *Runtime) builtinJSON_rawJSON(call FunctionCall) Value {
+	arg := call.Argument(0)
+
+	var jsonString String
+	switch dd := arg.(type) {
+	case String:
+		jsonString = dd
+		if jsonString.Length() == 0 {
+			panic(r.newSyntaxError("\"\" is unacceptable as raw JSON"))
+		}
+		first := jsonString.CharAt(0)
+		last := jsonString.CharAt(jsonString.Length() - 1)
+		if first == '{' || first == '[' ||
+			first == ' ' || first == '\n' || first == '\r' || first == '\t' ||
+			last == ' ' || last == '\n' || last == '\r' || last == '\t' {
+			panic(r.newSyntaxError("\"" + arg.String() + "\" is unacceptable as raw JSON"))
+		}
+		if !json.Valid([]byte(jsonString.String())) {
+			panic(r.newSyntaxError("\"" + arg.String() + "\" is not a valid JSON"))
+		}
+	case valueBool, valueInt, *valueBigInt, valueFloat, valueNull:
+		jsonString = dd.toString()
+	case *Symbol:
+		panic(r.NewTypeError("Cannot convert a Symbol value to a string"))
+	default:
+		panic(r.newSyntaxError(arg.String() + " is not a valid JSON"))
+	}
+
+	o := r.newBaseObject(nil, classRawJSON)
+	o._putProp("rawJSON", jsonString, false, true, false)
+	o.preventExtensions(true)
+	return o.val
+}
+
+func (r *Runtime) builtinJSON_isRawJSON(call FunctionCall) Value {
+	arg := call.Argument(0)
+	if o, ok := arg.(*Object); ok {
+		if o.self.className() == classRawJSON {
+			return valueTrue
+		}
+	}
+	return valueFalse
+}
+
 func (r *Runtime) getJSON() *Object {
 	ret := r.global.JSON
 	if ret == nil {
@@ -536,6 +594,8 @@ func (r *Runtime) getJSON() *Object {
 		r.global.JSON = ret
 		JSON._putProp("parse", r.newNativeFunc(r.builtinJSON_parse, "parse", 2), true, false, true)
 		JSON._putProp("stringify", r.newNativeFunc(r.builtinJSON_stringify, "stringify", 3), true, false, true)
+		JSON._putProp("rawJSON", r.newNativeFunc(r.builtinJSON_rawJSON, "rawJSON", 1), true, false, true)
+		JSON._putProp("isRawJSON", r.newNativeFunc(r.builtinJSON_isRawJSON, "isRawJSON", 1), true, false, true)
 		JSON._putSym(SymToStringTag, valueProp(asciiString(classJSON), false, false, true))
 	}
 	return ret

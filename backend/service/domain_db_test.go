@@ -3,9 +3,11 @@ package service
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/data"
@@ -220,5 +222,33 @@ func TestDomainUpdateResentRedirectNotChecked(t *testing.T) {
 	}
 	if got := f.storedDomain(id).RedirectURL; got != "legacy-value" {
 		t.Fatalf("redirect = %q, want legacy-value", got)
+	}
+}
+
+// A domain name that the certificate key cleaning reduces to nothing, "." or
+// ".." must not be used as a site folder, since storage Delete would then
+// remove the shared certificates folder or its parent.
+func TestSafeCertSiteName(t *testing.T) {
+	for _, name := range []string{"", " ", ".", "..", "...", "....", "!!", ".!.", "/", "../"} {
+		safe := certmagic.StorageKeys.Safe(name)
+		if safe == "" || safe == "." || safe == ".." {
+			if safeCertSiteName(name) {
+				t.Errorf("%q cleans to %q and must be refused", name, safe)
+			}
+		}
+	}
+	for _, name := range []string{"example.com", "phishing.club.microsoft.test", "xn--bcher-kva.example", "*.example.com"} {
+		if !safeCertSiteName(name) {
+			t.Errorf("%q must be allowed", name)
+		}
+	}
+	// the refused names are exactly those whose site folder is not its own
+	prefix := certmagic.StorageKeys.CertsPrefix("issuer")
+	for _, name := range []string{".", "..", ".!.", "example.com"} {
+		site := certmagic.StorageKeys.CertsSitePrefix("issuer", name)
+		ownFolder := strings.HasPrefix(site, prefix+"/") && site != prefix
+		if ownFolder != safeCertSiteName(name) {
+			t.Errorf("%q: site folder %q own=%v, safeCertSiteName=%v", name, site, ownFolder, safeCertSiteName(name))
+		}
 	}
 }

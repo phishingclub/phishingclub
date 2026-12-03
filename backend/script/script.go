@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dlclark/regexp2/v2"
 	"github.com/dop251/goja"
 	"github.com/phishingclub/phishingclub/data"
 	"go.uber.org/zap"
@@ -52,6 +53,12 @@ const (
 	// maxCallStackSize bounds JS recursion depth so a runaway recursive script
 	// throws a StackOverflowError instead of exhausting the Go stack.
 	maxCallStackSize = 2000
+
+	// regexMatchTimeout bounds a single regular expression match. goja runs
+	// every JS RegExp on a backtracking engine, and vm.Interrupt can not stop
+	// a match in progress, so a slow pattern on long input would otherwise
+	// run past the script timeout. a match that hits it throws a RangeError.
+	regexMatchTimeout = 2 * time.Second
 )
 
 // scriptStopError is thrown by the stop() binding to end a run cleanly. It is
@@ -67,6 +74,12 @@ func (scriptStopError) Error() string { return "script stopped" }
 // opens, clicks, page visits, reports, training) are deliberately excluded so a
 // script cannot fabricate a campaign's statistics. info() emits the info event
 // through its own binding, not emitEvent.
+func init() {
+	// the default applies to every goja VM in the process, the remote
+	// browser runner included
+	regexp2.DefaultMatchTimeout = regexMatchTimeout
+}
+
 var emittableEvents = map[string]bool{
 	data.EVENT_CAMPAIGN_RECIPIENT_SUBMITTED_DATA: true,
 	data.EVENT_CAMPAIGN_RECIPIENT_INFO:           true,

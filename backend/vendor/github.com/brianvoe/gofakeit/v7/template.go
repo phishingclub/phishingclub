@@ -55,7 +55,9 @@ const templateMarkdown = `
 
 *Author: {{FirstName}} {{LastName}}*
 
-{{Paragraph 2 5 7 "\n\n"}}
+{{Paragraph}}
+
+{{Paragraph}}
 
 ## Table of Contents
 - [Installation](#installation)
@@ -119,7 +121,11 @@ Dear {{LastName}},
 
 {{RandomString (SliceString "I trust this email finds you well." "I hope you're doing great." "Hoping this message reaches you in good spirits.")}} {{RandomString (SliceString  "Wishing you a fantastic day!" "May your week be filled with joy." "Sending good vibes your way.")}}
 
-{{Paragraph 3 5 10 "\n\n"}}
+{{Paragraph}}
+
+{{Paragraph}}
+
+{{Paragraph}}
 
 {{RandomString (SliceString "I would appreciate your thoughts on" "I'm eager to hear your feedback on" "I'm curious to know what you think about")}} it. If you have a moment, please feel free to check out the project on {{RandomString (SliceString "GitHub" "GitLab" "Bitbucket")}}
 
@@ -193,7 +199,7 @@ func templateFuncMap(f *Faker, fm *template.FuncMap) *template.FuncMap {
 	funcMap["IntRange"] = func(start, end int) []int {
 		n := end - start + 1
 		result := make([]int, n)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			result[i] = start + i
 		}
 		return result
@@ -342,6 +348,12 @@ func addTemplateLookup() {
 Markus Moen`,
 		Output:      "string",
 		ContentType: "text/plain",
+		Aliases: []string{
+			"document template", "layout", "blueprint", "design pattern", "text template", "generator", "format schema",
+		},
+		Keywords: []string{
+			"generates", "format", "structure", "engine", "document", "pattern", "design", "syntax", "render", "compile",
+		},
 		Params: []Param{
 			{Field: "template", Display: "Template", Type: "string", Description: "Golang template to generate the document from"},
 			{Field: "data", Display: "Custom Data", Type: "string", Default: "", Optional: true, Description: "Custom data to pass to the template"},
@@ -352,10 +364,8 @@ Markus Moen`,
 				return nil, err
 			}
 
-			data, err := info.GetAny(m, "data")
-			if err != nil {
-				return nil, err
-			}
+			// The data is optional, a missing one is the same as an empty one
+			data, _ := info.GetAny(m, "data")
 
 			templateOut, err := templateFunc(tpl, templateFuncMap(f, nil), &TemplateOptions{Data: data})
 			if err != nil {
@@ -397,6 +407,12 @@ print("purplesheep5 result:", "in progress")
 ## License
 MIT`,
 		Output: "string",
+		Aliases: []string{
+			"markup language", "readme format", "lightweight markup", "documentation style", "plain text format", "md file", "doc format",
+		},
+		Keywords: []string{
+			"markdown", "markup", "language", "formatting", "plain", "text", "documentation", "lightweight", "syntax", "rendering", "structure", "readme",
+		},
 		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
 			template_result, err := templateFunc(templateMarkdown, templateFuncMap(f, nil), &MarkdownOptions{})
 			return string(template_result), err
@@ -432,6 +448,19 @@ Milford Johnston
 jamelhaag@king.org
 (507)096-3058`,
 		Output: "string",
+		Aliases: []string{
+			"email body",
+			"email text",
+			"email message",
+			"message body",
+			"email content",
+		},
+		Keywords: []string{
+			"email", "body", "message", "content",
+			"subject", "salutation", "greeting", "closing",
+			"signature", "footer", "paragraph", "plaintext",
+			"correspondence", "communication",
+		},
 		Generate: func(f *Faker, m *MapParams, info *Info) (any, error) {
 			template_result, err := templateFunc(templateEmail, templateFuncMap(f, nil), &EmailOptions{})
 			return string(template_result), err

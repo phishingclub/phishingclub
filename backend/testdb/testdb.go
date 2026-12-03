@@ -139,7 +139,8 @@ func openPostgres(dsn string, execMode string, rowOrderTrigger bool) (*gorm.DB, 
 		}
 		q := u.Query()
 		q.Set("default_query_exec_mode", execMode)
-		u.RawQuery = q.Encode()
+		// the DSN parser takes a + literally, so a space is sent as %20
+		u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
 		dsn = u.String()
 	}
 	db, err := gorm.Open(dbengine.NewPostgres(postgres.Config{DSN: dsn}), &gorm.Config{
@@ -245,7 +246,8 @@ func databaseDSN(t testing.TB, name string, foreignKeys bool) string {
 	if !foreignKeys {
 		q := u.Query()
 		q.Set("options", "-c session_replication_role=replica")
-		u.RawQuery = q.Encode()
+		// the DSN parser takes a + literally, so the space is sent as %20
+		u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
 	}
 	return u.String()
 }

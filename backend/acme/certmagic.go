@@ -1,6 +1,7 @@
 package acme
 
 import (
+	"context"
 	_ "embed"
 
 	"github.com/caddyserver/certmagic"
@@ -56,7 +57,7 @@ func setupCertMagic(
 	mainConfig.Logger = l
 	mainConfig.Storage = &certmagic.FileStorage{Path: certStoragePath}
 	mainConfig.OnDemand = &certmagic.OnDemandConfig{
-		DecisionFunc: func(name string) error {
+		DecisionFunc: func(ctx context.Context, name string) error {
 			// check if admin server with auto TLS
 			if conf.TLSAuto() && conf.TLSHost() == name {
 				return nil
@@ -65,6 +66,7 @@ func setupCertMagic(
 			// own_managed_tls and self_signed_tls domains must never trigger ACME acquisition,
 			// their certificates are provided manually or generated internally.
 			res := db.
+				WithContext(ctx).
 				Select("id").
 				Where("name = ?", name).
 				Where("managed_tls_certs IS true").

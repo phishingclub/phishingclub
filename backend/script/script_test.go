@@ -355,3 +355,26 @@ func TestRunCallableEmitEventUnavailable(t *testing.T) {
 		t.Fatalf("expected emitEvent to be unavailable in callable mode")
 	}
 }
+
+// A backtracking regular expression on long input must stop at the match
+// timeout with an error instead of running past the script timeout, since
+// vm.Interrupt can not stop a match in progress.
+func TestRegexMatchTimeout(t *testing.T) {
+	r := newTestRunner()
+	r.Timeout = 30 * time.Second
+	start := time.Now()
+	_, err := r.RunCallable(context.Background(), `return { m: /(a+)+$/.test("a".repeat(40) + "b") };`, nil)
+	took := time.Since(start)
+	if err == nil || !strings.Contains(err.Error(), "match timeout") {
+		t.Fatalf("expected a match timeout error, got %v", err)
+	}
+	if took > regexMatchTimeout+5*time.Second {
+		t.Fatalf("match ran %v, longer than the match timeout", took)
+	}
+
+	// ordinary patterns are not affected
+	out, err := r.RunCallable(context.Background(), `return { ok: /^[a-z]+@[a-z]+\.[a-z]+$/.test("bob@example.com"), s: "x1y2".replace(/\d/g, "") };`, nil)
+	if err != nil || out["ok"] != true || out["s"] != "xy" {
+		t.Fatalf("ordinary regex: out %v err %v", out, err)
+	}
+}

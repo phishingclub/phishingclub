@@ -175,10 +175,6 @@ func dsnParseHint(dsn string, err error) string {
 	if errors.As(err, &pathErr) {
 		return "a file named in the DSN (sslrootcert, sslcert, sslkey or the service file) can not be read"
 	}
-	var numErr *strconv.NumError
-	if errors.As(err, &numErr) {
-		return "port must be a number from 1 to 65535"
-	}
 	if isPostgresURL(dsn) {
 		// pgx passes on only the inner error of url.Parse, so it is parsed
 		// again here to tell this case apart
@@ -188,13 +184,16 @@ func dsnParseHint(dsn string, err error) string {
 	}
 	var parseErr *pgconn.ParseConfigError
 	if errors.As(err, &parseErr) {
+		// pgx reports a bad port with no inner error, only its fixed text
+		// at the end, so the DSN in the message is never shown
+		if errors.Unwrap(parseErr) == nil && strings.HasSuffix(parseErr.Error(), ": invalid port") {
+			return "port must be a number from 1 to 65535"
+		}
 		// compared to the fixed texts of pgx, never shown
 		if cause := errors.Unwrap(parseErr); cause != nil {
 			switch cause.Error() {
 			case "sslmode is invalid":
 				return "sslmode must be one of disable, allow, prefer, require, verify-ca or verify-full"
-			case "outside range":
-				return "port must be a number from 1 to 65535"
 			case `both "sslcert" and "sslkey" are required`:
 				return "sslcert and sslkey must be set together"
 			}
