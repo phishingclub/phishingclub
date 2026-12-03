@@ -322,6 +322,28 @@ func SeedSettings(
 		}
 	}
 	{
+		// seed the report screenshot wait, no extra wait
+		id := uuid.New()
+		var c int64
+		res := db.
+			Model(&database.Option{}).
+			Where("key = ?", data.OptionKeyReportScreenshotWait).
+			Count(&c)
+		if res.Error != nil {
+			return errs.Wrap(res.Error)
+		}
+		if c == 0 {
+			res = db.Create(&database.Option{
+				ID:    &id,
+				Key:   data.OptionKeyReportScreenshotWait,
+				Value: "0",
+			})
+			if res.Error != nil {
+				return errs.Wrap(res.Error)
+			}
+		}
+	}
+	{
 		// seed sso option
 		id := uuid.New()
 		var c int64

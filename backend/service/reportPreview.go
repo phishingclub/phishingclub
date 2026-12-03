@@ -55,6 +55,7 @@ func (s *ReportTemplate) PreviewPDF(
 	defer cancel()
 	rb := newReportBrowser(ctx, s.RemoteBrowserExecPath, s.Logger)
 	defer rb.close()
+	rb.useAssets(loadReportAssets(ctx, s.DomainService, nil, s.Logger))
 	pdf, err := rb.renderPDF(html)
 	if err != nil {
 		s.Logger.Errorw("failed to render report preview PDF", "error", err)

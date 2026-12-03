@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"html"
@@ -17,6 +18,7 @@ import (
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/remotebrowser"
 	"github.com/phishingclub/phishingclub/repository"
+	"go.uber.org/zap"
 )
 
 // reportAssetMaxSize is the largest asset file a report capture loads.
@@ -54,6 +56,21 @@ func newReportAssets(rootFolder string, domains []repository.DomainNameCompany, 
 		}
 	}
 	return r
+}
+
+// loadReportAssets builds the lookup for a report of companyID, or returns
+// nil when the domains can not be read, then the report loads its files as
+// before
+func loadReportAssets(ctx context.Context, domains *Domain, companyID *uuid.UUID, logger *zap.SugaredLogger) *reportAssets {
+	if domains == nil || domains.DomainRepository == nil || domains.AssetService == nil {
+		return nil
+	}
+	names, err := domains.DomainRepository.GetAllNames(ctx)
+	if err != nil {
+		logger.Warnw("failed to load domains for report files", "error", err)
+		return nil
+	}
+	return newReportAssets(domains.AssetService.RootFolder, names, companyID)
 }
 
 // isLocalHost implements remotebrowser.CaptureOptions.LocalHost.

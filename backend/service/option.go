@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -298,6 +299,15 @@ func (o *Option) SetOptionByKey(
 			return validate.WrapErrorWithField(
 				errs.NewValidationError(errors.New("invalid value")),
 				"value",
+			)
+		}
+	case data.OptionKeyReportScreenshotWait:
+		if n, err := strconv.Atoi(v); err != nil || n < 0 || n > data.ReportScreenshotWaitMaxSeconds {
+			return validate.WrapErrorWithField(
+				errs.NewValidationError(
+					fmt.Errorf("must be a whole number from 0 to %d", data.ReportScreenshotWaitMaxSeconds),
+				),
+				"screenshot wait",
 			)
 		}
 	case data.OptionKeyObfuscationTemplate:

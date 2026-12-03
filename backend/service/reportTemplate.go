@@ -26,6 +26,8 @@ type ReportTemplate struct {
 	// RemoteBrowserExecPath is the browser binary report previews render
 	// with, found automatically when empty
 	RemoteBrowserExecPath string
+	// DomainService gives a preview the files of the global domains from disk
+	DomainService *Domain
 	// CompanyRepository refuses new data in a company that is being deleted
 	CompanyRepository *repository.Company
 }

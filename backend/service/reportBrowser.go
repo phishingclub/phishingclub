@@ -19,6 +19,23 @@ type reportBrowser struct {
 	// launchErr is the error of a failed launch. Screenshots do not try again
 	// after it, the PDF does.
 	launchErr error
+	// assets, when set, gives the PDF the files of this server's domains from
+	// disk, see useAssets
+	assets *reportAssets
+}
+
+// useAssets makes the PDF read the files of this server's domains from disk,
+// as the screenshots do, so an image of the report does not depend on the
+// server reaching itself. A file assets does not give is loaded as before.
+func (b *reportBrowser) useAssets(assets *reportAssets) {
+	b.assets = assets
+}
+
+func (b *reportBrowser) pdfOptions() remotebrowser.PDFOptions {
+	if b.assets == nil {
+		return remotebrowser.PDFOptions{}
+	}
+	return remotebrowser.PDFOptions{Local: b.assets.lookup}
 }
 
 func newReportBrowser(ctx context.Context, execPath string, logger *zap.SugaredLogger) *reportBrowser {
@@ -47,7 +64,7 @@ func (b *reportBrowser) renderPDF(htmlContent string) ([]byte, error) {
 			return nil, err
 		}
 	}
-	pdf, err := b.session.RenderPDF(htmlContent)
+	pdf, err := b.session.RenderPDF(htmlContent, b.pdfOptions())
 	// a render that ran out of time may have left the browser stuck, it is
 	// ended so its slot is free for the next report, and not tried again
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -62,7 +79,7 @@ func (b *reportBrowser) renderPDF(htmlContent string) ([]byte, error) {
 	if err := b.launch(); err != nil {
 		return nil, err
 	}
-	pdf, err = b.session.RenderPDF(htmlContent)
+	pdf, err = b.session.RenderPDF(htmlContent, b.pdfOptions())
 	if errors.Is(err, context.DeadlineExceeded) {
 		b.close()
 	}

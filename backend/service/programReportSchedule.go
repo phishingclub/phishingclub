@@ -303,6 +303,7 @@ func (s *Program) sendProgramReport(
 	rb := newReportBrowser(ctx, s.RemoteBrowserExecPath, s.Logger)
 	// the deferred close gives the browser slot back also after a panic
 	defer rb.close()
+	rb.useAssets(s.reportAssets(ctx, program))
 	pdf, err := rb.renderPDF(htmlContent)
 	// the browser is not needed while the email is sent
 	rb.close()

@@ -18,6 +18,9 @@
 	import Editor from '$lib/components/editor/Editor.svelte';
 	import CompanyReportDeliveryModal from '$lib/components/modal/CompanyReportDeliveryModal.svelte';
 	import ReportPreviewPDF from '$lib/components/ReportPreviewPDF.svelte';
+	import Form from '$lib/components/Form.svelte';
+	import FormButton from '$lib/components/FormButton.svelte';
+	import TextField from '$lib/components/TextField.svelte';
 	import {
 		programReportSampleData,
 		programReportCategories,
@@ -26,6 +29,10 @@
 	} from '$lib/utils/programReportSample.js';
 
 	let loaded = false;
+
+	// seconds a page screenshot waits after the page has loaded
+	let screenshotWait = 0;
+	let screenshotWaitError = '';
 
 	// PDF reports
 	let isReportPDFEnabled = false;
@@ -53,7 +60,11 @@
 	onMount(async () => {
 		showIsLoading();
 		try {
-			await Promise.all([refreshReportPDFEnabled(), loadReportDeliveryDefaults()]);
+			await Promise.all([
+				refreshReportPDFEnabled(),
+				loadReportDeliveryDefaults(),
+				loadScreenshotWait()
+			]);
 		} finally {
 			loaded = true;
 			hideIsLoading();
@@ -81,6 +92,28 @@
 		}
 		wasReportDeliveryModalVisible = isReportDeliveryModalVisible;
 	}
+
+	const loadScreenshotWait = async () => {
+		const res = await api.option.get('report_screenshot_wait_seconds');
+		if (res.success) {
+			screenshotWait = Number(res.data?.value ?? 0) || 0;
+		}
+	};
+
+	const onSaveScreenshotWait = async () => {
+		screenshotWaitError = '';
+		try {
+			const res = await api.option.set('report_screenshot_wait_seconds', String(screenshotWait));
+			if (!res.success) {
+				screenshotWaitError = res.error;
+				return;
+			}
+			addToast('Settings updated', 'Success');
+		} catch (e) {
+			addToast('Failed to update settings', 'Error');
+			console.error('failed to update report screenshot wait', e);
+		}
+	};
 
 	const refreshReportPDFEnabled = async () => {
 		const response = await api.option.get('report_pdf_enabled');
@@ -283,6 +316,25 @@
 					>Configure</Button
 				>
 			</svelte:fragment>
+		</SettingsCard>
+
+		<SettingsCard title="Report Screenshots" description="Screenshots of emails and pages in reports are taken once the page has loaded. A page that shows its content later can be given more time.">
+			<Form on:submit={onSaveScreenshotWait} fullWidth>
+				<TextField
+					required
+					width="full"
+					type="number"
+					min={0}
+					max={10}
+					bind:value={screenshotWait}
+					toolTipText="Extra seconds each page screenshot waits after the page has loaded, 0 to 10. A page can also set the data-report-ready attribute on an element when it is ready, and the screenshot waits for it."
+					>Page wait (seconds)</TextField
+				>
+				<FormError message={screenshotWaitError} />
+				<div class="mt-6 flex justify-end">
+					<FormButton size={'large'}>Save Changes</FormButton>
+				</div>
+			</Form>
 		</SettingsCard>
 	{/if}
 </div>

@@ -452,6 +452,7 @@ func NewServices(
 		Common:                   common,
 		ReportTemplateRepository: repositories.ReportTemplate,
 		RemoteBrowserExecPath:    remoteBrowserExecPath,
+		DomainService:            domain,
 		CompanyRepository:        repositories.Company,
 	}
 

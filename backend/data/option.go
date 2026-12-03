@@ -56,6 +56,12 @@ const (
 
 	OptionKeyReportPDFEnabled = "report_pdf_enabled"
 
+	// OptionKeyReportScreenshotWait is how many seconds a page screenshot of
+	// a report waits after the page has loaded, 0 to
+	// ReportScreenshotWaitMaxSeconds
+	OptionKeyReportScreenshotWait  = "report_screenshot_wait_seconds"
+	ReportScreenshotWaitMaxSeconds = 10
+
 	// OptionKeyTimeZone is the IANA time zone the dates the server prints are
 	// in, such as report dates and the date template function. Empty is the
 	// server's own zone

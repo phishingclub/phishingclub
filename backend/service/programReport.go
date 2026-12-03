@@ -460,6 +460,7 @@ func (s *Program) ExportReportPDF(
 	}
 	rb := newReportBrowser(ctx, s.RemoteBrowserExecPath, s.Logger)
 	defer rb.close()
+	rb.useAssets(s.reportAssets(ctx, program))
 	pdf, err := rb.renderPDF(htmlContent)
 	if err != nil {
 		s.Logger.Errorw("failed to render program report PDF", "error", err)
@@ -467,6 +468,19 @@ func (s *Program) ExportReportPDF(
 	}
 	s.AuditLogAuthorized(ae)
 	return pdf, reportPDFFilename(htmlContent, ""), nil
+}
+
+// reportAssets is the file lookup of a report of program, nil when there is
+// none
+func (s *Program) reportAssets(ctx context.Context, program *model.Program) *reportAssets {
+	if s.CampaignService == nil {
+		return nil
+	}
+	var companyID *uuid.UUID
+	if id, err := program.CompanyID.Get(); err == nil {
+		companyID = &id
+	}
+	return loadReportAssets(ctx, s.CampaignService.DomainService, companyID, s.Logger)
 }
 
 // buildReportHTML renders the report page

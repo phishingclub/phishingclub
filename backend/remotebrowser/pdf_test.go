@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"image"
+	"image/color"
 	"image/jpeg"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,7 +68,7 @@ func TestRenderPDFRoutesThroughGuard(t *testing.T) {
 		t.Fatalf("new session: %v", err)
 	}
 	defer s.Close()
-	pdf, err := s.RenderPDF(html)
+	pdf, err := s.RenderPDF(html, PDFOptions{})
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -487,7 +490,7 @@ func TestSessionCapturesAndRendersPDFOnOneLaunch(t *testing.T) {
 		t.Fatalf("capture: %v", err)
 	}
 	decodeJPEG(t, shot)
-	pdf, err := s.RenderPDF(`<html><body>Report</body></html>`)
+	pdf, err := s.RenderPDF(`<html><body>Report</body></html>`, PDFOptions{})
 	if err != nil {
 		t.Fatalf("render pdf: %v", err)
 	}
@@ -549,7 +552,7 @@ func TestCaptureStopsStuckScriptAndSessionStillWorks(t *testing.T) {
 	if !isRed(decodeJPEG(t, shot), 200, 200) {
 		t.Fatalf("unexpected capture content after a stuck page")
 	}
-	pdf, err := s.RenderPDF(`<html><body>Report</body></html>`)
+	pdf, err := s.RenderPDF(`<html><body>Report</body></html>`, PDFOptions{})
 	if err != nil || len(pdf) == 0 {
 		t.Fatalf("render pdf after a stuck page: %v", err)
 	}
@@ -820,6 +823,165 @@ func TestCaptureRunsConcurrently(t *testing.T) {
 		want := [3]bool{c[1:3] == "ff", c[3:5] == "ff", c[5:7] == "ff"}
 		if got != want {
 			t.Fatalf("capture %d shows the wrong page, want %s", i, c)
+		}
+	}
+}
+
+// testPNG is a small red PNG
+func testPNG(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 40, 40))
+	for x := 0; x < 40; x++ {
+		for y := 0; y < 40; y++ {
+			img.Set(x, y, color.RGBA{R: 255, A: 255})
+		}
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestRenderPDFWaitsForLocalImages(t *testing.T) {
+	s := newTestSession(t)
+	body := testPNG(t)
+	var asked atomic.Int32
+	// the file is slow, the print must still wait for it
+	local := func(u *url.URL) (*LocalFile, bool) {
+		if u.Hostname() != "phish.test" {
+			return nil, false
+		}
+		asked.Add(1)
+		time.Sleep(1500 * time.Millisecond)
+		return &LocalFile{Body: body, ContentType: "image/png"}, true
+	}
+	html := `<html><body>Report<img src="https://phish.test/logo.png" width="40" height="40"></body></html>`
+	pdf, err := s.RenderPDF(html, PDFOptions{Local: local})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if asked.Load() == 0 {
+		t.Fatalf("local was not asked about the image")
+	}
+	// the 40 by 40 test image, not the smaller broken image icon
+	if !bytes.Contains(pdf, []byte("/Width 40")) {
+		t.Fatalf("the slow local image is not in the PDF")
+	}
+	// phish.test does not resolve, so without the local file the image is
+	// not there
+	pdf, err = s.RenderPDF(html, PDFOptions{})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if bytes.Contains(pdf, []byte("/Width 40")) {
+		t.Fatalf("an image that can not load is in the PDF")
+	}
+}
+
+func TestCaptureWaitsForTimersAnimationsAndReadyAttribute(t *testing.T) {
+	s := newTestSession(t)
+	cases := map[string]struct {
+		html string
+		wait time.Duration
+	}{
+		"short timer":          {html: `<html><body style="margin:0;background:#0000ff"><script>setTimeout(() => document.body.style.background = "#ff0000", 200)</script></body></html>`},
+		"animation":            {html: `<html><head><style>@keyframes in{from{opacity:0}to{opacity:1}}div{animation:in 20s forwards;opacity:0}</style></head><body style="margin:0"><div style="height:400px;background:#ff0000"></div></body></html>`},
+		"ready attribute":      {html: `<html><body style="margin:0;background:#0000ff"><script>setTimeout(() => { document.body.style.background = "#ff0000"; document.body.setAttribute("` + ReadyAttribute + `", "") }, 2500)</script></body></html>`},
+		"transition end event": {html: `<html><head><style>#d{transition:opacity 20s;opacity:1}</style></head><body style="margin:0;background:#0000ff"><div id="d">x</div><script>const d = document.getElementById("d"); d.addEventListener("transitionend", () => document.body.style.background = "#ff0000"); requestAnimationFrame(() => requestAnimationFrame(() => d.style.opacity = "0.5"))</script></body></html>`},
+		"extra wait": {
+			html: `<html><body style="margin:0;background:#0000ff"><script>setTimeout(() => document.body.style.background = "#ff0000", 2000)</script></body></html>`,
+			wait: 3 * time.Second,
+		},
+	}
+	for name, c := range cases {
+		opts := testCaptureOptions()
+		opts.ExtraWait = c.wait
+		shot, err := s.Capture(c.html, opts)
+		if err != nil {
+			t.Fatalf("%s: capture: %v", name, err)
+		}
+		if !isRed(decodeJPEG(t, shot), 200, 200) {
+			t.Errorf("%s: captured before the page was ready", name)
+		}
+	}
+}
+
+func TestCaptureReadyAttributeNeverSetStillCaptures(t *testing.T) {
+	s := newTestSession(t)
+	opts := testCaptureOptions()
+	opts.ExtraWait = 3 * time.Second
+	opts.Timeout = 10*time.Second + opts.ExtraWait
+	// the page names the attribute but never sets it
+	html := `<html>` + redBody + `<!-- ` + ReadyAttribute + ` --><script>setInterval(() => {}, 50)</script></body></html>`
+	shot, err := s.Capture(html, opts)
+	if err != nil {
+		t.Fatalf("a page that never sets the ready attribute must still be captured: %v", err)
+	}
+	if !isRed(decodeJPEG(t, shot), 200, 200) {
+		t.Fatalf("unexpected capture content")
+	}
+}
+
+func TestCaptureWidensForWideContent(t *testing.T) {
+	s := newTestSession(t)
+	opts := testCaptureOptions()
+	opts.MaxWidth = 700
+	html := `<html><body style="margin:0"><div style="width:550px;height:100px;background:#ff0000"></div></body></html>`
+	shot, err := s.Capture(html, opts)
+	if err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	img := decodeJPEG(t, shot)
+	if img.Bounds().Dx() != 550 || !isRed(img, 520, 50) {
+		t.Fatalf("capture is %d wide, want the content width 550", img.Bounds().Dx())
+	}
+	// wider than MaxWidth is cut at it, narrower keeps Width
+	shot, err = s.Capture(`<html><body style="margin:0"><div style="width:900px;height:100px"></div></body></html>`, opts)
+	if err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	if got := decodeJPEG(t, shot).Bounds().Dx(); got != 700 {
+		t.Fatalf("capture is %d wide, want MaxWidth 700", got)
+	}
+	shot, err = s.Capture(`<html><body style="margin:0">x</body></html>`, opts)
+	if err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	if got := decodeJPEG(t, shot).Bounds().Dx(); got != opts.Width {
+		t.Fatalf("capture is %d wide, want Width %d", got, opts.Width)
+	}
+}
+
+func TestCaptureWithScriptsOffIsNotSlowed(t *testing.T) {
+	s := newTestSession(t)
+	opts := testCaptureOptions()
+	opts.DisableScripts = true
+	start := time.Now()
+	shot, err := s.Capture(`<html>`+redBody+`<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">x</body></html>`, opts)
+	if err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	if !isRed(decodeJPEG(t, shot), 200, 200) {
+		t.Fatalf("unexpected capture content")
+	}
+	if took := time.Since(start); took > 2500*time.Millisecond {
+		t.Fatalf("a capture with scripts off took %s", took)
+	}
+}
+
+func TestPrepareCaptureHTML(t *testing.T) {
+	cases := map[string]string{
+		`<!DOCTYPE html><html><head><title>x</title></head><body><img loading="lazy" src="a.png"></body></html>`: `<!DOCTYPE html><html><head>` + captureFreezeStyle + `<title>x</title></head><body><img loading="eager" src="a.png"></body></html>`,
+		`<!doctype html><p>x</p><IFRAME LOADING=lazy src="f"></IFRAME>`:                                          `<!doctype html>` + captureFreezeStyle + `<p>x</p><IFRAME loading="eager" src="f"></IFRAME>`,
+		`<html lang="en"><body>x</body></html>`:                                                                  `<html lang="en">` + captureFreezeStyle + `<body>x</body></html>`,
+		`<p>loading="lazy"</p>`:                                                                                  captureFreezeStyle + `<p>loading="lazy"</p>`,
+		`<img data-loading="lazy" loading='lazy'>`:                                                               captureFreezeStyle + `<img data-loading="lazy" loading="eager">`,
+		`<header>x</header>`:                                                                                     captureFreezeStyle + `<header>x</header>`,
+	}
+	for in, want := range cases {
+		if got := prepareCaptureHTML(in); got != want {
+			t.Errorf("prepareCaptureHTML(%q)\n got %q\nwant %q", in, got, want)
 		}
 	}
 }

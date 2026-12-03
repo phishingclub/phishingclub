@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -297,11 +299,29 @@ func (s *Session) Close() {
 // PDFRenderTimeout bounds one RenderPDF call, page create to the last byte
 const PDFRenderTimeout = 90 * time.Second
 
+// pdfSettleTimeout is the longest wait for the report's images and other
+// files to load, and pdfReadyTimeout the longest wait after it for the page
+// to finish loading and drawing them.
+const (
+	pdfSettleTimeout = 15 * time.Second
+	pdfReadyTimeout  = 5 * time.Second
+)
+
+// PDFOptions controls one RenderPDF call.
+type PDFOptions struct {
+	// Local, when set, is asked about every request that is not a document.
+	// When it returns a file, the file is the response and the request never
+	// reaches the network. Without a file the request goes on as usual.
+	Local func(u *url.URL) (file *LocalFile, local bool)
+}
+
 // RenderPDF renders an HTML string to PDF bytes on this session's browser.
-// The render stops after PDFRenderTimeout with an error that wraps
-// context.DeadlineExceeded. The browser may then be stuck, so the caller
-// closes the session, which ends the browser and frees its slot.
-func (s *Session) RenderPDF(htmlContent string) ([]byte, error) {
+// It prints once the page and its images and fonts have loaded, or after
+// pdfSettleTimeout and pdfReadyTimeout. The render stops after
+// PDFRenderTimeout with an error that wraps context.DeadlineExceeded. The
+// browser may then be stuck, so the caller closes the session, which ends
+// the browser and frees its slot.
+func (s *Session) RenderPDF(htmlContent string, opts PDFOptions) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(s.browser.GetContext(), PDFRenderTimeout)
 	defer cancel()
 	page, err := s.browser.Context(ctx).Page(proto.TargetCreateTarget{URL: "about:blank"})
@@ -326,12 +346,39 @@ func (s *Session) RenderPDF(htmlContent string) ([]byte, error) {
 		return nil, fmt.Errorf("reportpdf: set viewport failed: %w", renderErr(ctx, err))
 	}
 
+	// files on this server are read from disk, up to captureLocalBudget
+	// bytes, so they do not depend on the server reaching itself
+	if opts.Local != nil {
+		var localBytes atomic.Int64
+		waitFetch := page.EachEvent(func(e *proto.FetchRequestPaused) {
+			go func() {
+				if e.ResourceType != proto.NetworkResourceTypeDocument {
+					if u, err := url.Parse(e.Request.URL); err == nil && s.serveLocalFile(page, e.RequestID, u, opts.Local, &localBytes) {
+						return
+					}
+				}
+				_ = proto.FetchContinueRequest{RequestID: e.RequestID}.Call(page)
+			}()
+		})
+		go waitFetch()
+	}
+
+	// not fatal: a slow image is left out of the print, never the report
+	settle := page.Timeout(pdfSettleTimeout).WaitRequestIdle(
+		300*time.Millisecond,
+		nil,
+		nil,
+		[]proto.NetworkResourceType{
+			proto.NetworkResourceTypeWebSocket,
+			proto.NetworkResourceTypeEventSource,
+			proto.NetworkResourceTypeMedia,
+		},
+	)
 	if err := page.SetDocumentContent(htmlContent); err != nil {
 		return nil, fmt.Errorf("reportpdf: set content failed: %w", renderErr(ctx, err))
 	}
-
-	// not fatal: lets inline resources settle before printing
-	_ = page.WaitIdle(3 * time.Second)
+	settle()
+	waitPageReady(page, pdfReadyTimeout)
 
 	a4Width := 8.27
 	a4Height := 11.69
@@ -371,8 +418,15 @@ type CaptureOptions struct {
 	// Width and Height set the starting viewport in CSS pixels.
 	Width  int
 	Height int
+	// MaxWidth is the widest capture in CSS pixels. Content wider than Width
+	// widens the window up to it, so a wide email is not cut. 0 or less than
+	// Width keeps the capture at Width.
+	MaxWidth int
 	// MaxHeight is the tallest capture in CSS pixels. Content below it is cut off.
 	MaxHeight int
+	// ExtraWait is waited after the page has loaded, for content a page shows
+	// on a timer. Only used with scripts on.
+	ExtraWait time.Duration
 	// DisableScripts turns JavaScript off for the page.
 	DisableScripts bool
 	// Timeout bounds the whole capture.
@@ -412,6 +466,28 @@ const CaptureCloseTimeout = 2 * time.Second
 // captureSettleTimeout is the longest wait for a page to finish loading.
 const captureSettleTimeout = 5 * time.Second
 
+// captureReadyTimeout is the longest wait for a loaded page to finish its
+// images and fonts. captureScriptPause is waited after it on a page with
+// scripts, for content shown on a short timer, and captureLateSettleTimeout
+// bounds the wait for files that content loads.
+const (
+	captureReadyTimeout      = 3 * time.Second
+	captureScriptPause       = 300 * time.Millisecond
+	captureLateSettleTimeout = 2 * time.Second
+)
+
+// ReadyAttribute is the attribute a page sets on any element when it is ready
+// to be captured. A page that names it in its HTML is waited for until an
+// element has it, or until the capture runs out of time.
+const ReadyAttribute = "data-report-ready"
+
+// captureShotReserve is the time always kept for the screenshot itself. The
+// waits before it are cut short to keep it.
+const captureShotReserve = 2 * time.Second
+
+// captureMarkerLeeway is the least time the waits after ReadyAttribute get
+const captureMarkerLeeway = time.Second
+
 // Capture renders htmlContent in a new tab and returns a JPEG screenshot of it.
 // Several captures can run on one Session at the same time.
 // The page can not leave the given content: every document request, from a
@@ -425,6 +501,8 @@ func (s *Session) Capture(htmlContent string, opts CaptureOptions) ([]byte, erro
 	if opts.Width <= 0 || opts.Height <= 0 || opts.MaxHeight <= 0 || opts.Timeout <= 0 {
 		return nil, fmt.Errorf("reportcapture: width, height, max height and timeout must be above zero")
 	}
+	wantsMarker := !opts.DisableScripts && strings.Contains(htmlContent, ReadyAttribute)
+	htmlContent = prepareCaptureHTML(htmlContent)
 	ctx, cancel := context.WithTimeout(s.browser.GetContext(), opts.Timeout)
 	defer cancel()
 
@@ -544,12 +622,60 @@ func (s *Session) Capture(htmlContent string, opts CaptureOptions) ([]byte, erro
 		return nil, fmt.Errorf("reportcapture: set content failed: %w", err)
 	}
 	settle()
+	waitPageReady(tab, captureReadyTimeout)
+	if !opts.DisableScripts {
+		if wantsMarker {
+			// the pause, the extra wait and the screenshot keep their time
+			reserve := captureShotReserve + captureScriptPause + opts.ExtraWait + captureMarkerLeeway
+			if wait := untilDeadline(ctx, reserve); wait > 0 {
+				waitForReadyAttribute(tab, wait)
+			}
+		}
+		// content a timer shows, and the files it loads
+		if !sleepCtx(ctx, captureScriptPause+opts.ExtraWait) {
+			return nil, fmt.Errorf("reportcapture: %w", ctx.Err())
+		}
+		if wait := min(captureLateSettleTimeout, untilDeadline(ctx, captureShotReserve)); wait > 0 {
+			tab.Timeout(wait).WaitRequestIdle(
+				200*time.Millisecond,
+				nil,
+				nil,
+				[]proto.NetworkResourceType{
+					proto.NetworkResourceTypeWebSocket,
+					proto.NetworkResourceTypeEventSource,
+					proto.NetworkResourceTypeMedia,
+				},
+			)()
+		}
+		if wait := min(captureReadyTimeout, untilDeadline(ctx, captureShotReserve)); wait > 0 {
+			waitPageReady(tab, wait)
+		}
+	}
 
 	// capture the content up to MaxHeight. The viewport is kept as it is, so
 	// a layout sized on the window height looks as it does on screen.
 	metrics, err := proto.PageGetLayoutMetrics{}.Call(tab)
 	if err != nil {
 		return nil, fmt.Errorf("reportcapture: layout metrics failed: %w", err)
+	}
+	// content wider than the window, such as a 700px email, widens the window
+	// up to MaxWidth and is laid out again
+	width := opts.Width
+	if opts.MaxWidth > opts.Width && metrics.CSSContentSize != nil {
+		if w := int(math.Ceil(metrics.CSSContentSize.Width)); w > width {
+			width = min(w, opts.MaxWidth)
+			if err := tab.SetViewport(&proto.EmulationSetDeviceMetricsOverride{
+				Width:             width,
+				Height:            opts.Height,
+				DeviceScaleFactor: 1,
+				Mobile:            false,
+			}); err != nil {
+				return nil, fmt.Errorf("reportcapture: set viewport failed: %w", err)
+			}
+			if metrics, err = (proto.PageGetLayoutMetrics{}).Call(tab); err != nil {
+				return nil, fmt.Errorf("reportcapture: layout metrics failed: %w", err)
+			}
+		}
 	}
 	height := opts.Height
 	if metrics.CSSContentSize != nil {
@@ -563,7 +689,7 @@ func (s *Session) Capture(htmlContent string, opts CaptureOptions) ([]byte, erro
 		Quality:               &quality,
 		CaptureBeyondViewport: true,
 		Clip: &proto.PageViewport{
-			Width:  float64(opts.Width),
+			Width:  float64(width),
 			Height: float64(height),
 			Scale:  1,
 		},
@@ -600,6 +726,35 @@ func (s *Session) serveLocal(
 	return true
 }
 
+// serveLocalFile answers a paused request with the file local returns for
+// its URL, and tells whether it did. Without a file, or once localBytes
+// passes captureLocalBudget, it does not answer and the request goes on as
+// usual. A session slot is held from the read until the file is handed to
+// the browser, as in serveLocal.
+func (s *Session) serveLocalFile(
+	tab *rod.Page,
+	id proto.FetchRequestID,
+	u *url.URL,
+	local func(u *url.URL) (*LocalFile, bool),
+	localBytes *atomic.Int64,
+) bool {
+	// once the budget is spent nothing more is read
+	if localBytes.Load() >= captureLocalBudget {
+		return false
+	}
+	s.localReads <- struct{}{}
+	defer func() { <-s.localReads }()
+	file, isLocal := local(u)
+	if !isLocal || file == nil {
+		return false
+	}
+	if localBytes.Add(int64(len(file.Body))) > captureLocalBudget {
+		return false
+	}
+	_ = fulfillLocal(tab, id, file)
+	return true
+}
+
 // fulfillLocal answers a paused request with file, or with 404 when file is nil.
 func fulfillLocal(tab *rod.Page, id proto.FetchRequestID, file *LocalFile) error {
 	if file == nil {
@@ -617,4 +772,92 @@ func fulfillLocal(tab *rod.Page, id proto.FetchRequestID, file *LocalFile) error
 		},
 		Body: body,
 	}.Call(tab)
+}
+
+// pageReadyScript resolves once the document has loaded, its fonts are ready
+// and every image has loaded or failed and is decoded. It reads nothing and
+// returns nothing.
+const pageReadyScript = `async () => {
+	if (document.readyState !== 'complete') {
+		await new Promise((r) => window.addEventListener('load', r, { once: true }));
+	}
+	try { await document.fonts.ready; } catch (e) {}
+	await Promise.all(Array.from(document.images, (img) => {
+		if (img.complete) {
+			return img.decode ? img.decode().catch(() => {}) : null;
+		}
+		return new Promise((r) => {
+			img.addEventListener('load', r, { once: true });
+			img.addEventListener('error', r, { once: true });
+		});
+	}));
+}`
+
+// waitPageReady waits up to timeout for pageReadyScript. Not fatal: a page
+// that is not ready in time is captured as it is.
+func waitPageReady(page *rod.Page, timeout time.Duration) {
+	_, _ = page.Timeout(timeout).Evaluate(rod.Eval(pageReadyScript).ByPromise())
+}
+
+// readyAttributeScript resolves once an element has ReadyAttribute
+const readyAttributeScript = `() => new Promise((r) => {
+	const ready = () => document.querySelector('[` + ReadyAttribute + `]');
+	if (ready()) { r(); return; }
+	const timer = setInterval(() => { if (ready()) { clearInterval(timer); r(); } }, 100);
+})`
+
+// waitForReadyAttribute waits up to timeout for an element with
+// ReadyAttribute. Not fatal: a page that never sets it is captured as it is.
+func waitForReadyAttribute(page *rod.Page, timeout time.Duration) {
+	_, _ = page.Timeout(timeout).Evaluate(rod.Eval(readyAttributeScript).ByPromise())
+}
+
+// untilDeadline returns the time left before the deadline of ctx less
+// reserve, or 0 when ctx has no deadline or too little is left
+func untilDeadline(ctx context.Context, reserve time.Duration) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0
+	}
+	return max(0, time.Until(deadline)-reserve)
+}
+
+// sleepCtx waits for d, and reports false when ctx ends first
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// captureFreezeStyle ends every CSS animation and transition after 1ms, so a
+// fade in or slide in is captured where it ends and not half way. They still
+// run, so a page that waits for their end events still gets them.
+const captureFreezeStyle = `<style>*,*::before,*::after{animation-delay:0s!important;animation-duration:1ms!important;animation-iteration-count:1!important;transition-delay:0s!important;transition-duration:1ms!important}</style>`
+
+var (
+	headOpenPattern    = regexp.MustCompile(`(?i)<head(?:\s[^>]*)?>`)
+	htmlOpenPattern    = regexp.MustCompile(`(?i)<html(?:\s[^>]*)?>`)
+	doctypePattern     = regexp.MustCompile(`(?i)<!doctype[^>]*>`)
+	lazyTagPattern     = regexp.MustCompile(`(?i)<(?:img|iframe)\b[^>]*>`)
+	lazyLoadingPattern = regexp.MustCompile(`(?i)(\s)loading\s*=\s*(?:"lazy"|'lazy'|lazy\b)`)
+)
+
+// prepareCaptureHTML adds captureFreezeStyle to the head, after any doctype
+// so the page keeps its rendering mode, and loads lazy images and frames at
+// once, as a capture taller than the window does not scroll to them.
+func prepareCaptureHTML(content string) string {
+	content = lazyTagPattern.ReplaceAllStringFunc(content, func(tag string) string {
+		return lazyLoadingPattern.ReplaceAllString(tag, `${1}loading="eager"`)
+	})
+	for _, p := range []*regexp.Regexp{headOpenPattern, htmlOpenPattern, doctypePattern} {
+		if loc := p.FindStringIndex(content); loc != nil {
+			return content[:loc[1]] + captureFreezeStyle + content[loc[1]:]
+		}
+	}
+	return captureFreezeStyle + content
 }

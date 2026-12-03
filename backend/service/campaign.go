@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -8706,6 +8707,9 @@ func (c *Campaign) buildReportHTMLWithData(
 	if cid, cErr := campaign.CompanyID.Get(); cErr == nil {
 		companyID = &cid
 	}
+	if rb != nil {
+		rb.useAssets(loadReportAssets(ctx, c.DomainService, companyID, c.Logger))
+	}
 
 	isTrainingCampaign := false
 	if v, err := campaign.IsTraining.Get(); err == nil {
@@ -8804,11 +8808,17 @@ func (c *Campaign) buildReportHTMLWithData(
 const (
 	reportScreenshotTimeout   = 15 * time.Second
 	reportScreenshotMaxHeight = 2000
+	// a page is captured in a desktop window of this size, and an email
+	// grows up to reportEmailMaxWidth wide when its content is wider than 600
+	reportPageWidth     = 1280
+	reportPageHeight    = 800
+	reportEmailMaxWidth = 1000
 	// reportScreenshotBudget is the time all captures of a report share, and
 	// reportScreenshotBudgetPerTemplate is added for each template after the
 	// first one
 	reportScreenshotBudget            = 60 * time.Second
 	reportScreenshotBudgetPerTemplate = 10 * time.Second
+	reportScreenshotMaxBudget         = reportScreenshotBudget + (reportScreenshotMaxTemplates-1)*reportScreenshotBudgetPerTemplate
 	// reportScreenshotMaxBytes caps the screenshots in one report, so the
 	// report PDF stays small enough to send by email
 	reportScreenshotMaxBytes = 8 << 20
@@ -8818,6 +8828,23 @@ const (
 	// time, each in its own tab
 	reportScreenshotParallel = 4
 )
+
+// reportScreenshotWait is the extra wait of a page screenshot from the
+// install option, 0 when it is not set or not valid
+func (c *Campaign) reportScreenshotWait(ctx context.Context) time.Duration {
+	if c.OptionService == nil {
+		return 0
+	}
+	opt, err := c.OptionService.GetOptionWithoutAuth(ctx, data.OptionKeyReportScreenshotWait)
+	if err != nil || opt == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(opt.Value.String())
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(min(n, data.ReportScreenshotWaitMaxSeconds)) * time.Second
+}
 
 // reportScreenshotWants is the set of screenshots a capture takes.
 type reportScreenshotWants struct {
@@ -9091,20 +9118,24 @@ func (c *Campaign) attachReportScreenshots(
 		return job
 	}
 
-	// an email is captured 600px wide like a typical mail client, with
-	// scripts off as mail clients do not run them, and starts short so a
-	// short email is not padded. A page is captured at the report's own
-	// width, A4 at 96 dpi, and a window tall enough for full height layouts.
+	// an email is captured 600px wide like a typical mail client, wider up
+	// to reportEmailMaxWidth when its content is, with scripts off as mail
+	// clients do not run them, and starts short so a short email is not
+	// padded. A page is captured in a desktop window, so it shows its desktop
+	// layout, and the report scales it down to fit.
+	extraWait := c.reportScreenshotWait(ctx)
 	emailCapture := remotebrowser.CaptureOptions{
 		Width:          600,
 		Height:         150,
+		MaxWidth:       reportEmailMaxWidth,
 		MaxHeight:      reportScreenshotMaxHeight,
 		DisableScripts: true,
 	}
 	pageCapture := remotebrowser.CaptureOptions{
-		Width:     794,
-		Height:    1000,
+		Width:     reportPageWidth,
+		Height:    reportPageHeight,
 		MaxHeight: reportScreenshotMaxHeight,
+		ExtraWait: extraWait,
 	}
 	emailCapture.Local = assets.lookup
 	pageCapture.Local = assets.lookup
@@ -9188,6 +9219,21 @@ func (c *Campaign) attachReportScreenshots(
 	if listUsed {
 		budget += time.Duration(len(templates)-1) * reportScreenshotBudgetPerTemplate
 	}
+	// the extra wait of every page, as they run reportScreenshotParallel at a
+	// time
+	if extraWait > 0 {
+		pages := 0
+		for _, job := range jobs {
+			if job.opts.ExtraWait > 0 {
+				pages++
+			}
+		}
+		rounds := (pages + reportScreenshotParallel - 1) / reportScreenshotParallel
+		budget += time.Duration(rounds) * extraWait
+	}
+	// the extra wait never makes a report take longer than the most
+	// templates already could, so the PDF still fits the route's time limit
+	budget = min(budget, reportScreenshotMaxBudget)
 	budgetEnd := time.Now().Add(budget)
 	var s *remotebrowser.Session
 	if len(jobs) > 0 {
@@ -9202,7 +9248,7 @@ func (c *Campaign) attachReportScreenshots(
 				return nil, errReportScreenshotBudget
 			}
 			opts := job.opts
-			opts.Timeout = min(reportScreenshotTimeout, remaining)
+			opts.Timeout = min(reportScreenshotTimeout+opts.ExtraWait, remaining)
 			return s.Capture(job.html, opts)
 		})
 	}
