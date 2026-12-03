@@ -27,6 +27,7 @@
 	import DeleteAlert from '$lib/components/modal/DeleteAlert.svelte';
 	import Alert from '$lib/components/Alert.svelte';
 	import SettingsLoading from '$lib/components/SettingsLoading.svelte';
+	import TableFilterSelect from '$lib/components/table/TableFilterSelect.svelte';
 	import TableDropDownEllipsis from '$lib/components/table/TableDropDownEllipsis.svelte';
 	import TableDropDownButton from '$lib/components/table/TableDropDownButton.svelte';
 	import TableDeleteButton from '$lib/components/table/TableDeleteButton2.svelte';
@@ -119,7 +120,17 @@
 		if (p.type) m[p.type] = (m[p.type] || 0) + 1;
 		return m;
 	}, {});
-	$: typeOptions = ['All', ...availableTypes.map((t) => typeOptionLabel(t))];
+	$: typeOptions = availableTypes.map((t) => ({ value: t, label: typeOptionLabel(t) }));
+	// toolbar filter by namespace: '' or a namespace of the current registry.
+	let namespaceFilter = '';
+	$: namespaceOptions = iaNamespaces.map((n) => ({ value: n, label: n }));
+	// toolbar filter by tag: '' or a tag carried by a package of the current registry.
+	let tagFilter = '';
+	$: availableTags = [...new Set(allPackages.flatMap((p) => p.tags || []).filter(Boolean))].sort();
+	$: tagOptions = availableTags.map((t) => ({ value: t, label: t }));
+	// a namespace or tag the current registry does not hold filters nothing.
+	$: if (namespaceFilter && !iaNamespaces.includes(namespaceFilter)) namespaceFilter = '';
+	$: if (tagFilter && !availableTags.includes(tagFilter)) tagFilter = '';
 
 	// add registry modal
 	let showAddRegistry = false;
@@ -1282,6 +1293,12 @@
 		if (typeFilter !== 'all') {
 			rows = rows.filter((p) => p.type === typeFilter);
 		}
+		if (namespaceFilter) {
+			rows = rows.filter((p) => p.namespace === namespaceFilter);
+		}
+		if (tagFilter) {
+			rows = rows.filter((p) => (p.tags || []).includes(tagFilter));
+		}
 		const sortBy = tableURLParams.sortBy || 'name';
 		const desc = (tableURLParams.sortOrder || 'asc') === 'desc';
 		const key = (p) =>
@@ -1296,13 +1313,17 @@
 
 	// filter the grid whenever a toolbar filter changes. driving recompute from
 	// the state (not only the select callback) makes the filtering apply reliably.
-	$: installFilter, typeFilter, recompute();
+	$: installFilter, typeFilter, namespaceFilter, tagFilter, recompute();
 
 	// the Updates option is offered only while this Bait Box has updates.
 	$: hasUpdates = allPackages.some(
 		(p) => installedByKey[`${selectedRegistryId}/${packageId(p)}`]?.updateAvailable
 	);
-	$: installFilterOptions = ['All', 'Installed', 'Available', ...(hasUpdates ? ['Updates'] : [])];
+	$: installFilterOptions = [
+		{ value: 'installed', label: 'Installed' },
+		{ value: 'available', label: 'Available' },
+		...(hasUpdates ? [{ value: 'updates', label: 'Updates' }] : [])
+	];
 	$: if (installFilter === 'updates' && !hasUpdates) installFilter = 'all';
 
 	async function loadRegistries() {
@@ -1378,21 +1399,26 @@
 		}
 		recompute();
 	}
-	// changing the installed filter resets to the first page so the new, shorter
-	// result set is not viewed from a page that no longer exists. the select shows
-	// the capitalized label, which maps back to the lowercase filter value.
-	function onInstallFilterSelect(label) {
-		installFilter = (label || 'All').toLowerCase();
+	// changing a toolbar filter resets to the first page so the new, shorter
+	// result set is not viewed from a page that no longer exists. each select
+	// gives the chosen value, empty for its All option.
+	function onInstallFilterSelect(value) {
+		installFilter = value || 'all';
 		tableURLParams.currentPage = 1;
 		recompute();
 	}
-	// the type select shows typeLabel strings, so map the chosen label back to its
-	// raw type key ('all' for the All option).
-	function onTypeFilterSelect(label) {
-		typeFilter =
-			!label || label === 'All'
-				? 'all'
-				: availableTypes.find((t) => typeOptionLabel(t) === label) || 'all';
+	function onTypeFilterSelect(value) {
+		typeFilter = value || 'all';
+		tableURLParams.currentPage = 1;
+		recompute();
+	}
+	function onNamespaceFilterSelect(value) {
+		namespaceFilter = value || '';
+		tableURLParams.currentPage = 1;
+		recompute();
+	}
+	function onTagFilterSelect(value) {
+		tagFilter = value || '';
 		tableURLParams.currentPage = 1;
 		recompute();
 	}
@@ -1900,12 +1926,15 @@
 						</StatusBadge>
 					</span>
 				{/if}
-				<!-- edit and remove act on the selected Bait Box, so they stay in an overflow menu next to it -->
+				<!-- install all, edit and remove act on the selected Bait Box, so they stay in an overflow menu next to it -->
 				{#if selectedRegistry}
 					<div
 						class="h-10 w-10 shrink-0 rounded-md transition-colors hover:bg-grayblue-light dark:hover:bg-gray-800/60"
 					>
 						<TableDropDownEllipsis>
+							{#if registryAvailableCount && !browseError}
+								<TableDropDownButton name="Install all" on:click={openInstallAll} />
+							{/if}
 							<TableDropDownButton name="Edit" on:click={openEditRegistry} />
 							<TableDeleteButton name="Remove" on:click={() => (removeRegistryVisible = true)} />
 						</TableDropDownEllipsis>
@@ -2044,43 +2073,51 @@
 					<Button on:click={openAddRegistry}>Add Bait Box</Button>
 				</div>
 			{:else}
+				<!-- same layout as the Table toolbar: rows per page and filters on the left,
+				actions and search on the right -->
 				<div
-					class="mt-8 flex flex-wrap items-center justify-between gap-4 border-b-2 border-gray-100 pb-4 dark:border-gray-800"
+					class="mt-8 flex flex-wrap items-center justify-between gap-3 border-b-2 border-gray-100 pb-4 dark:border-gray-800"
 				>
-					<div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3">
+					<div class="flex min-w-0 flex-wrap items-center gap-3">
 						<Select pagination={tableURLParams}></Select>
-						<div class="flex items-center gap-1.5">
-							<label
-								for="install-filter"
-								class="text-gray-600 dark:text-gray-400 transition-colors duration-200"
-								>Filter:</label
-							>
-							<TextFieldSelect
-								id="install-filter"
-								hideLabel={true}
-								size="small"
-								options={installFilterOptions}
-								value={installFilter.charAt(0).toUpperCase() + installFilter.slice(1)}
-								onSelect={onInstallFilterSelect}
+						<TableFilterSelect
+							id="install-filter"
+							label="Status"
+							options={installFilterOptions}
+							value={installFilter === 'all' ? '' : installFilter}
+							on:change={(e) => onInstallFilterSelect(e.detail)}
+						/>
+						{#if availableTypes.length}
+							<TableFilterSelect
+								id="type-filter"
+								label="Type"
+								options={typeOptions}
+								value={typeFilter === 'all' ? '' : typeFilter}
+								on:change={(e) => onTypeFilterSelect(e.detail)}
 							/>
-						</div>
-						{#if typeOptions.length > 1}
-							<div class="flex items-center gap-1.5">
-								<label
-									for="type-filter"
-									class="text-gray-600 dark:text-gray-400 transition-colors duration-200"
-									>Type:</label
-								>
-								<TextFieldSelect
-									id="type-filter"
-									hideLabel={true}
-									size="medium"
-									options={typeOptions}
-									value={typeFilter === 'all' ? 'All' : typeOptionLabel(typeFilter)}
-									onSelect={onTypeFilterSelect}
-								/>
-							</div>
 						{/if}
+						{#if iaNamespaces.length > 1}
+							<TableFilterSelect
+								id="namespace-filter"
+								label="Namespace"
+								css="max-w-[7.5rem] truncate"
+								options={namespaceOptions}
+								value={namespaceFilter}
+								on:change={(e) => onNamespaceFilterSelect(e.detail)}
+							/>
+						{/if}
+						{#if availableTags.length}
+							<TableFilterSelect
+								id="tag-filter"
+								label="Tag"
+								css="max-w-[7.5rem] truncate"
+								options={tagOptions}
+								value={tagFilter}
+								on:change={(e) => onTagFilterSelect(e.detail)}
+							/>
+						{/if}
+					</div>
+					<div class="ml-auto flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
 						{#if registryUpdatesCount}
 							<Button
 								size="small"
@@ -2089,16 +2126,6 @@
 								>Update all ({registryUpdatesCount})</Button
 							>
 						{/if}
-						{#if registryAvailableCount && !browseError}
-							<Button
-								size="small"
-								variant="secondary"
-								css="!w-auto shrink-0 whitespace-nowrap px-5"
-								on:click={openInstallAll}>Install all</Button
-							>
-						{/if}
-					</div>
-					<div class="w-full sm:w-auto">
 						<Search pagination={tableURLParams}></Search>
 					</div>
 				</div>
