@@ -16,7 +16,6 @@
 		"update-break": "ncu -u"
 	},
 	"devDependencies": {
-		"@sveltejs/adapter-auto": "3.2.5",
 		"@sveltejs/adapter-static": "3.0.5",
 		"@sveltejs/kit": "2.6.1",
 		"@vitejs/plugin-basic-ssl": "1.1.0",
@@ -30,14 +29,10 @@
 	},
 	"type": "module",
 	"dependencies": {
-		"brace-expansion": "4.0.1",
-		"cross-spawn": "7.0.6",
 		"d3": "7.9.0",
 		"date-fns": "4.1.0",
-		"devalue": "5.3.2",
 		"monaco-editor": "0.53.0",
 		"monaco-vim": "0.4.2",
-		"nanoid": "5.1.5",
 		"papaparse": "5.5.3",
 		"svelte": "4.2.19",
 		"tailwindcss": "3.4.13"
