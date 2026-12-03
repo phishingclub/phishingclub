@@ -13,7 +13,7 @@ mkdir -p /tmp/licenses
 
 # Generate backend licenses
 echo "Generating backend licenses..."
-sudo docker compose exec -T backend bash -c "go install github.com/google/go-licenses@latest && \
+sudo docker compose exec -T backend bash -c "go install github.com/google/go-licenses@v1.6.0 && \
     go-licenses report --ignore github.com/phishingclub/phishingclub --template ./utils/ossTemplate.tpl ./... > /tmp/backend-licenses.md 2> /dev/null"
 sudo docker compose cp backend:/tmp/backend-licenses.md /tmp/licenses/
 
