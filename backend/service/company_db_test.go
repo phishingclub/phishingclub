@@ -90,6 +90,7 @@ func newDeleteFixture(t *testing.T) *deleteFixture {
 		&database.Company{},
 		&database.Domain{},
 		&database.Page{},
+		&database.ResourceTag{},
 		&database.Email{},
 		&database.Attachment{},
 		&database.EmailAttachment{},

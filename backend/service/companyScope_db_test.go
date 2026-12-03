@@ -48,6 +48,7 @@ func newCompanyScopeFixture(t *testing.T) *companyScopeFixture {
 			&database.RecipientGroup{},
 			&database.AllowDeny{},
 			&database.CampaignTemplate{},
+			&database.ResourceTag{},
 			&database.CampaignTemplateLanguage{},
 			&database.Campaign{},
 			&database.CampaignLanguageRoute{},

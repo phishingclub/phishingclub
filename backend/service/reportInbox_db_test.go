@@ -261,6 +261,7 @@ func newReportInboxFixture(t *testing.T) *reportInboxFixture {
 			&database.Email{},
 			&database.Domain{},
 			&database.CampaignTemplate{},
+			&database.ResourceTag{},
 			&database.CampaignTemplateLanguage{},
 		),
 	}})

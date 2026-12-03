@@ -51,6 +51,8 @@ func newRegFixture(t *testing.T, more ...testdb.Step) *regFixture {
 			&database.Registry{},
 			&database.InstalledPackage{},
 			&database.InstalledResource{},
+			&database.RegistryPackageTag{},
+			&database.ResourceTag{},
 		),
 	}}.With(more...))
 	if err != nil {

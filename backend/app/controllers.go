@@ -36,6 +36,7 @@ type Controllers struct {
 	GeoIP               *controller.GeoIP
 	IPData              *controller.IPData
 	Webhook             *controller.Webhook
+	ResourceTag         *controller.ResourceTag
 	Identifier          *controller.Identifier
 	Version             *controller.Version
 	SSO                 *controller.SSO
@@ -202,6 +203,10 @@ func NewControllers(
 		ScriptService: services.Script,
 		Enabled:       conf.Script.Enabled,
 	}
+	resourceTag := &controller.ResourceTag{
+		Common:             common,
+		ResourceTagService: services.ResourceTag,
+	}
 	identifier := &controller.Identifier{
 		Common:            common,
 		IdentifierService: services.Identifier,
@@ -313,6 +318,7 @@ func NewControllers(
 		GeoIP:               geoIP,
 		IPData:              ipData,
 		Webhook:             webhook,
+		ResourceTag:         resourceTag,
 		Identifier:          identifier,
 		Version:             version,
 		SSO:                 sso,

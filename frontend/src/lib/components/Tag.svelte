@@ -8,6 +8,10 @@
 	// color classes in place of the default gray, for tags whose color is data,
 	// such as the colors a Bait Box registry gives its tags
 	export let colors = '';
+	// an inline style, for a tag with a custom color
+	export let style = '';
+	// truncate lets the tag shrink and end in an ellipsis where space is short
+	export let truncate = false;
 	let cssClass = '';
 	export { cssClass as class };
 
@@ -19,8 +23,15 @@
 </script>
 
 <span
-	class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 align-middle text-xs font-semibold uppercase leading-4 transition-colors duration-200 {palette} {cssClass}"
+	class="inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 align-middle text-xs font-semibold uppercase leading-4 transition-colors duration-200 {truncate
+		? 'min-w-0'
+		: 'shrink-0'} {palette} {cssClass}"
+	style={style || undefined}
 	title={title || undefined}
 >
-	<slot />
+	{#if truncate}
+		<span class="truncate"><slot /></span>
+	{:else}
+		<slot />
+	{/if}
 </span>

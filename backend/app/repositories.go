@@ -29,6 +29,7 @@ type Repositories struct {
 	APISender           *repository.APISender
 	AllowDeny           *repository.AllowDeny
 	Webhook             *repository.Webhook
+	ResourceTag         *repository.ResourceTag
 	Identifier          *repository.Identifier
 	OAuthProvider       *repository.OAuthProvider
 	OAuthState          *repository.OAuthState
@@ -71,6 +72,7 @@ func NewRepositories(
 		APISender:           &repository.APISender{DB: db},
 		AllowDeny:           &repository.AllowDeny{DB: db},
 		Webhook:             &repository.Webhook{DB: db},
+		ResourceTag:         &repository.ResourceTag{DB: db},
 		Identifier:          &repository.Identifier{DB: db},
 		OAuthProvider:       &repository.OAuthProvider{DB: db},
 		OAuthState:          &repository.OAuthState{DB: db},

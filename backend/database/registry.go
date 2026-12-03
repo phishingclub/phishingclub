@@ -15,6 +15,7 @@ const (
 	INSTALLED_PACKAGE_TABLE        = "installed_packages"
 	INSTALLED_RESOURCE_TABLE       = "installed_resources"
 	INSTALLED_PACKAGE_MEMBER_TABLE = "installed_package_members"
+	REGISTRY_PACKAGE_TAG_TABLE     = "registry_package_tags"
 )
 
 // Registry is a connection to a remote content registry (baitbox). Every download
@@ -101,3 +102,18 @@ type InstalledResource struct {
 }
 
 func (InstalledResource) TableName() string { return INSTALLED_RESOURCE_TABLE }
+
+// RegistryPackageTag is one tag a Bait Box gives one of its packages, with the
+// color the Bait Box shows it in. The rows of a registry are a copy of the tags
+// in its package list, taken each time the list is read. An installed entity
+// carries the tags of the package it was installed from.
+type RegistryPackageTag struct {
+	ID         *uuid.UUID `gorm:"primary_key;not null;unique;type:uuid"`
+	CreatedAt  *time.Time `gorm:"not null"`
+	RegistryID *uuid.UUID `gorm:"not null;type:uuid;uniqueIndex:idx_registry_package_tag"`
+	PackageID  string     `gorm:"not null;uniqueIndex:idx_registry_package_tag"`
+	Tag        string     `gorm:"not null;index;uniqueIndex:idx_registry_package_tag"`
+	Color      string     `gorm:"not null;default:''"`
+}
+
+func (RegistryPackageTag) TableName() string { return REGISTRY_PACKAGE_TAG_TABLE }

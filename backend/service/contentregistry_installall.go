@@ -101,7 +101,8 @@ func installAllRank(pkgType string) int {
 
 // PlanInstallAll works out what installing every package of a Bait Box, or of
 // one namespace when namespace is set, would install and ask for. It reads
-// manifests only and writes nothing. Each package is then installed with
+// manifests only and installs nothing; the only thing it stores is the copy of
+// the package tags. Each package is then installed with
 // Install, which runs every check again on the verified archive.
 func (s *ContentRegistry) PlanInstallAll(
 	ctx context.Context, session *model.Session, registryID *uuid.UUID, namespace string,
@@ -126,6 +127,7 @@ func (s *ContentRegistry) PlanInstallAll(
 	if err != nil {
 		return nil, registryError("could not list the Bait Box packages", err)
 	}
+	s.syncPackageTags(ctx, registryID, index)
 	rows, err := s.RegistryRepository.GetAllInstalledPackages(ctx)
 	if err != nil {
 		return nil, errs.Wrap(err)

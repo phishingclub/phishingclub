@@ -46,6 +46,7 @@ func newTemplateLanguageFixture(t *testing.T) *templateLanguageFixture {
 			&database.SMTPConfiguration{},
 			&database.APISender{},
 			&database.CampaignTemplate{},
+			&database.ResourceTag{},
 			&database.CampaignTemplateLanguage{},
 			&database.Campaign{},
 			&database.CampaignTemplatePool{},
@@ -654,6 +655,7 @@ func TestTemplateLanguageMigration(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		if err := f.db.AutoMigrate(
 			&database.CampaignTemplate{},
+			&database.ResourceTag{},
 			&database.CampaignTemplateLanguage{},
 			&database.Campaign{},
 			&database.CampaignLanguageRoute{},

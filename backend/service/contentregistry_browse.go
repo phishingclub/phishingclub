@@ -41,6 +41,7 @@ func (s *ContentRegistry) Browse(
 	if err != nil {
 		return nil, registryError("could not list the Bait Box packages", err)
 	}
+	s.syncPackageTags(ctx, registryID, res)
 	return res, nil
 }
 

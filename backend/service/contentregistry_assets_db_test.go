@@ -35,6 +35,7 @@ func newOwnershipFixture(t *testing.T, more ...testdb.Step) *ownershipFixture {
 			&database.AssetHeader{},
 			&database.AssetAllowDeny{},
 			&database.Email{},
+			&database.ResourceTag{},
 			&database.Attachment{},
 			&database.EmailAttachment{},
 		),

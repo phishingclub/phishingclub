@@ -1,5 +1,7 @@
 <script>
 	import Tag from './Tag.svelte';
+	import { tagChipClass, tagChipStyle, tagColorOf } from '$lib/utils/tagColor.js';
+	import { tagColors, loadTagColors } from '$lib/store/tagColors.js';
 	import { onMount } from 'svelte';
 	import {
 		installedResources,
@@ -9,21 +11,69 @@
 
 	// resourceType and resourceId identify the resource being viewed. variant
 	// picks the layout: 'notice' is the quiet panel shown on edit forms, 'badge'
-	// is the compact marker for a list row.
+	// is the compact marker for a list row, 'tags' is the row of tags under the
+	// name in a list row.
 	export let resourceType;
 	export let resourceId;
 	export let variant = 'notice';
+	// the tags an admin gave the resource, shown after the package tags in the
+	// 'tags' variant, also on a resource that is not installed from a package
+	export let ownTags = [];
 
 	onMount(() => {
 		loadInstalledResources();
+		if (variant === 'tags') {
+			loadTagColors();
+		}
 	});
 
 	// info is the package entry for this resource, or null when it was not
 	// installed from a package. It recomputes when the store fills.
 	$: info = installedInfo($installedResources, resourceType, resourceId);
+
+	// a list row shows the first tags on one line and counts the rest, until
+	// the count is clicked
+	const TAGS_SHOWN = 2;
+	let showAllTags = false;
+	// a row that now shows another resource starts folded
+	const fold = (_id) => (showAllTags = false);
+	$: fold(resourceId);
+	$: packageTagNames = new Set((info?.tags || []).map((t) => t.name));
+	$: tags = [
+		...(info?.tags || []),
+		...(ownTags || []).filter((name) => !packageTagNames.has(name)).map((name) => ({ name }))
+	];
+	$: moreTags = tags.slice(TAGS_SHOWN);
 </script>
 
-{#if info}
+{#if variant === 'tags'}
+	{#if tags.length}
+		<span class="flex items-center gap-1 pb-1.5 {showAllTags ? 'flex-wrap' : ''}">
+			{#each showAllTags ? tags : tags.slice(0, TAGS_SHOWN) as tag (tag.name)}
+				{@const color = tagColorOf($tagColors, tag.name, tag.color)}
+				<Tag
+					truncate
+					colors={tagChipClass(color)}
+					style={tagChipStyle(color)}
+					title={tag.name}>{tag.name}</Tag
+				>
+			{/each}
+			{#if moreTags.length}
+				<!-- plain text, so the control does not read as one more tag -->
+				<button
+					type="button"
+					class="shrink-0 rounded px-1 text-xs font-semibold leading-5 text-slate-500 transition-colors duration-200 hover:text-cta-blue focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:text-gray-400 dark:hover:text-highlight-blue dark:focus-visible:ring-highlight-blue"
+					aria-expanded={showAllTags}
+					aria-label={showAllTags ? 'Show fewer tags' : `Show ${moreTags.length} more tags`}
+					title={showAllTags ? 'Show fewer tags' : moreTags.map((t) => t.name).join(', ')}
+					on:click={() => (showAllTags = !showAllTags)}
+				>
+					{showAllTags ? 'Less' : `+${moreTags.length}`}
+				</button>
+			{/if}
+		</span>
+	{/if}
+{:else if info}
 	{#if variant === 'badge'}
 		<!-- a tag with the package icon -->
 		<Tag class="ml-2" title={`Installed from ${info.packageId}`}>

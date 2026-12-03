@@ -44,6 +44,7 @@ func newAllowListingFixture(t *testing.T) *allowListingFixture {
 			&database.SMTPHeader{},
 			&database.APISender{},
 			&database.CampaignTemplate{},
+			&database.ResourceTag{},
 			&database.CampaignTemplateLanguage{},
 			&database.Campaign{},
 			&database.CampaignLanguageRoute{},

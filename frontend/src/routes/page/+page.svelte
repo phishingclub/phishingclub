@@ -18,6 +18,21 @@
 	import TableCellAction from '$lib/components/table/TableCellAction.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import InstalledResourceBadge from '$lib/components/InstalledResourceBadge.svelte';
+	import TableFilterSelect from '$lib/components/table/TableFilterSelect.svelte';
+	import TagField from '$lib/components/TagField.svelte';
+	import {
+		installedResources,
+		loadInstalledResources,
+		tagOptionsFor
+	} from '$lib/store/installedResources.js';
+	import {
+		loadOwnTags,
+		newFormTagLoader,
+		mergeTagOptions,
+		readTagFilter,
+		saveOwnTags,
+		writeTagFilter
+	} from '$lib/utils/tagFilter.js';
 	import FormGrid from '$lib/components/FormGrid.svelte';
 
 	import BigButton from '$lib/components/BigButton.svelte';
@@ -56,6 +71,58 @@
 
 	// data
 	const tableURLParams = newTableURLParams();
+
+	// the tag filter keeps the rows that carry the tag
+	let tagFilter = readTagFilter();
+	// the tags come with the installed resources, loaded here so the filter
+	// shows on an empty list too
+	loadInstalledResources();
+	// the tags admins gave the rows, by row id, and the ones in use on the list
+	let ownTags = {};
+	let ownTagNames = [];
+	let ownTagSeq = 0;
+	const refreshOwnTags = async (rows) => {
+		const seq = ++ownTagSeq;
+		const res = await loadOwnTags('page', rows, contextCompanyID);
+		// a newer list may have loaded meanwhile
+		if (seq !== ownTagSeq) return;
+		ownTags = res.tags;
+		ownTagNames = res.names;
+	};
+	$: refreshOwnTags(pages);
+	$: tagOptions = mergeTagOptions(
+		tagOptionsFor($installedResources, 'page'),
+		ownTagNames,
+		tagFilter
+	);
+	// the tags in the form of the entity being created or edited
+	let formTags = [];
+	// false while the tags of the edited entity are not read, they are then
+	// neither edited nor saved
+	let formTagsReady = true;
+	const formTagLoader = newFormTagLoader('page');
+	const resetFormTags = () => {
+		formTagLoader.reset();
+		formTags = [];
+		formTagsReady = true;
+	};
+	const loadFormTags = async (id) => {
+		resetFormTags();
+		if (!id) return;
+		formTagsReady = false;
+		const tags = await formTagLoader.load(id);
+		if (tags === null) return;
+		formTags = tags;
+		formTagsReady = true;
+	};
+	const onTagFilterChange = async () => {
+		await writeTagFilter(tagFilter);
+		if (tableURLParams.currentPage !== 1) {
+			tableURLParams.currentPage = 1;
+		} else {
+			refreshPages();
+		}
+	};
 	let contextCompanyID = null;
 	let pages = [];
 	let pagesHasNextPage = true;
@@ -98,7 +165,10 @@
 			contextCompanyID = context.companyID;
 		}
 		refreshPages();
-		tableURLParams.onChange(refreshPages);
+		tableURLParams.onChange(() => {
+			tagFilter = readTagFilter();
+			refreshPages();
+		});
 		(async () => {
 			const editID = $page.url.searchParams.get('edit');
 			if (editID) {
@@ -139,7 +209,7 @@
 
 	const getPages = async () => {
 		try {
-			const res = await api.page.getOverviews(tableURLParams, contextCompanyID);
+			const res = await api.page.getOverviews(tableURLParams, contextCompanyID, tagFilter);
 			if (res.success) {
 				return res.data;
 			}
@@ -189,6 +259,8 @@
 				return;
 			}
 			formError = '';
+			// the entity exists now, a failed tag save is told on its own
+			await saveOwnTags('page', res.data?.id, formTags);
 			addToast('Page created', 'Success');
 			closeModal();
 			refreshPages();
@@ -211,6 +283,10 @@
 				return;
 			}
 			formError = '';
+			// a failed tag save keeps the form open with the tags in it
+			if (formTagsReady && !(await saveOwnTags('page', formValues.id, formTags))) {
+				return;
+			}
 			addToast(saveOnly ? 'Page saved' : 'Page updated', 'Success');
 			if (!saveOnly) {
 				closeModal();
@@ -242,12 +318,14 @@
 
 	const openCreateModal = () => {
 		modalMode = 'create';
+		resetFormTags();
 		refreshAllDomains();
 		isModalVisible = true;
 	};
 
 	const closeModal = () => {
 		isModalVisible = false;
+		resetFormTags();
 		formValues.content = '';
 		formValues.name = '';
 		formValues.id = '';
@@ -318,6 +396,7 @@
 
 	const assignPage = (page) => {
 		formValues.id = page.id;
+		loadFormTags(page.id);
 		formValues.name = page.name;
 		formValues.content = page.content || '';
 	};
@@ -373,6 +452,16 @@
 		pagination={tableURLParams}
 		isGhost={isPageTableLoading}
 	>
+		<svelte:fragment slot="toolbar">
+			{#if tagOptions.length}
+				<TableFilterSelect
+					label="Tag"
+					options={tagOptions}
+					bind:value={tagFilter}
+					on:change={onTagFilterChange}
+				/>
+			{/if}
+		</svelte:fragment>
 		{#each pages as page}
 			<TableRow>
 				{#if showMultiSelect}
@@ -393,6 +482,12 @@
 					>
 						{page.name}
 					</button>
+					<InstalledResourceBadge
+						resourceType="page"
+						resourceId={page.id}
+						variant="tags"
+						ownTags={ownTags[page.id]}
+					/>
 				</TableCell>
 				{#if contextCompanyID}
 					<TableCellScope companyID={page.companyID} />
@@ -429,6 +524,15 @@
 						bind:value={formValues.name}
 						placeholder="Intranet login">Name</TextField
 					>
+					<div>
+						<TagField
+							bind:value={formTags}
+							options={tagOptions.map((o) => o.value)}
+							resourceType="page"
+							resourceId={modalMode === 'update' ? formValues.id : null}
+							disabled={!formTagsReady}
+						/>
+					</div>
 				</div>
 			</Editor>
 			<FormError message={formError} />

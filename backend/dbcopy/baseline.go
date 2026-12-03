@@ -24,6 +24,7 @@ var baselineSkipTables = map[string]bool{
 	database.INSTALLED_RESOURCE_TABLE:       true,
 	database.INSTALLED_PACKAGE_TABLE:        true,
 	database.INSTALLED_PACKAGE_MEMBER_TABLE: true,
+	database.REGISTRY_PACKAGE_TAG_TABLE:     true,
 	database.REGISTRY_TABLE:                 true,
 }
 

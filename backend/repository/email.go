@@ -181,6 +181,7 @@ func (m *Email) GetAll(
 	dbEmails := []database.Email{}
 	db := m.load(m.DB, options)
 	db = withCompanyIncludingNullContext(db, companyID, database.EMAIL_TABLE)
+	db = withTag(db, database.EMAIL_TABLE, TagResourceEmail, options.QueryArgs)
 	db, err := useQuery(db, database.EMAIL_TABLE, options.QueryArgs, allowedEmailOrderBy...)
 	if err != nil {
 		return result, errs.Wrap(err)
@@ -210,6 +211,7 @@ func (m *Email) GetAllByCompanyID(
 	dbEmails := []database.Email{}
 	db := m.load(m.DB, options)
 	db = whereCompany(db, database.EMAIL_TABLE, companyID)
+	db = withTag(db, database.EMAIL_TABLE, TagResourceEmail, options.QueryArgs)
 	db, err := useQuery(db, database.EMAIL_TABLE, options.QueryArgs, allowedEmailOrderBy...)
 	if err != nil {
 		return result, errs.Wrap(err)
@@ -239,6 +241,7 @@ func (m *Email) GetOverviews(
 	dbEmails := []database.Email{}
 	db := m.load(m.DB, options)
 	db = withCompanyIncludingNullContext(db, companyID, database.EMAIL_TABLE)
+	db = withTag(db, database.EMAIL_TABLE, TagResourceEmail, options.QueryArgs)
 	db, err := useQuery(db, database.EMAIL_TABLE, options.QueryArgs, allowedEmailOrderBy...)
 	if err != nil {
 		return result, errs.Wrap(err)
@@ -310,12 +313,13 @@ func (m *Email) DeleteByID(
 	ctx context.Context,
 	id *uuid.UUID,
 ) error {
-	result := m.DB.
-		Delete(&database.Email{}, id)
-	if result.Error != nil {
-		return result.Error
-	}
-	return nil
+	// the tags an admin gave the email go with it
+	return m.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&database.Email{}, id).Error; err != nil {
+			return err
+		}
+		return deleteResourceTagsTx(tx, TagResourceEmail, id)
+	})
 }
 
 func ToEmail(row *database.Email) *model.Email {

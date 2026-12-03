@@ -43,7 +43,8 @@
 	} from '$lib/store/installedResources.js';
 	import SimpleCodeEditor from '$lib/components/editor/SimpleCodeEditor.svelte';
 	import { submitPreviewForm, PACKAGE_PREVIEW_ENDPOINT } from '$lib/utils/safePreview.js';
-	import { tagChipClass } from '$lib/utils/tagColor.js';
+	import { tagChipClass, tagChipStyle, tagColorOf } from '$lib/utils/tagColor.js';
+	import { tagColors as pickedTagColors, loadTagColors } from '$lib/store/tagColors.js';
 	import { fetchAllRows } from '$lib/utils/api-utils';
 
 	const rawApi = API.instance;
@@ -1368,6 +1369,8 @@
 			allPackages = res.data?.packages || [];
 			tagColors = res.data?.tagColors || {};
 			browseError = '';
+			// reading the packages stores their tags, so installed content shows them
+			refreshInstalledResources();
 		} else {
 			allPackages = [];
 			tagColors = {};
@@ -1847,6 +1850,7 @@
 	}
 
 	onMount(() => {
+		loadTagColors();
 		tableURLParams.onChange(recompute);
 		(async () => {
 			await loadRegistries();
@@ -2237,7 +2241,8 @@
 									{#if p.tags && p.tags.length}
 										<div class="mt-3 flex flex-wrap gap-1">
 											{#each p.tags as t}
-<Tag colors={tagChipClass(tagColors[t])}>{t}</Tag>
+												{@const color = tagColorOf($pickedTagColors, t, tagColors[t])}
+												<Tag colors={tagChipClass(color)} style={tagChipStyle(color)}>{t}</Tag>
 											{/each}
 										</div>
 									{/if}

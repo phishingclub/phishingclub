@@ -124,6 +124,7 @@ func newProgramServiceTest(t *testing.T, more ...testdb.Step) *programTest {
 			&database.CampaignRecipient{},
 			&database.CampaignEvent{},
 			&database.CampaignTemplate{},
+			&database.ResourceTag{},
 			&database.CampaignTemplateLanguage{},
 			&database.CampaignTemplatePool{},
 			&database.Recipient{},

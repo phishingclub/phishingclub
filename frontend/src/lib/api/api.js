@@ -1658,10 +1658,10 @@ export class API {
 		 * @param {string|null} companyID
 		 * @returns {Promise<ApiResponse>}
 		 */
-		getAll: async (options, companyID = null, usableOnly = false) => {
+		getAll: async (options, companyID = null, usableOnly = false, tag = '') => {
 			return await getJSON(
 				this.getPath(
-					`/campaign/template?${appendQuery(options)}${this.appendCompanyQuery(companyID)}&usableOnly=${usableOnly}`
+					`/campaign/template?${appendQuery(options)}${this.appendCompanyQuery(companyID)}&usableOnly=${usableOnly}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`
 				)
 			);
 		},
@@ -2339,9 +2339,11 @@ export class API {
 		 * @param {string|null} companyID
 		 * @returns {Promise<ApiResponse>}
 		 */
-		getOverviews: async (options, companyID = null) => {
+		getOverviews: async (options, companyID = null, tag = '') => {
 			return await getJSON(
-				this.getPath(`/page/overview?${appendQuery(options)}${this.appendCompanyQuery(companyID)}`)
+				this.getPath(
+					`/page/overview?${appendQuery(options)}${this.appendCompanyQuery(companyID)}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`
+				)
 			);
 		},
 
@@ -2495,9 +2497,11 @@ export class API {
 		 * @param {string|null} companyID
 		 * @returns {Promise<ApiResponse>}
 		 */
-		getOverviews: async (options, companyID = null) => {
+		getOverviews: async (options, companyID = null, tag = '') => {
 			return await getJSON(
-				this.getPath(`/email/overview?${appendQuery(options)}${this.appendCompanyQuery(companyID)}`)
+				this.getPath(
+					`/email/overview?${appendQuery(options)}${this.appendCompanyQuery(companyID)}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`
+				)
 			);
 		},
 
@@ -4655,6 +4659,38 @@ export class API {
 				formData.append('file', fileOrFormData);
 				return await postMultipart(this.getPath('/import'), formData);
 			}
+		}
+	};
+
+	// tags admins give campaign templates, emails and pages. type is page, email
+	// or campaigntemplate.
+	resourceTag = {
+		// get returns the tags of the given entity ids, by id
+		get: async (type, ids) => {
+			return await getJSON(
+				this.getPath(`/resource-tag/${type}?ids=${ids.map(encodeURIComponent).join(',')}`)
+			);
+		},
+		// names returns the tags in use on the type in the company context
+		names: async (type, companyID = null) => {
+			return await getJSON(
+				this.getPath(`/resource-tag/${type}/names?${this.companyQuery(companyID)}`)
+			);
+		},
+		// set replaces the tags of one entity
+		set: async (type, id, tags) => {
+			return await putJSON(this.getPath(`/resource-tag/${type}/${id}`), { tags });
+		}
+	};
+
+	// the colors admins picked for tags, by tag name
+	tagColor = {
+		get: async () => {
+			return await getJSON(this.getPath('/tag-color'));
+		},
+		// set stores the color of a tag, an empty color removes it
+		set: async (tag, color) => {
+			return await putJSON(this.getPath('/tag-color'), { tag, color });
 		}
 	};
 

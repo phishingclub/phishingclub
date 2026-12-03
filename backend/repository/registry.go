@@ -287,3 +287,81 @@ func (r *Registry) DeleteInstalledResourcesByPackage(ctx context.Context, instal
 		Where("installed_package_id = ?", installedPackageID).
 		Delete(&database.InstalledResource{}).Error
 }
+
+// GetRegistryPackageTags returns the stored package tags of one registry.
+func (r *Registry) GetRegistryPackageTags(
+	ctx context.Context, registryID *uuid.UUID,
+) ([]*database.RegistryPackageTag, error) {
+	var rows []*database.RegistryPackageTag
+	err := r.DB.WithContext(ctx).Where("registry_id = ?", registryID).Find(&rows).Error
+	return rows, err
+}
+
+// GetInstalledPackageTags returns the stored tags of the packages that are
+// installed, sorted by tag.
+func (r *Registry) GetInstalledPackageTags(ctx context.Context) ([]*database.RegistryPackageTag, error) {
+	var rows []*database.RegistryPackageTag
+	err := r.DB.WithContext(ctx).
+		Model(&database.RegistryPackageTag{}).
+		Joins(
+			packageTagJoinSQL,
+			clause.Table{Name: database.INSTALLED_PACKAGE_TABLE},
+			col(database.INSTALLED_PACKAGE_TABLE, "registry_id"),
+			col(database.REGISTRY_PACKAGE_TAG_TABLE, "registry_id"),
+			col(database.INSTALLED_PACKAGE_TABLE, "package_id"),
+			col(database.REGISTRY_PACKAGE_TAG_TABLE, "package_id"),
+		).
+		Order(clause.OrderByColumn{Column: col(database.REGISTRY_PACKAGE_TAG_TABLE, "tag")}).
+		Find(&rows).Error
+	return rows, err
+}
+
+// ReplaceRegistryPackageTags swaps the stored package tags of one registry for
+// rows, in one transaction.
+func (r *Registry) ReplaceRegistryPackageTags(
+	ctx context.Context, registryID *uuid.UUID, rows []*database.RegistryPackageTag,
+) error {
+	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("registry_id = ?", registryID).Delete(&database.RegistryPackageTag{}).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			id := uuid.New()
+			row.ID = &id
+			row.CreatedAt = now()
+			row.RegistryID = registryID
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(rows, 100).Error
+	})
+}
+
+// packageTagJoinSQL joins the installed packages and the tags of their package
+const packageTagJoinSQL = "JOIN ? ON ? = ? AND ? = ?"
+
+// packageTagged selects the ids of the entities of one resource type that were
+// installed from a Bait Box package with the tag.
+func packageTagged(db *gorm.DB, resourceType, tag string) *gorm.DB {
+	tagged := db.Session(&gorm.Session{NewDB: true}).
+		Model(&database.InstalledPackage{}).
+		Select("?", col(database.INSTALLED_PACKAGE_TABLE, "id")).
+		Joins(
+			packageTagJoinSQL,
+			clause.Table{Name: database.REGISTRY_PACKAGE_TAG_TABLE},
+			col(database.REGISTRY_PACKAGE_TAG_TABLE, "registry_id"),
+			col(database.INSTALLED_PACKAGE_TABLE, "registry_id"),
+			col(database.REGISTRY_PACKAGE_TAG_TABLE, "package_id"),
+			col(database.INSTALLED_PACKAGE_TABLE, "package_id"),
+		).
+		Where(clause.Eq{Column: col(database.REGISTRY_PACKAGE_TAG_TABLE, "tag"), Value: tag})
+	return db.Session(&gorm.Session{NewDB: true}).
+		Model(&database.InstalledResource{}).
+		Select("?", col(database.INSTALLED_RESOURCE_TABLE, "resource_id")).
+		Where(clause.Eq{Column: col(database.INSTALLED_RESOURCE_TABLE, "resource_type"), Value: resourceType}).
+		Where(clause.Expr{
+			SQL:  "? IN (?)",
+			Vars: []any{col(database.INSTALLED_RESOURCE_TABLE, "installed_package_id"), tagged},
+		})
+}

@@ -38,6 +38,7 @@ type Services struct {
 	APISender           *service.APISender
 	AllowDeny           *service.AllowDeny
 	Webhook             *service.Webhook
+	ResourceTag         *service.ResourceTag
 	Identifier          *service.Identifier
 	Version             *service.Version
 	SSO                 *service.SSO
@@ -359,6 +360,10 @@ func NewServices(
 		AssetRepository:     repositories.Asset,
 		CompanyRepository:   repositories.Company,
 	}
+	resourceTag := &service.ResourceTag{
+		Common:                common,
+		ResourceTagRepository: repositories.ResourceTag,
+	}
 	identifier := &service.Identifier{
 		Common:               common,
 		IdentifierRepository: repositories.Identifier,
@@ -520,6 +525,7 @@ func NewServices(
 
 	return &Services{
 		ContentRegistry:     contentRegistry,
+		ResourceTag:         resourceTag,
 		CompanyScimConfig:   companyScimConfig,
 		CompanyReportConfig: companyReportConfig,
 		CampaignDefaults:    campaignDefaults,

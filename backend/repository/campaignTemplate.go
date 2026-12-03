@@ -314,6 +314,7 @@ func (r *CampaignTemplate) GetAll(
 	}
 	db = r.load(options, db)
 	db = withCompanyIncludingNullContext(db, companyID, database.CAMPAIGN_TEMPLATE_TABLE)
+	db = withTag(db, database.CAMPAIGN_TEMPLATE_TABLE, TagResourceCampaignTemplate, options.QueryArgs)
 	db, err := useQuery(db, database.CAMPAIGN_TEMPLATE_TABLE, options.QueryArgs, allowdCampaignTemplatesColumns...)
 	if err != nil {
 		return result, errs.Wrap(err)
@@ -390,6 +391,7 @@ func (r *CampaignTemplate) GetAllByCompanyID(
 	}
 	db = r.load(options, db)
 	db = whereCompany(db, database.CAMPAIGN_TEMPLATE_TABLE, companyID)
+	db = withTag(db, database.CAMPAIGN_TEMPLATE_TABLE, TagResourceCampaignTemplate, options.QueryArgs)
 	db, err := useQuery(
 		db,
 		database.CAMPAIGN_TEMPLATE_TABLE,
@@ -975,9 +977,14 @@ func (r *CampaignTemplate) DeleteByID(
 		if err := deleteTemplateLanguagesTx(tx, id); err != nil {
 			return err
 		}
-		return tx.
+		err := tx.
 			Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: id.String()}).
 			Delete(&database.CampaignTemplate{}).Error
+		if err != nil {
+			return err
+		}
+		// the tags an admin gave the template go with it
+		return deleteResourceTagsTx(tx, TagResourceCampaignTemplate, id)
 	})
 }
 

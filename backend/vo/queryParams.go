@@ -11,6 +11,8 @@ type QueryArgs struct {
 	OrderBy string
 	Desc    bool // z to a. 9 to 0
 	Search  string
+	// Tag keeps only the rows with this tag, in the lists that support it.
+	Tag string
 }
 
 func QueryFromRequest(gin *gin.Context) (*QueryArgs, error) {
@@ -33,6 +35,7 @@ func QueryFromRequest(gin *gin.Context) (*QueryArgs, error) {
 		OrderBy: sortBy,
 		Desc:    desc,
 		Search:  search,
+		Tag:     gin.DefaultQuery("tag", ""),
 	}, nil
 }
 

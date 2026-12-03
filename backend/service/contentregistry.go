@@ -195,6 +195,8 @@ func resolutionFor(resolutions map[string]string, resourceType, sourceName strin
 // ContentRegistry is the consumer side of the content registry (baitbox).
 type ContentRegistry struct {
 	Common
+	// tagSyncMu lets one request at a time store the package tags of a Bait Box
+	tagSyncMu                   sync.Mutex
 	RegistryRepository          *repository.Registry
 	Page                        *Page
 	Email                       *Email
@@ -884,6 +886,8 @@ type InstalledResourceView struct {
 	PackageID    string `json:"packageId"`
 	RegistryID   string `json:"registryId"`
 	SourceName   string `json:"sourceName"`
+	// Tags are the tags of the package in its Bait Box
+	Tags []PackageTagView `json:"tags"`
 }
 
 // ListInstalledResources lets the UI mark a resource as package managed wherever
@@ -907,6 +911,10 @@ func (s *ContentRegistry) ListInstalledResources(
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
+	tags, err := s.installedPackageTags(ctx)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
 	out := make([]InstalledResourceView, 0, len(resources))
 	for _, r := range resources {
 		if r.ResourceID == nil || r.InstalledPackageID == nil {
@@ -919,6 +927,7 @@ func (s *ContentRegistry) ListInstalledResources(
 			PackageID:    meta.packageID,
 			RegistryID:   meta.registryID,
 			SourceName:   r.SourceName,
+			Tags:         append([]PackageTagView{}, tags[meta.registryID+"/"+meta.packageID]...),
 		})
 	}
 	return out, nil

@@ -36,7 +36,8 @@ const fetchInstalledResources = async () => {
 				next[keyOf(r.resourceType, r.resourceId)] = {
 					packageId: r.packageId,
 					registryId: r.registryId,
-					sourceName: r.sourceName
+					sourceName: r.sourceName,
+					tags: Array.isArray(r.tags) ? r.tags : []
 				};
 			}
 			installedResources.set(next);
@@ -100,4 +101,20 @@ export const installedInfo = (map, resourceType, resourceId) => {
 		return null;
 	}
 	return map[keyOf(resourceType, resourceId)] || null;
+};
+
+// tagOptionsFor returns the package tags the installed resources of one type
+// carry, as options of a list filter.
+export const tagOptionsFor = (map, resourceType) => {
+	const names = new Set();
+	const prefix = `${resourceType}:`;
+	for (const [key, info] of Object.entries(map || {})) {
+		if (!key.startsWith(prefix)) {
+			continue;
+		}
+		for (const tag of info.tags || []) {
+			names.add(tag.name);
+		}
+	}
+	return [...names].map((name) => ({ value: name, label: name }));
 };

@@ -21,6 +21,21 @@
 	import CheckboxField from '$lib/components/CheckboxField.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import InstalledResourceBadge from '$lib/components/InstalledResourceBadge.svelte';
+	import TableFilterSelect from '$lib/components/table/TableFilterSelect.svelte';
+	import TagField from '$lib/components/TagField.svelte';
+	import {
+		installedResources,
+		loadInstalledResources,
+		tagOptionsFor
+	} from '$lib/store/installedResources.js';
+	import {
+		loadOwnTags,
+		newFormTagLoader,
+		mergeTagOptions,
+		readTagFilter,
+		saveOwnTags,
+		writeTagFilter
+	} from '$lib/utils/tagFilter.js';
 	import FormGrid from '$lib/components/FormGrid.svelte';
 	import TableCellCheck from '$lib/components/table/TableCellCheck.svelte';
 	import Table from '$lib/components/table/Table.svelte';
@@ -102,6 +117,58 @@
 		return { success: true };
 	};
 	const tableURLParams = newTableURLParams();
+
+	// the tag filter keeps the rows that carry the tag
+	let tagFilter = readTagFilter();
+	// the tags come with the installed resources, loaded here so the filter
+	// shows on an empty list too
+	loadInstalledResources();
+	// the tags admins gave the rows, by row id, and the ones in use on the list
+	let ownTags = {};
+	let ownTagNames = [];
+	let ownTagSeq = 0;
+	const refreshOwnTags = async (rows) => {
+		const seq = ++ownTagSeq;
+		const res = await loadOwnTags('email', rows, contextCompanyID);
+		// a newer list may have loaded meanwhile
+		if (seq !== ownTagSeq) return;
+		ownTags = res.tags;
+		ownTagNames = res.names;
+	};
+	$: refreshOwnTags(emails);
+	$: tagOptions = mergeTagOptions(
+		tagOptionsFor($installedResources, 'email'),
+		ownTagNames,
+		tagFilter
+	);
+	// the tags in the form of the entity being created or edited
+	let formTags = [];
+	// false while the tags of the edited entity are not read, they are then
+	// neither edited nor saved
+	let formTagsReady = true;
+	const formTagLoader = newFormTagLoader('email');
+	const resetFormTags = () => {
+		formTagLoader.reset();
+		formTags = [];
+		formTagsReady = true;
+	};
+	const loadFormTags = async (id) => {
+		resetFormTags();
+		if (!id) return;
+		formTagsReady = false;
+		const tags = await formTagLoader.load(id);
+		if (tags === null) return;
+		formTags = tags;
+		formTagsReady = true;
+	};
+	const onTagFilterChange = async () => {
+		await writeTagFilter(tagFilter);
+		if (tableURLParams.currentPage !== 1) {
+			tableURLParams.currentPage = 1;
+		} else {
+			refreshEmails();
+		}
+	};
 	let isModalVisible = false;
 	let isSendTestModalVisible = false;
 	let isTableLoading = false;
@@ -121,7 +188,10 @@
 			contextCompanyID = context.companyID;
 		}
 		refreshEmails();
-		tableURLParams.onChange(refreshEmails);
+		tableURLParams.onChange(() => {
+			tagFilter = readTagFilter();
+			refreshEmails();
+		});
 
 		(async () => {
 			const editID = $page.url.searchParams.get('edit');
@@ -159,7 +229,7 @@
 
 	const getEmails = async () => {
 		try {
-			const res = await api.email.getOverviews(tableURLParams, contextCompanyID);
+			const res = await api.email.getOverviews(tableURLParams, contextCompanyID, tagFilter);
 			if (!res.success) {
 				throw res.error;
 			}
@@ -201,6 +271,8 @@
 				modalError = res.error;
 				return;
 			}
+			// the entity exists now, a failed tag save is told on its own
+			await saveOwnTags('email', res.data?.id, formTags);
 			closeModal();
 			addToast('Email created', 'Success');
 			refreshEmails();
@@ -226,6 +298,10 @@
 				return;
 			}
 			modalError = '';
+			// a failed tag save keeps the form open with the tags in it
+			if (formTagsReady && !(await saveOwnTags('email', formValues.id, formTags))) {
+				return;
+			}
 			addToast(saveOnly ? 'Email saved' : 'Email updated', 'Success');
 			if (!saveOnly) {
 				closeModal();
@@ -276,12 +352,14 @@
 
 	const openCreateModal = async () => {
 		modalMode = 'create';
+		resetFormTags();
 		await refreshDomains();
 		isModalVisible = true;
 	};
 
 	const closeModal = () => {
 		modalError = '';
+		resetFormTags();
 		formValues = {
 			id: null,
 			name: null,
@@ -335,6 +413,7 @@
 
 	const assignEmail = (email) => {
 		formValues.id = email.id;
+		loadFormTags(email.id);
 		formValues.name = email.name;
 		formValues.content = email.content;
 		formValues.mailEnvelopeFrom = email.mailEnvelopeFrom;
@@ -476,6 +555,16 @@
 		pagination={tableURLParams}
 		isGhost={isTableLoading}
 	>
+		<svelte:fragment slot="toolbar">
+			{#if tagOptions.length}
+				<TableFilterSelect
+					label="Tag"
+					options={tagOptions}
+					bind:value={tagFilter}
+					on:change={onTagFilterChange}
+				/>
+			{/if}
+		</svelte:fragment>
 		{#each emails as email}
 			<TableRow>
 				{#if showMultiSelect}
@@ -496,6 +585,12 @@
 					>
 						{email.name}
 					</button>
+					<InstalledResourceBadge
+						resourceType="email"
+						resourceId={email.id}
+						variant="tags"
+						ownTags={ownTags[email.id]}
+					/>
 				</TableCell>
 				<TableCell value={email.mailHeaderFrom} />
 				<TableCell value={email.mailHeaderSubject} />
@@ -545,6 +640,15 @@
 					>
 						Name
 					</TextField>
+					<div>
+						<TagField
+							bind:value={formTags}
+							options={tagOptions.map((o) => o.value)}
+							resourceType="email"
+							resourceId={modalMode === 'update' ? formValues.id : null}
+							disabled={!formTagsReady}
+						/>
+					</div>
 					<TextField
 						required
 						minLength={1}

@@ -303,6 +303,12 @@ const (
 	ROUTE_V1_WEBHOOK_ID      = "/api/v1/webhook/:id"
 	ROUTE_V1_WEBHOOK_ID_TEST = "/api/v1/webhook/:id/test"
 
+	// tags admins give campaign templates, emails and pages
+	ROUTE_V1_RESOURCE_TAG       = "/api/v1/resource-tag/:type"
+	ROUTE_V1_RESOURCE_TAG_NAMES = "/api/v1/resource-tag/:type/names"
+	ROUTE_V1_RESOURCE_TAG_ID    = "/api/v1/resource-tag/:type/:id"
+	ROUTE_V1_TAG_COLOR          = "/api/v1/tag-color"
+
 	ROUTE_V1_SCRIPT      = "/api/v1/script"
 	ROUTE_V1_SCRIPT_ID   = "/api/v1/script/:id"
 	ROUTE_V1_SCRIPT_TEST = "/api/v1/script/test"
@@ -786,6 +792,12 @@ func setupRoutes(
 		PATCH(ROUTE_V1_WEBHOOK_ID, middleware.SessionHandler, controllers.Webhook.UpdateByID).
 		DELETE(ROUTE_V1_WEBHOOK_ID, middleware.SessionHandler, controllers.Webhook.DeleteByID).
 		POST(ROUTE_V1_WEBHOOK_ID_TEST, middleware.SessionHandler, controllers.Webhook.SendTest).
+		// resource tags
+		GET(ROUTE_V1_RESOURCE_TAG, middleware.SessionHandler, controllers.ResourceTag.Get).
+		GET(ROUTE_V1_RESOURCE_TAG_NAMES, middleware.SessionHandler, controllers.ResourceTag.Names).
+		PUT(ROUTE_V1_RESOURCE_TAG_ID, middleware.SessionHandler, controllers.ResourceTag.Set).
+		GET(ROUTE_V1_TAG_COLOR, middleware.SessionHandler, controllers.ResourceTag.Colors).
+		PUT(ROUTE_V1_TAG_COLOR, middleware.SessionHandler, controllers.ResourceTag.SetColor).
 		// scripts
 		GET(ROUTE_V1_SCRIPT, middleware.SessionHandler, controllers.Script.GetAll).
 		GET(ROUTE_V1_SCRIPT_ID, middleware.SessionHandler, controllers.Script.GetByID).

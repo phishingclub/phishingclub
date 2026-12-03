@@ -843,6 +843,7 @@ func newForeignKeyRegFixture(t *testing.T) *regFixture {
 	if err := db.AutoMigrate(
 		&database.Page{},
 		&database.Email{},
+		&database.ResourceTag{},
 		&database.Domain{},
 		&database.Identifier{},
 		&database.OAuthProvider{},

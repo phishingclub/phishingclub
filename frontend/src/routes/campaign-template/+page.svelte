@@ -19,6 +19,21 @@
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import InstalledResourceBadge from '$lib/components/InstalledResourceBadge.svelte';
+	import TableFilterSelect from '$lib/components/table/TableFilterSelect.svelte';
+	import TagField from '$lib/components/TagField.svelte';
+	import {
+		installedResources,
+		loadInstalledResources,
+		tagOptionsFor
+	} from '$lib/store/installedResources.js';
+	import {
+		loadOwnTags,
+		newFormTagLoader,
+		mergeTagOptions,
+		readTagFilter,
+		saveOwnTags,
+		writeTagFilter
+	} from '$lib/utils/tagFilter.js';
 	import ProxySvgIcon from '$lib/components/ProxySvgIcon.svelte';
 	import PageFlow from '$lib/components/PageFlow.svelte';
 	import FormGrid from '$lib/components/FormGrid.svelte';
@@ -490,6 +505,58 @@
 			.join(', ');
 	const capitalizeFirst = (text) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 	const tableURLParams = newTableURLParams();
+
+	// the tag filter keeps the rows that carry the tag
+	let tagFilter = readTagFilter();
+	// the tags come with the installed resources, loaded here so the filter
+	// shows on an empty list too
+	loadInstalledResources();
+	// the tags admins gave the rows, by row id, and the ones in use on the list
+	let ownTags = {};
+	let ownTagNames = [];
+	let ownTagSeq = 0;
+	const refreshOwnTags = async (rows) => {
+		const seq = ++ownTagSeq;
+		const res = await loadOwnTags('campaigntemplate', rows, contextCompanyID);
+		// a newer list may have loaded meanwhile
+		if (seq !== ownTagSeq) return;
+		ownTags = res.tags;
+		ownTagNames = res.names;
+	};
+	$: refreshOwnTags(templates);
+	$: tagOptions = mergeTagOptions(
+		tagOptionsFor($installedResources, 'campaigntemplate'),
+		ownTagNames,
+		tagFilter
+	);
+	// the tags in the form of the entity being created or edited
+	let formTags = [];
+	// false while the tags of the edited entity are not read, they are then
+	// neither edited nor saved
+	let formTagsReady = true;
+	const formTagLoader = newFormTagLoader('campaigntemplate');
+	const resetFormTags = () => {
+		formTagLoader.reset();
+		formTags = [];
+		formTagsReady = true;
+	};
+	const loadFormTags = async (id) => {
+		resetFormTags();
+		if (!id) return;
+		formTagsReady = false;
+		const tags = await formTagLoader.load(id);
+		if (tags === null) return;
+		formTags = tags;
+		formTagsReady = true;
+	};
+	const onTagFilterChange = async () => {
+		await writeTagFilter(tagFilter);
+		if (tableURLParams.currentPage !== 1) {
+			tableURLParams.currentPage = 1;
+		} else {
+			refreshCampaignTemplates();
+		}
+	};
 	let isModalVisible = false;
 	let isSubmitting = false;
 	let isTableLoading = false;
@@ -533,7 +600,10 @@
 				refreshIdentifiers(),
 				getCampaignTemplates()
 			]);
-			tableURLParams.onChange(refreshCampaignTemplates);
+			tableURLParams.onChange(() => {
+				tagFilter = readTagFilter();
+				refreshCampaignTemplates();
+			});
 			const editID = $page.url.searchParams.get('edit');
 			if (editID) {
 				await openUpdateModal(editID);
@@ -644,7 +714,12 @@
 
 	const getTemplates = async () => {
 		try {
-			const res = await api.campaignTemplate.getAll(tableURLParams, contextCompanyID);
+			const res = await api.campaignTemplate.getAll(
+				tableURLParams,
+				contextCompanyID,
+				false,
+				tagFilter
+			);
 			if (!res.success) {
 				throw res.error;
 			}
@@ -698,6 +773,8 @@
 				modalError = res.error;
 				return;
 			}
+			// the entity exists now, a failed tag save is told on its own
+			await saveOwnTags('campaigntemplate', res.data?.id, formTags);
 			addToast('Campaign template created', 'Success');
 			closeModal();
 			refreshCampaignTemplates();
@@ -744,6 +821,10 @@
 				modalError = res.error;
 				return;
 			}
+			// a failed tag save keeps the form open with the tags in it
+			if (formTagsReady && !(await saveOwnTags('campaigntemplate', formValues.id, formTags))) {
+				return;
+			}
 			addToast('Campaign template updated', 'Success');
 			closeModal();
 			refreshCampaignTemplates();
@@ -777,11 +858,13 @@
 
 	const openCreateModal = () => {
 		modalMode = 'create';
+		resetFormTags();
 		isModalVisible = true;
 	};
 
 	const closeModal = () => {
 		isModalVisible = false;
+		resetFormTags();
 		formValues = {
 			id: null,
 			templateType: 'Email',
@@ -891,6 +974,7 @@
 
 	const assignTemplate = (template) => {
 		formValues.id = template.id;
+		loadFormTags(template.id);
 		formValues.name = template.name;
 		formValues.smtpConfiguration = smtpConfigurationMap.byKey(template.smtpConfigurationID);
 		formValues.apiSender = apiSenderMap.byKey(template.apiSenderID);
@@ -1023,6 +1107,16 @@
 		pagination={tableURLParams}
 		isGhost={isTableLoading}
 	>
+		<svelte:fragment slot="toolbar">
+			{#if tagOptions.length}
+				<TableFilterSelect
+					label="Tag"
+					options={tagOptions}
+					bind:value={tagFilter}
+					on:change={onTagFilterChange}
+				/>
+			{/if}
+		</svelte:fragment>
 		{#each templates as template}
 			<TableRow>
 				{#if showMultiSelect}
@@ -1046,6 +1140,12 @@
 							{/if}
 						</span>
 					</button>
+					<InstalledResourceBadge
+						resourceType="campaigntemplate"
+						resourceId={template.id}
+						variant="tags"
+						ownTags={ownTags[template.id]}
+					/>
 				</TableCell>
 				<TableCell>
 					{#if template.domainID}
@@ -1273,6 +1373,16 @@
 								bind:value={formValues.domain}
 								options={domainMap.values()}>Domain</TextFieldSelect
 							>
+						</div>
+						<div class="md:col-span-2">
+							<TagField
+								narrow
+								bind:value={formTags}
+								options={tagOptions.map((o) => o.value)}
+								resourceType="campaigntemplate"
+								resourceId={modalMode === 'update' ? formValues.id : null}
+								disabled={!formTagsReady}
+							/>
 						</div>
 					</div>
 					<CheckboxField

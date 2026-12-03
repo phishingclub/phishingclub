@@ -72,6 +72,7 @@ func (pa *Page) GetAll(
 	var dbPages []database.Page
 	db := pa.load(options, pa.DB)
 	db = withCompanyIncludingNullContext(db, companyID, database.PAGE_TABLE)
+	db = withTag(db, database.PAGE_TABLE, TagResourcePage, options.QueryArgs)
 	db, err := useQuery(db, database.PAGE_TABLE, options.QueryArgs, pageAllowedColumns...)
 	if err != nil {
 		return result, errs.Wrap(err)
@@ -109,6 +110,7 @@ func (pa *Page) GetAllByCompanyID(
 	var dbPages []database.Page
 	db := pa.load(options, pa.DB)
 	db = whereCompany(db, database.PAGE_TABLE, companyID)
+	db = withTag(db, database.PAGE_TABLE, TagResourcePage, options.QueryArgs)
 	db, err := useQuery(db, database.PAGE_TABLE, options.QueryArgs, pageAllowedColumns...)
 	if err != nil {
 		return result, errs.Wrap(err)
@@ -219,12 +221,13 @@ func (l *Page) DeleteByID(
 	ctx context.Context,
 	id *uuid.UUID,
 ) error {
-	result := l.DB.Delete(&database.Page{}, id)
-
-	if result.Error != nil {
-		return result.Error
-	}
-	return nil
+	// the tags an admin gave the page go with it
+	return l.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&database.Page{}, id).Error; err != nil {
+			return err
+		}
+		return deleteResourceTagsTx(tx, TagResourcePage, id)
+	})
 }
 
 func ToPage(row *database.Page) (*model.Page, error) {

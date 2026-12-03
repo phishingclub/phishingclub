@@ -54,6 +54,7 @@ func newExportFixture(t *testing.T) *exportFixture {
 		&database.RecipientGroup{},
 		&database.RecipientGroupRecipient{},
 		&database.CampaignTemplate{},
+		&database.ResourceTag{},
 		&database.CampaignTemplateLanguage{},
 		&database.Campaign{},
 		&database.CampaignLanguageRoute{},

@@ -56,6 +56,7 @@ func newPageFixture(t *testing.T) *pageFixture {
 		&database.Page{},
 		&database.Email{},
 		&database.CampaignTemplate{},
+		&database.ResourceTag{},
 		&database.CampaignTemplateLanguage{},
 		&database.Campaign{},
 		&database.CampaignLanguageRoute{},

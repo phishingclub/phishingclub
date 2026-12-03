@@ -41,6 +41,7 @@ func newPoolFixture(t *testing.T, more ...testdb.Step) *poolFixture {
 			&database.Domain{},
 			&database.Identifier{},
 			&database.CampaignTemplate{},
+			&database.ResourceTag{},
 			&database.CampaignTemplateLanguage{},
 			&database.Campaign{},
 			&database.CampaignLanguageRoute{},
