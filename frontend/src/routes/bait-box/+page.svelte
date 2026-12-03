@@ -1,5 +1,5 @@
 <script>
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, tick } from 'svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { API } from '$lib/api/api.js';
 	import { newTableURLParams } from '$lib/service/tableURLParams.js';
@@ -1158,17 +1158,47 @@
 	// index into detailPreviews being shown, or -1 when the overlay is closed.
 	let zoomIndex = -1;
 	$: zoomOpen = zoomIndex >= 0 && zoomIndex < detailPreviews.length;
+	// zoomFull shows the screenshot at its real pixel size inside a scroll box,
+	// instead of shrunk to fit the window. zoomCanGrow is false when the
+	// screenshot already shows at its real size, so there is nothing to enlarge.
+	let zoomFull = false;
+	let zoomCanGrow = false;
+	let zoomBox = null;
 	function openZoom(i) {
 		zoomIndex = i;
+		zoomFull = false;
 	}
 	function closeZoom() {
 		zoomIndex = -1;
+		zoomFull = false;
+	}
+	function onZoomImageLoad(e) {
+		const img = e.currentTarget;
+		if (!zoomFull) zoomCanGrow = img.naturalWidth > img.clientWidth + 1;
+	}
+	// a click on the screenshot switches between fitted and real size. going to
+	// real size scrolls so the clicked spot stays in view.
+	async function toggleZoomFull(e) {
+		if (zoomFull) {
+			zoomFull = false;
+			return;
+		}
+		if (!zoomCanGrow) return;
+		const rect = e.currentTarget.getBoundingClientRect();
+		const fx = rect.width ? (e.clientX - rect.left) / rect.width : 0;
+		const fy = rect.height ? (e.clientY - rect.top) / rect.height : 0;
+		zoomFull = true;
+		await tick();
+		if (!zoomBox) return;
+		zoomBox.scrollLeft = fx * zoomBox.scrollWidth - zoomBox.clientWidth / 2;
+		zoomBox.scrollTop = fy * zoomBox.scrollHeight - zoomBox.clientHeight / 2;
 	}
 	// step to the previous or next screenshot, wrapping around, so the overlay can be
 	// paged without closing it. a no op when there is only one image.
 	function zoomStep(delta) {
 		const n = detailPreviews.length;
 		if (n < 2 || zoomIndex < 0) return;
+		zoomFull = false;
 		zoomIndex = (zoomIndex + delta + n) % n;
 	}
 
@@ -2818,13 +2848,28 @@
 			on:click={closeZoom}
 			class="fixed inset-0 z-[60] flex items-center justify-center bg-overlay/80 p-10"
 		>
-			<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-			<img
-				src={detailPreviews[zoomIndex]}
-				alt=""
-				on:click|stopPropagation
-				class="max-h-[90vh] max-w-[90vw] rounded-md border-2 border-highlight-blue object-contain shadow-theme-lg"
-			/>
+			<!-- a click on the screenshot shows it at real size in this scroll box, a
+			second click fits it to the window again -->
+			<div
+				bind:this={zoomBox}
+				class="max-h-[90vh] max-w-[90vw] rounded-md border-2 border-highlight-blue shadow-theme-lg {zoomFull
+					? 'overflow-auto'
+					: 'overflow-hidden'}"
+			>
+				<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+				<img
+					src={detailPreviews[zoomIndex]}
+					alt=""
+					on:load={onZoomImageLoad}
+					on:click|stopPropagation={toggleZoomFull}
+					class="block {zoomFull
+						? 'max-w-none cursor-zoom-out'
+						: 'max-h-[calc(90vh-4px)] max-w-[calc(90vw-4px)] object-contain'} {!zoomFull &&
+					zoomCanGrow
+						? 'cursor-zoom-in'
+						: ''}"
+				/>
+			</div>
 			{#if detailPreviews.length > 1}
 				<button
 					type="button"
