@@ -4691,6 +4691,12 @@ export class API {
 			const q = `namespace=${encodeURIComponent(namespace)}&name=${encodeURIComponent(name)}`;
 			return await getJSON(this.getPath(`/registry/${id}/package?${q}`));
 		},
+		// installPlan lists what installing every package would install and ask
+		// for. namespace limits it to one namespace. it changes nothing.
+		installPlan: async (id, namespace) => {
+			const q = `namespace=${encodeURIComponent(namespace || '')}`;
+			return await getJSON(this.getPath(`/registry/${id}/install-plan?${q}`));
+		},
 		// overwriteReportTemplates lists the report template kinds the user agreed
 		// the package may overwrite.
 		install: async (registryId, namespace, name, variables, overwriteReportTemplates) => {

@@ -139,6 +139,7 @@ const (
 	ROUTE_V1_REGISTRY_PACKAGE     = "/api/v1/registry/:id/package"
 	ROUTE_V1_REGISTRY_PREVIEW     = "/api/v1/registry/:id/preview"
 	ROUTE_V1_REGISTRY_INSTALL     = "/api/v1/registry/install"
+	ROUTE_V1_REGISTRY_PLAN        = "/api/v1/registry/:id/install-plan"
 	ROUTE_V1_REGISTRY_STATUS      = "/api/v1/registry/:id/status"
 	ROUTE_V1_INSTALLED            = "/api/v1/installed"
 	ROUTE_V1_INSTALLED_RESOURCES  = "/api/v1/installed/resources"
@@ -573,6 +574,7 @@ func setupRoutes(
 		POST(ROUTE_V1_REGISTRY_INSTALL, middleware.ExtendedTimeout(10*time.Minute), middleware.SessionHandler, controllers.ContentRegistry.Install).
 		GET(ROUTE_V1_REGISTRY_PACKAGES, middleware.SessionHandler, controllers.ContentRegistry.Browse).
 		GET(ROUTE_V1_REGISTRY_PACKAGE, middleware.SessionHandler, controllers.ContentRegistry.Inspect).
+		GET(ROUTE_V1_REGISTRY_PLAN, middleware.ExtendedTimeout(5*time.Minute), middleware.SessionHandler, controllers.ContentRegistry.InstallPlan).
 		GET(ROUTE_V1_REGISTRY_PREVIEW, middleware.SessionHandler, controllers.ContentRegistry.PreviewImage).
 		GET(ROUTE_V1_REGISTRY_STATUS, middleware.SessionHandler, controllers.ContentRegistry.RegistryStatus).
 		PATCH(ROUTE_V1_REGISTRY_ID, middleware.SessionHandler, controllers.ContentRegistry.UpdateRegistry).

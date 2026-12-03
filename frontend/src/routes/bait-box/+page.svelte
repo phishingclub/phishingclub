@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { API } from '$lib/api/api.js';
 	import { newTableURLParams } from '$lib/service/tableURLParams.js';
@@ -9,6 +9,7 @@
 	import Headline from '$lib/components/Headline.svelte';
 	import Tag from '$lib/components/Tag.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
+	import Note from '$lib/components/Note.svelte';
 	import Button from '$lib/components/Button.svelte';
 	import BigButton from '$lib/components/BigButton.svelte';
 	import Search from '$lib/components/Search.svelte';
@@ -481,6 +482,326 @@
 		if (!targets.length) addToast('No packages to update', 'Info');
 		return { success: true };
 	}
+
+	// install all: install every package of the selected Bait Box, or of one of its
+	// namespaces, that is not installed yet. the server works out the order and what
+	// each install asks for. the values are collected once, then the packages are
+	// installed one by one with no prompts and the outcome of each is listed.
+	let installAllVisible = false;
+	// plan (reading the plan), review (values and summary), run, done.
+	let iaPhase = 'plan';
+	// the namespace to install, or '' for every namespace.
+	let iaScope = '';
+	let iaPlan = null;
+	let iaError = '';
+	// one field per variable name and kind, shared by every package that reads it.
+	let iaFields = [];
+	// field id to the value typed or picked.
+	let iaValues = {};
+	let iaFormError = '';
+	let iaForm = null;
+	// the outcome of each package: {id, state: installed | skipped | failed, note}.
+	let iaResults = [];
+	// install calls started in this run, and packages installed by it.
+	let iaCallCount = 0;
+	let iaInstalledCount = 0;
+	let iaCurrent = '';
+	let iaStop = false;
+	// packages a stopped run never got to.
+	let iaNotStarted = 0;
+	// which result lists show every row instead of the first few.
+	let iaShowAll = {};
+	// counts plan loads, so the answer to an older one is dropped.
+	let iaPlanSeq = 0;
+	const IA_ALL_NAMESPACES = 'All namespaces';
+	// how many rows a list in the install all modal shows before "and N more".
+	const IA_LIST_SHOWN = 8;
+	// how many installs the install order lists.
+	const IA_ORDER_SHOWN = 20;
+	$: iaNamespaces = [...new Set(allPackages.map((p) => p.namespace).filter(Boolean))].sort();
+	$: iaScopeOptions =
+		iaNamespaces.length > 1 ? [IA_ALL_NAMESPACES, ...iaNamespaces] : [...iaNamespaces];
+	$: iaScopeLabel = iaScope || selectedRegistryName || 'this Bait Box';
+	// packages of the selected Bait Box that are not installed, for the toolbar button.
+	$: registryAvailableCount = allPackages.filter(
+		(p) => !installedByKey[`${selectedRegistryId}/${packageId(p)}`]
+	).length;
+	// what the plan installs when every install works: the packages installed on
+	// their own (run), the ones another package brings along (covered, id to the
+	// package that brings it) and the ones left out up front (blocked).
+	$: iaSim = iaSimulate(iaPlan);
+	$: iaRequiredFields = iaFields.filter((f) => f.required);
+	$: iaOptionalFields = iaFields.filter((f) => !f.required);
+
+	function iaSimulate(plan) {
+		const run = [];
+		const blocked = [];
+		const covered = new Map();
+		const done = new Set();
+		for (const p of plan?.packages || []) {
+			if (done.has(p.id)) continue;
+			if (p.blocked) {
+				blocked.push(p);
+				continue;
+			}
+			run.push(p);
+			done.add(p.id);
+			for (const d of p.installs || []) {
+				if (!done.has(d)) {
+					done.add(d);
+					covered.set(d, p.id);
+				}
+			}
+		}
+		return { run, blocked, covered, total: done.size, kits: run.filter((p) => p.installs?.length) };
+	}
+	// the field a variable is filled through. variables of the same name and kind
+	// share one field, so a value is typed once for every package that reads it. a
+	// bundle that keeps a value per package gets a field per package (scope).
+	function iaFieldId(v) {
+		const kind = v.pick
+			? `pick:${v.pick}`
+			: v.type === 'enum'
+				? `enum:${(v.options || []).join('\u001f')}`
+				: 'text';
+		return `${v.scope || ''}|${v.name}|${kind}`;
+	}
+	// build the fields from the variables of the packages the plan installs. a
+	// variable of a package an earlier install already brought is not read again.
+	function iaBuildFields(plan) {
+		const byId = new Map();
+		const done = new Set();
+		for (const p of iaSimulate(plan).run) {
+			for (const v of p.variables || []) {
+				if (done.has(v.packageId)) continue;
+				const id = iaFieldId(v);
+				let f = byId.get(id);
+				if (!f) {
+					f = {
+						id,
+						name: v.name,
+						type: v.type,
+						pick: v.pick || '',
+						options: v.options || [],
+						description: v.description || '',
+						scope: v.scope || '',
+						required: false,
+						defaults: new Set(),
+						noDefault: false,
+						usedBy: new Set()
+					};
+					byId.set(id, f);
+				}
+				if (!f.description && v.description) f.description = v.description;
+				if (v.required && v.default == null) f.required = true;
+				if (v.default == null) f.noDefault = true;
+				else f.defaults.add(v.default);
+				f.usedBy.add(v.packageId);
+			}
+			done.add(p.id);
+			for (const d of p.installs || []) done.add(d);
+		}
+		const fields = [...byId.values()].map((f) => ({
+			...f,
+			usedBy: [...f.usedBy].sort(),
+			// one default shared by every package that reads the field is shown in it.
+			// when the defaults differ the field starts empty and each package keeps its own.
+			defaultValue: !f.noDefault && f.defaults.size === 1 ? [...f.defaults][0] : '',
+			mixedDefaults: f.defaults.size > 1 || (f.defaults.size === 1 && f.noDefault && !f.required)
+		}));
+		// typed values first, then picks, each by name.
+		fields.sort(
+			(a, b) =>
+				(a.pick ? 1 : 0) - (b.pick ? 1 : 0) ||
+				a.name.localeCompare(b.name) ||
+				a.scope.localeCompare(b.scope)
+		);
+		const values = {};
+		for (const f of fields) values[f.id] = f.pick ? '' : f.defaultValue;
+		iaFields = fields;
+		iaValues = values;
+	}
+	// the value to send for one variable of one package, or undefined to send none
+	// so the package keeps its default.
+	function iaValueFor(v) {
+		const f = iaFields.find((x) => x.id === iaFieldId(v));
+		if (!f) return undefined;
+		const raw = iaValues[f.id];
+		if (f.pick) return (pickEntities[f.pick] || []).includes(raw) ? raw : undefined;
+		const val = String(raw ?? '');
+		if (!val.trim()) return undefined;
+		if (v.default != null && val === v.default) return undefined;
+		return val;
+	}
+	// the values an install of p sends, and the names of required values it lacks.
+	// variables of packages already installed in this run are left out.
+	function iaValuesForPackage(p, installedNow) {
+		const values = {};
+		const missing = new Set();
+		for (const v of p.variables || []) {
+			if (installedNow.has(v.packageId)) continue;
+			const val = iaValueFor(v);
+			if (val !== undefined) values[v.key] = val;
+			else if (v.required && v.default == null) missing.add(v.pick ? pickHeading(v) : v.name);
+		}
+		return { values, missing: [...missing] };
+	}
+	// why a package is left out of the bulk install.
+	function iaBlockedNote(p) {
+		const by = (p.blockedBy || []).filter((id) => id !== p.id);
+		const names = by.join(', ');
+		switch (p.blocked) {
+			case 'reportTemplate':
+				return 'Replaces your report template. Install it on its own to confirm.';
+			case 'broken':
+				return `References ${by.length === 1 ? 'a package that no longer exists' : 'packages that no longer exist'} (${names}).`;
+			case 'refused':
+				return names
+					? `The token may not read ${names}.`
+					: 'The token may not read this package.';
+			default:
+				return names ? `Could not read ${names}.` : 'Could not be read from the Bait Box.';
+		}
+	}
+	function iaUsedBy(f) {
+		const n = f.usedBy.length;
+		return `Used by ${n} package${n === 1 ? '' : 's'}`;
+	}
+	function iaUsedByTitle(f) {
+		const shown = f.usedBy.slice(0, 15);
+		const more = f.usedBy.length - shown.length;
+		return shown.join('\n') + (more > 0 ? `\nand ${more} more` : '');
+	}
+	function openInstallAll() {
+		iaScope = iaNamespaces.length === 1 ? iaNamespaces[0] : '';
+		installAllVisible = true;
+		loadInstallAllPlan();
+	}
+	function closeInstallAll() {
+		// a running install is stopped with its own button, never by closing.
+		if (iaPhase === 'run') return;
+		installAllVisible = false;
+		iaPlanSeq++;
+	}
+	function onInstallAllScope(label) {
+		const next = label === IA_ALL_NAMESPACES ? '' : label;
+		if (next === iaScope) return;
+		iaScope = next;
+		loadInstallAllPlan();
+	}
+	async function loadInstallAllPlan() {
+		const seq = ++iaPlanSeq;
+		iaPhase = 'plan';
+		iaError = '';
+		iaFormError = '';
+		iaPlan = null;
+		iaFields = [];
+		iaValues = {};
+		const res = await api.registry.installPlan(selectedRegistryId, iaScope);
+		// the modal may have closed or the namespace changed before this resolved.
+		if (seq !== iaPlanSeq || !installAllVisible) return;
+		if (res.success) {
+			iaPlan = res.data?.plan || { packages: [], installed: 0 };
+			iaBuildFields(iaPlan);
+			loadPickEntities(iaFields);
+		} else {
+			iaError = serverError(res, 'Could not check what this Bait Box installs');
+		}
+		iaPhase = 'review';
+	}
+	async function runInstallAll() {
+		if (!iaPlan || !iaSim.run.length) return;
+		const blank = iaRequiredFields.find((f) => !f.pick && !String(iaValues[f.id] ?? '').trim());
+		if (blank) {
+			iaFormError = `${blank.name} is required.`;
+			return;
+		}
+		iaFormError = '';
+		iaStop = false;
+		iaNotStarted = 0;
+		iaResults = [];
+		iaShowAll = {};
+		iaCallCount = 0;
+		iaInstalledCount = 0;
+		iaCurrent = '';
+		iaPhase = 'run';
+		const registryId = selectedRegistryId;
+		const results = [];
+		// every package installed in this run, mapped to the package that brought it.
+		const installedNow = new Map();
+		for (const p of iaPlan.packages) {
+			const done = (state, note) => {
+				results.push({ id: p.id, state, note });
+				iaResults = results;
+			};
+			if (installedNow.has(p.id)) {
+				done('installed', '');
+				continue;
+			}
+			// a stopped run leaves the rest of the packages for another run.
+			if (iaStop) break;
+			if (p.blocked) {
+				done('skipped', iaBlockedNote(p));
+				continue;
+			}
+			const { values, missing } = iaValuesForPackage(p, installedNow);
+			if (missing.length) {
+				done('skipped', `Needs a value for ${missing.join(', ')}.`);
+				continue;
+			}
+			iaCurrent = p.id;
+			iaCallCount++;
+			let res = await rawApi.registry.install(registryId, p.namespace, p.name, values, []);
+			if (!res.success && res.statusCode === 409 && res.data?.missing) {
+				// the install asks for a value the plan did not list, which happens when an
+				// earlier package of the run failed. fill it from the fields and try once more.
+				const more = { ...values };
+				let filled = true;
+				for (const m of res.data.missing) {
+					const val = iaValueFor(m);
+					if (val === undefined) filled = false;
+					else more[m.key || m.name] = val;
+				}
+				if (filled) {
+					res = await rawApi.registry.install(registryId, p.namespace, p.name, more, []);
+				}
+			}
+			if (res.success) {
+				installedNow.set(p.id, p.id);
+				for (const d of p.installs || []) if (!installedNow.has(d)) installedNow.set(d, p.id);
+				iaInstalledCount = installedNow.size;
+				done('installed', '');
+			} else if (res.statusCode === 409 && res.data?.missing) {
+				const names = res.data.missing.map((m) => (m.pick ? pickHeading(m) : m.name));
+				done('skipped', `Needs a value for ${[...new Set(names)].join(', ')}.`);
+			} else if (res.statusCode === 409 && res.data?.reportTemplates) {
+				done('skipped', 'Replaces your report template. Install it on its own to confirm.');
+			} else {
+				done('failed', serverError(res, 'Install failed'));
+			}
+		}
+		iaCurrent = '';
+		const seen = new Set(results.map((r) => r.id));
+		iaNotStarted = iaPlan.packages.filter((p) => !seen.has(p.id) && !installedNow.has(p.id)).length;
+		iaPhase = 'done';
+		await loadInstalled();
+		refreshInstalledResources();
+	}
+	$: iaSkipped = iaResults.filter((r) => r.state === 'skipped');
+	$: iaFailed = iaResults.filter((r) => r.state === 'failed');
+	$: iaResultGroups = [
+		{ key: 'failed', title: 'Failed', rows: iaFailed },
+		{ key: 'skipped', title: 'Left out', rows: iaSkipped }
+	].filter((g) => g.rows.length);
+	$: iaFieldGroups = [
+		{ key: 'required', title: 'Values', fields: iaRequiredFields },
+		{ key: 'optional', title: 'Optional values', fields: iaOptionalFields }
+	].filter((g) => g.fields.length);
+	const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+	// leaving the page stops the run after the package being installed.
+	onDestroy(() => {
+		iaStop = true;
+	});
 
 	// install modal: preview the package and collect its variable inputs inline, then
 	// install in one step. the required variables flow downstream (409 missing) stays as
@@ -1762,6 +2083,14 @@
 								css="!w-auto shrink-0 whitespace-nowrap px-5"
 								on:click={() => openUpdateAll(selectedRegistryId)}
 								>Update all ({registryUpdatesCount})</Button
+							>
+						{/if}
+						{#if registryAvailableCount && !browseError}
+							<Button
+								size="small"
+								variant="secondary"
+								css="!w-auto shrink-0 whitespace-nowrap px-5"
+								on:click={openInstallAll}>Install all</Button
 							>
 						{/if}
 					</div>
@@ -3127,6 +3456,384 @@ Escape closes, the arrows page through the screenshots -->
 		</div>
 	</Alert>
 {/if}
+
+<!-- install all: one plan, one set of values, then every package in turn -->
+<Modal
+	headerText="Install all"
+	visible={installAllVisible}
+	onClose={closeInstallAll}
+	isSubmitting={iaPhase === 'run'}
+	width="md"
+	noAutoFocus={true}
+>
+	{#if iaPhase === 'run'}
+		{@const total = Math.max(iaSim.run.length, iaCallCount)}
+		{@const finished = Math.max(iaCallCount - 1, 0)}
+		<div class="p-6 text-gray-700 dark:text-gray-300">
+			<p class="text-sm">
+				Install {Math.max(iaCallCount, 1)} of {total}
+			</p>
+			<div
+				class="mt-3 h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700"
+				role="progressbar"
+				aria-label="Install progress"
+				aria-valuemin="0"
+				aria-valuemax={total}
+				aria-valuenow={finished}
+				aria-valuetext={`Install ${Math.max(iaCallCount, 1)} of ${total}`}
+			>
+				<div
+					class="h-full rounded-full bg-cta-blue transition-all duration-300 dark:bg-highlight-blue"
+					style="width: {total ? (finished / total) * 100 : 0}%"
+				></div>
+			</div>
+			<p class="mt-3 min-h-5 truncate font-mono text-sm text-gray-800 dark:text-gray-100">
+				{iaCurrent}
+			</p>
+			<p class="mt-4 text-sm text-gray-500 dark:text-gray-400">
+				Keep this page open. Stop finishes the current package first.
+			</p>
+			<div class="mt-6 flex justify-end">
+				<Button variant="secondary" disabled={iaStop} on:click={() => (iaStop = true)}
+					>{iaStop ? 'Stopping' : 'Stop'}</Button
+				>
+			</div>
+		</div>
+	{:else if iaPhase === 'done'}
+		<div class="p-6 text-gray-700 dark:text-gray-300">
+			<div class="space-y-6" role="status">
+				{#if !iaResultGroups.length && !iaNotStarted}
+					<p>
+						{iaInstalledCount === 1
+							? 'The package was installed.'
+							: `All ${iaInstalledCount} packages were installed.`}
+					</p>
+				{:else}
+					<ul class="space-y-1">
+						<li>Installed: {iaInstalledCount}</li>
+						{#if iaFailed.length}
+							<li>Failed: {iaFailed.length}</li>
+						{/if}
+						{#if iaSkipped.length}
+							<li>Left out: {iaSkipped.length}</li>
+						{/if}
+						{#if iaNotStarted}
+							<li>Not started: {iaNotStarted}</li>
+						{/if}
+					</ul>
+				{/if}
+				{#if iaNotStarted}
+					<p class="text-sm text-gray-500 dark:text-gray-400">
+						The install was stopped. Open Install all again to continue.
+					</p>
+				{/if}
+				{#each iaResultGroups as g (g.key)}
+					{@const rows = iaShowAll[g.key] ? g.rows : g.rows.slice(0, IA_LIST_SHOWN)}
+					<div class="border-t border-gray-200 pt-6 dark:border-gray-700">
+						<p class="text-sm">{g.title}</p>
+						<div
+							class="mt-3 space-y-1 rounded-md border border-gray-200 bg-pleasant-gray p-2 dark:border-gray-700 dark:bg-gray-900/40"
+						>
+							{#each rows as r (r.id)}
+								<div class="break-words px-3 py-2 text-sm text-gray-900 dark:text-gray-100">
+									<span class="font-mono font-semibold">{r.id}</span>
+									<span class="block text-gray-600 dark:text-gray-400">{r.note}</span>
+								</div>
+							{/each}
+						</div>
+						{#if g.rows.length > IA_LIST_SHOWN}
+							<button
+								type="button"
+								class="mt-2 text-sm font-medium text-cta-blue hover:underline dark:text-highlight-blue"
+								on:click={() => (iaShowAll = { ...iaShowAll, [g.key]: !iaShowAll[g.key] })}
+								>{iaShowAll[g.key] ? 'Show fewer' : `Show all ${g.rows.length}`}</button
+							>
+						{/if}
+					</div>
+				{/each}
+				{#if iaResultGroups.length}
+					<p class="text-sm text-gray-500 dark:text-gray-400">
+						Install these one by one from Browse.
+					</p>
+				{/if}
+			</div>
+			<div class="mt-6 flex justify-end">
+				<Button on:click={closeInstallAll}>Close</Button>
+			</div>
+		</div>
+	{:else}
+		<FormGrid on:submit={runInstallAll} bind:bindTo={iaForm}>
+			<div class="col-span-3 mx-auto w-full max-w-2xl">
+				<div class="space-y-5 py-2">
+					{#if iaScopeOptions.length > 1}
+						<TextFieldSelect
+							id="ia-scope"
+							containInModal
+							size="full"
+							options={iaScopeOptions}
+							value={iaScope || IA_ALL_NAMESPACES}
+							onSelect={onInstallAllScope}
+						>
+							Namespace
+						</TextFieldSelect>
+					{/if}
+
+					{#if iaPhase === 'plan'}
+						<div class="min-h-24">
+							<SettingsLoading />
+							<p class="mt-2 text-center text-sm text-gray-500 dark:text-gray-400">
+								Checking what {iaScopeLabel} installs.
+							</p>
+						</div>
+					{:else if iaError}
+						<Note boxed tone="danger" role="alert">
+							{iaError}
+							<button
+								type="button"
+								class="ml-1 font-medium text-cta-blue hover:underline dark:text-highlight-blue"
+								on:click={loadInstallAllPlan}>Try again</button
+							>
+						</Note>
+					{:else if iaPlan}
+						{#if !iaSim.total}
+							<p class="text-sm text-gray-600 dark:text-gray-300">
+								{#if iaSim.blocked.length}
+									Nothing in {iaScopeLabel} can be installed in one go.
+								{:else}
+									Every package in {iaScopeLabel} is already installed.
+								{/if}
+							</p>
+						{:else}
+							<div class="text-sm text-gray-600 dark:text-gray-300">
+								<p>
+									Installs
+									<span class="font-semibold text-gray-900 dark:text-gray-100"
+										>{plural(iaSim.total, 'package', 'packages')}</span
+									>
+									from {iaScopeLabel}.
+								</p>
+								<ul class="ml-4 mt-2 list-disc space-y-1">
+									{#if iaSim.covered.size}
+										<li>
+											{iaSim.covered.size}
+											{iaSim.covered.size === 1 ? 'comes' : 'come'} with the bundle or package that uses
+											{iaSim.covered.size === 1 ? 'it' : 'them'}.
+										</li>
+									{/if}
+									{#if iaPlan.installed}
+										<li>
+											{iaPlan.installed}
+											{iaPlan.installed === 1 ? 'is' : 'are'} already installed and
+											{iaPlan.installed === 1 ? 'is' : 'are'} kept.
+										</li>
+									{/if}
+									<li>A failed package does not stop the rest.</li>
+								</ul>
+							</div>
+
+							<details class="group text-sm text-gray-600 dark:text-gray-300">
+								<summary
+									class="flex cursor-pointer select-none list-none items-center gap-2 font-semibold text-pc-darkblue dark:text-white"
+								>
+									<svg
+										class="h-4 w-4 transition-transform group-open:rotate-90"
+										fill="none"
+										stroke="currentColor"
+										viewBox="0 0 24 24"
+										aria-hidden="true"
+									>
+										<path
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											stroke-width="2"
+											d="M9 5l7 7-7 7"
+										/>
+									</svg>
+									Install order
+								</summary>
+								<ol class="ml-6 mt-2 list-decimal space-y-1.5">
+									{#each iaSim.run.slice(0, IA_ORDER_SHOWN) as p (p.id)}
+										<li>
+											<span class="font-mono text-gray-800 dark:text-gray-100">{p.id}</span>
+											<span class="text-gray-500 dark:text-gray-400">
+												{typeLabel(p.type)}{p.installs.length
+													? `, with ${plural(p.installs.length, 'package', 'packages')}`
+													: ''}
+											</span>
+										</li>
+									{/each}
+								</ol>
+								{#if iaSim.run.length > IA_ORDER_SHOWN}
+									<p class="ml-6 mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+										and {iaSim.run.length - IA_ORDER_SHOWN} more
+									</p>
+								{/if}
+							</details>
+						{/if}
+
+						{#if iaSim.blocked.length}
+							<Note boxed>
+								<p class="font-semibold">
+									{plural(iaSim.blocked.length, 'package is', 'packages are')} left out
+								</p>
+								<ul class="mt-1 space-y-1">
+									{#each iaSim.blocked.slice(0, IA_LIST_SHOWN) as p (p.id)}
+										<li class="break-words">
+											<span class="font-mono">{p.id}</span>
+											<span class="block text-gray-600 dark:text-gray-400">{iaBlockedNote(p)}</span>
+										</li>
+									{/each}
+									{#if iaSim.blocked.length > IA_LIST_SHOWN}
+										<li class="text-gray-600 dark:text-gray-400">
+											and {iaSim.blocked.length - IA_LIST_SHOWN} more
+										</li>
+									{/if}
+								</ul>
+							</Note>
+						{/if}
+
+						{#if iaSim.total}
+							{#each iaFieldGroups as g, gi (g.key)}
+								<!-- required values are always in view, as in the install modal. only the
+								optional ones fold away -->
+								<svelte:element
+									this={g.key === 'required' ? 'div' : 'details'}
+									class="group border-t-2 border-gray-100 pt-5 dark:border-gray-700"
+								>
+									{#if g.key === 'required'}
+										<div
+											class="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"
+										>
+											Values
+										</div>
+										<p class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+											Each value is used by every package that reads it.{g.fields.some((f) => f.pick)
+												? ' A select left empty leaves its packages out.'
+												: ''}
+										</p>
+									{:else}
+										<summary
+											class="flex cursor-pointer select-none list-none items-center gap-2 text-sm font-semibold text-pc-darkblue dark:text-white"
+										>
+											<svg
+												class="h-4 w-4 transition-transform group-open:rotate-90"
+												fill="none"
+												stroke="currentColor"
+												viewBox="0 0 24 24"
+												aria-hidden="true"
+											>
+												<path
+													stroke-linecap="round"
+													stroke-linejoin="round"
+													stroke-width="2"
+													d="M9 5l7 7-7 7"
+												/>
+											</svg>
+											{g.title} ({g.fields.length})
+										</summary>
+										<p class="mb-3 mt-2 text-xs text-gray-500 dark:text-gray-400">
+											Leave as is to keep each package default.
+										</p>
+									{/if}
+									{#each g.fields as f, i (f.id)}
+										{@const pickNames = pickEntities[f.pick] || []}
+										<div class="mb-3">
+											{#if f.pick}
+												{#if pickNames.length}
+													<TextFieldSelect
+														id={`ia-${gi}-${i}`}
+														containInModal
+														size="full"
+														options={pickNames}
+														bind:value={iaValues[f.id]}
+													>
+														{pickHeading(f)}{#if f.scope}<span
+																class="ml-1.5 text-xs font-normal text-gray-400">{f.scope}</span
+															>{/if}
+													</TextFieldSelect>
+												{:else}
+													<p class="py-1 font-semibold text-slate-600 dark:text-gray-400">
+														{pickHeading(f)}
+													</p>
+												{/if}
+											{:else if f.type === 'enum'}
+												<TextFieldSelect
+													id={`ia-${gi}-${i}`}
+													containInModal
+													size="full"
+													optional={!f.required}
+													options={f.options}
+													bind:value={iaValues[f.id]}
+												>
+													{f.name}{#if f.scope}<span class="ml-1.5 text-xs font-normal text-gray-400"
+															>{f.scope}</span
+														>{/if}
+												</TextFieldSelect>
+											{:else}
+												<TextField
+													required={f.required}
+													optional={!f.required}
+													width="full"
+													bind:value={iaValues[f.id]}
+													placeholder={f.mixedDefaults
+														? 'Each package keeps its own default'
+														: varPlaceholder(f.type)}
+												>
+													{f.name}{#if f.type}<span class="ml-1.5 text-xs font-normal text-gray-400"
+															>({f.type})</span
+														>{/if}{#if f.scope}<span class="ml-1.5 text-xs font-normal text-gray-400"
+															>{f.scope}</span
+														>{/if}
+												</TextField>
+											{/if}
+											<p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+												{#if f.pick}
+													{#if pickLoading}
+														Loading your {pickLabel(f.pick)} list.
+													{:else if pickNames.length}
+														Leave empty to leave out the {f.usedBy.length === 1
+															? 'package that needs it'
+															: `${f.usedBy.length} packages that need it`}.
+													{:else}
+														You have no {pickLabel(f.pick)} yet, so the packages that need one are left
+														out.
+														{#if pickRoute(f.pick)}
+															<a
+																href={pickRoute(f.pick)}
+																target="_blank"
+																rel="noopener noreferrer"
+																class="font-medium text-cta-blue hover:underline dark:text-highlight-blue"
+																>Create one in a new tab</a
+															>, then
+															<button
+																type="button"
+																class="font-medium text-cta-blue hover:underline dark:text-highlight-blue"
+																on:click={() => loadPickEntities(iaFields)}>check again</button
+															>.
+														{/if}
+													{/if}
+												{:else}
+													{f.description ? sentence(f.description) : ''}
+													<span class="whitespace-nowrap" title={iaUsedByTitle(f)}>{iaUsedBy(f)}.</span>
+												{/if}
+											</p>
+										</div>
+									{/each}
+								</svelte:element>
+							{/each}
+						{/if}
+					{/if}
+				</div>
+				<FormError message={iaFormError} />
+				<FormFooter
+					closeModal={closeInstallAll}
+					disabled={iaPhase === 'plan' || !!iaError || !iaSim.total}
+					okText="Install all"
+				/>
+			</div>
+		</FormGrid>
+	{/if}
+</Modal>
 
 <!-- install: the package preview and its variable inputs in one modal -->
 {#if confirmInstallPkg}

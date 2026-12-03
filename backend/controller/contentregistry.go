@@ -144,6 +144,24 @@ func (c *ContentRegistry) Browse(g *gin.Context) {
 	c.Response.OK(g, gin.H{"packages": res.Packages, "tagColors": res.TagColors})
 }
 
+// InstallPlan lists what installing every package of a registry, or of the
+// namespace in the query, would install and ask for. It changes nothing.
+func (c *ContentRegistry) InstallPlan(g *gin.Context) {
+	session, _, ok := c.handleSession(g)
+	if !ok {
+		return
+	}
+	id, ok := c.handleParseIDParam(g)
+	if !ok {
+		return
+	}
+	plan, err := c.ContentRegistryService.PlanInstallAll(g.Request.Context(), session, id, g.Query("namespace"))
+	if !c.handleErrors(g, err) {
+		return
+	}
+	c.Response.OK(g, gin.H{"plan": plan})
+}
+
 // Inspect returns the verified contents of one package.
 func (c *ContentRegistry) Inspect(g *gin.Context) {
 	session, _, ok := c.handleSession(g)

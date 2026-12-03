@@ -194,6 +194,35 @@ func (c *Client) getVersionAt(ctx context.Context, namespace, name, version stri
 	return &out, nil
 }
 
+// GetManifest returns the manifest of the package's current version as the
+// version lookup reports it, without downloading the archive. It is not checked
+// against the archive hashes, so it only serves to show what an install would
+// ask for. An install always reads the manifest inside the verified archive.
+func (c *Client) GetManifest(ctx context.Context, namespace, name string) (*Manifest, error) {
+	var out struct {
+		Version  string          `json:"version"`
+		Manifest json.RawMessage `json:"manifest"`
+	}
+	path := "/api/v1/packages/" + url.PathEscape(namespace) + "/" + url.PathEscape(name) + "/latest"
+	if err := c.getJSON(ctx, path, &out); err != nil {
+		return nil, err
+	}
+	if !ValidVersion(out.Version) {
+		return nil, fmt.Errorf("the Bait Box returned an invalid version")
+	}
+	m, err := ParseManifest(out.Manifest)
+	if err != nil {
+		return nil, ErrUnexpectedAnswer
+	}
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	if m.Namespace() != namespace || m.PackageName() != name || m.Version != out.Version {
+		return nil, fmt.Errorf("the manifest does not match the requested package")
+	}
+	return m, nil
+}
+
 // maxPreviewImageBytes caps a proxied preview image so a hostile registry cannot
 // stream an unbounded body into memory.
 const maxPreviewImageBytes = 8 << 20
