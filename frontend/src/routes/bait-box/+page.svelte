@@ -7,7 +7,6 @@
 	import { showIsLoading, hideIsLoading } from '$lib/store/loading.js';
 	import HeadTitle from '$lib/components/HeadTitle.svelte';
 	import Headline from '$lib/components/Headline.svelte';
-	import BetaTag from '$lib/components/BetaTag.svelte';
 	import Tag from '$lib/components/Tag.svelte';
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 	import Button from '$lib/components/Button.svelte';
@@ -1547,7 +1546,6 @@
 	<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
 		<div class="flex items-center">
 			<Headline docSlug="bait-box">Bait Box</Headline>
-			<BetaTag />
 		</div>
 		{#if registries.length && activeView === 'browse'}
 			<div class="flex w-full items-center gap-3 sm:w-auto">

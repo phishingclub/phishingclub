@@ -9,8 +9,7 @@ export const route = {
 	},
 	baitBox: {
 		label: 'Bait Box',
-		route: '/bait-box/',
-		beta: true
+		route: '/bait-box/'
 	},
 	tools: {
 		label: 'Tools',
