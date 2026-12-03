@@ -96,7 +96,6 @@ type RequestContext struct {
 	CampaignRecipientID *uuid.UUID
 	ParamName           string
 	PendingResponse     *http.Response
-	UsedImpersonation   bool
 	OriginalUserAgent   string // original user agent before any modifications
 	// cached response body to avoid double reads
 	CachedBody        []byte
@@ -255,8 +254,8 @@ func (m *ProxyHandler) HandleHTTPRequest(w http.ResponseWriter, req *http.Reques
 	// preserve original user agent before any modifications for accurate logging/events
 	reqCtx.OriginalUserAgent = req.Header.Get("User-Agent")
 
-	// apply request header replacements early (before creating surf client)
-	// this ensures custom user-agent replacements work with impersonation
+	// apply request header replacements early, before the upstream client is
+	// built, so a custom user agent replacement is in place for the request.
 	m.applyEarlyRequestHeaderReplacements(req, reqCtx)
 
 	// process request. this resolves or creates the session, so the session
@@ -267,16 +266,16 @@ func (m *ProxyHandler) HandleHTTPRequest(w http.ResponseWriter, req *http.Reques
 		return m.writeResponse(w, resp)
 	}
 
-	// create http client with optional browser impersonation. built after the
-	// session is resolved so it can use the upstream proxy the session script
-	// selected for this session.
-	client, err := m.createHTTPClientWithImpersonation(modifiedReq, reqCtx, reqCtx.ProxyConfig)
+	// create the upstream http client. built after the session is resolved so
+	// it can use the upstream proxy the session script selected for this
+	// session.
+	client, err := m.createUpstreamClient(reqCtx)
 	if err != nil {
 		return errors.Errorf("failed to create proxy HTTP client: %w", err)
 	}
 
 	// prepare request for target server
-	m.prepareRequestForTarget(modifiedReq, client, reqCtx.UsedImpersonation)
+	m.prepareRequestForTarget(modifiedReq, client)
 
 	// execute request
 	targetResp, err := client.Do(modifiedReq)
@@ -838,25 +837,22 @@ func (m *ProxyHandler) setReplayableBody(req *http.Request) {
 	}
 }
 
-func (m *ProxyHandler) prepareRequestForTarget(req *http.Request, client *http.Client, usedImpersonation bool) {
+func (m *ProxyHandler) prepareRequestForTarget(req *http.Request, client *http.Client) {
 	req.RequestURI = ""
-	// keep accept-encoding headers for browser fingerprinting. surf's own
-	// response decompression is disabled (see createSurfClient) because it
-	// decodes eagerly and errors on empty-body encoded responses like 302s;
-	// readAndDecompressBody handles decompression instead.
-	// note: usedImpersonation tracks if impersonation features are enabled, not if surf is used
+	// keep the client accept-encoding header as sent. the transport does not
+	// decompress on its own because DisableCompression is set on it, so
+	// readAndDecompressBody handles decompression from the buffered body and
+	// also copes with an encoded response that has an empty body like a 302.
 	req.Header.Del(HEADER_JA4)
 
-	// remove the Content-Length header so the client transport sets the length
-	// once from req.ContentLength, which the request pipeline already derived
-	// from the buffered body. with impersonation the transport writes request
-	// headers as given and also frames the body length itself, so a leftover
-	// header sends the length twice and produces a malformed request.
+	// remove the Content-Length header so the transport sets the length once
+	// from req.ContentLength, which the request pipeline already derived from
+	// the buffered body. a leftover header would frame the body length twice.
 	req.Header.Del("Content-Length")
 
 	// finalize the outbound body so the transport can replay it. GetBody lets
-	// surf fall back from HTTP/2 to HTTP/1.1 when h2 negotiation fails. an empty
-	// body becomes http.NoBody so the fallback path is not blocked at all.
+	// the transport falls back from HTTP/2 to HTTP/1.1 when h2 negotiation fails.
+	// an empty body becomes http.NoBody so the fallback path is not blocked.
 	m.setReplayableBody(req)
 
 	// setup cookie jar for redirect handling
@@ -931,7 +927,7 @@ func (m *ProxyHandler) captureResponseDataWithContext(resp *http.Response, reqCt
 
 	contentType := resp.Header.Get("Content-Type")
 	if m.shouldProcessContent(contentType) {
-		body, wasCompressed, err := m.readAndDecompressBody(resp, reqCtx.UsedImpersonation)
+		body, wasCompressed, err := m.readAndDecompressBody(resp)
 		if err == nil {
 			m.onResponseBody(resp, body, reqCtx.Session)
 			// cache body for rewrite phase to avoid double read
@@ -1141,7 +1137,7 @@ func (m *ProxyHandler) rewriteResponseBodyWithContext(resp *http.Response, reqCt
 		wasCompressed = reqCtx.BodyWasCompressed
 	} else {
 		var err error
-		body, wasCompressed, err = m.readAndDecompressBody(resp, reqCtx.UsedImpersonation)
+		body, wasCompressed, err = m.readAndDecompressBody(resp)
 		if err != nil {
 			m.logger.Errorw("failed to read and decompress response body", "error", err)
 			return
@@ -1312,7 +1308,7 @@ func (m *ProxyHandler) rewriteResponseBodyWithoutSessionContext(resp *http.Respo
 	}
 
 	defer resp.Body.Close()
-	body, wasCompressed, err := m.readAndDecompressBody(resp, reqCtx.UsedImpersonation)
+	body, wasCompressed, err := m.readAndDecompressBody(resp)
 	if err != nil {
 		m.logger.Errorw("failed to read and decompress response body", "error", err)
 		return
@@ -3462,7 +3458,7 @@ func (m *ProxyHandler) normalizeRequestHeaders(req *http.Request, session *servi
 	}
 }
 
-func (m *ProxyHandler) readAndDecompressBody(resp *http.Response, usedImpersonation bool) ([]byte, bool, error) {
+func (m *ProxyHandler) readAndDecompressBody(resp *http.Response) ([]byte, bool, error) {
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, false, err
@@ -3474,31 +3470,36 @@ func (m *ProxyHandler) readAndDecompressBody(resp *http.Response, usedImpersonat
 		"contentEncoding", resp.Header.Get("Content-Encoding"),
 	)
 
+	// an empty body carries nothing to decode even when it advertises an
+	// encoding, which is the shape of a 302, 304 or 204 in a login flow. return
+	// it unchanged so the response forwards cleanly instead of failing on an
+	// empty stream.
+	if len(body) == 0 {
+		return body, false, nil
+	}
+
+	// the upstream transport runs with DisableCompression, so the body arrives
+	// exactly as the target sent it. a failure to decode means the body does not
+	// match its Content-Encoding. on failure the body is put back on the
+	// response and the error is returned, so the caller forwards the response
+	// untouched and the client decodes it natively, rather than sending a broken
+	// or empty body.
+	failDecode := func(err error) ([]byte, bool, error) {
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		return nil, false, err
+	}
+
 	encoding := resp.Header.Get("Content-Encoding")
 	switch strings.ToLower(encoding) {
 	case "gzip":
 		gzipReader, err := gzip.NewReader(bytes.NewBuffer(body))
 		if err != nil {
-			// body is already decompressed (e.g., by surf's decodeBodyMW middleware)
-			// remove the Content-Encoding header and send uncompressed to client
-			m.logger.Debugw("gzip decompression failed, body already decompressed - removing content-encoding header",
-				"error", err,
-				"content-encoding", encoding,
-				"bodySize", len(body),
-			)
-			resp.Header.Del("Content-Encoding")
-			return body, false, nil
+			return failDecode(fmt.Errorf("gzip reader: %w", err))
 		}
 		defer gzipReader.Close()
 		decompressed, err := io.ReadAll(gzipReader)
 		if err != nil {
-			// if reading fails, body might be already decompressed
-			m.logger.Debugw("gzip read failed, body already decompressed - removing content-encoding header",
-				"error", err,
-				"bodySize", len(body),
-			)
-			resp.Header.Del("Content-Encoding")
-			return body, false, nil
+			return failDecode(fmt.Errorf("gzip decompress: %w", err))
 		}
 		m.logger.Debugw("successfully decompressed gzip body",
 			"compressedSize", len(body),
@@ -3510,27 +3511,14 @@ func (m *ProxyHandler) readAndDecompressBody(resp *http.Response, usedImpersonat
 		defer deflateReader.Close()
 		decompressed, err := io.ReadAll(deflateReader)
 		if err != nil {
-			// body is already decompressed - remove header and send uncompressed
-			m.logger.Debugw("deflate decompression failed, body already decompressed - removing content-encoding header",
-				"error", err,
-			)
-			resp.Header.Del("Content-Encoding")
-			return body, false, nil
+			return failDecode(fmt.Errorf("deflate decompress: %w", err))
 		}
 		return decompressed, true, nil
 	case "br":
-		// surf automatically decompresses br, but keeps the content-encoding header
-		// try to decompress, and if it fails, assume surf already decompressed
 		brReader := brotli.NewReader(bytes.NewBuffer(body))
 		decompressed, err := io.ReadAll(brReader)
 		if err != nil {
-			// body is already decompressed (e.g., by surf's decodeBodyMW middleware)
-			// remove the Content-Encoding header and send uncompressed to client
-			m.logger.Debugw("brotli decompression failed, body already decompressed - removing content-encoding header",
-				"error", err,
-			)
-			resp.Header.Del("Content-Encoding")
-			return body, false, nil
+			return failDecode(fmt.Errorf("brotli decompress: %w", err))
 		}
 		m.logger.Debugw("successfully decompressed brotli body",
 			"compressedSize", len(body),
@@ -3538,27 +3526,14 @@ func (m *ProxyHandler) readAndDecompressBody(resp *http.Response, usedImpersonat
 		)
 		return decompressed, true, nil
 	case "zstd":
-		// surf automatically decompresses zstd, but keeps the content-encoding header
-		// try to decompress, and if it fails, assume surf already decompressed
 		zstdReader, err := zstd.NewReader(bytes.NewBuffer(body))
 		if err != nil {
-			// body is already decompressed (e.g., by surf's decodeBodyMW middleware)
-			// remove the Content-Encoding header and send uncompressed to client
-			m.logger.Debugw("zstd reader creation failed, body already decompressed - removing content-encoding header",
-				"error", err,
-			)
-			resp.Header.Del("Content-Encoding")
-			return body, false, nil
+			return failDecode(fmt.Errorf("zstd reader: %w", err))
 		}
 		defer zstdReader.Close()
 		decompressed, err := io.ReadAll(zstdReader)
 		if err != nil {
-			// body is already decompressed - remove header and send uncompressed
-			m.logger.Debugw("zstd decompression failed, body already decompressed - removing content-encoding header",
-				"error", err,
-			)
-			resp.Header.Del("Content-Encoding")
-			return body, false, nil
+			return failDecode(fmt.Errorf("zstd decompress: %w", err))
 		}
 		m.logger.Debugw("successfully decompressed zstd body",
 			"compressedSize", len(body),
@@ -3566,7 +3541,7 @@ func (m *ProxyHandler) readAndDecompressBody(resp *http.Response, usedImpersonat
 		)
 		return decompressed, true, nil
 	default:
-		// no encoding or unknown encoding - return as-is
+		// no encoding or an unknown encoding, return the body unchanged
 		return body, false, nil
 	}
 }
@@ -3581,8 +3556,8 @@ func (m *ProxyHandler) updateResponseBody(resp *http.Response, body []byte, wasC
 	if wasCompressed {
 		encoding := resp.Header.Get("Content-Encoding")
 		if encoding == "" {
-			// encoding was removed because body was already decompressed
-			// don't try to recompress, just set uncompressed body
+			// the body was decompressed but the Content-Encoding header is gone,
+			// so there is nothing to recompress with. send it uncompressed.
 			m.logger.Debugw("no content-encoding header, sending uncompressed body")
 			resp.Body = io.NopCloser(bytes.NewReader(body))
 			resp.ContentLength = int64(len(body))
@@ -3619,8 +3594,6 @@ func (m *ProxyHandler) updateResponseBody(resp *http.Response, body []byte, wasC
 			}
 			body = compressedBuffer.Bytes()
 		case "br":
-			// only recompress br/zstd when using impersonation
-			// non-impersonation path should never have these encodings
 			var compressedBuffer bytes.Buffer
 			brWriter := brotli.NewWriter(&compressedBuffer)
 			if _, err := brWriter.Write(body); err != nil {
@@ -3635,8 +3608,6 @@ func (m *ProxyHandler) updateResponseBody(resp *http.Response, body []byte, wasC
 				"compressedSize", compressedBuffer.Len(),
 			)
 		case "zstd":
-			// only recompress br/zstd when using impersonation
-			// non-impersonation path should never have these encodings
 			var compressedBuffer bytes.Buffer
 			zstdWriter, err := zstd.NewWriter(&compressedBuffer)
 			if err != nil {

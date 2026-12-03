@@ -63,7 +63,6 @@ Phishing Club provides a lot of features for simulation and red teaming, such as
 - **Custom deny page** - Decide what bots or evaded visitors see
 - **Access control** - Default deny-list until visiting phishing lure URL
 - **Advanced filtering** - Use JA4, CIDR and geo-IP to control lure URL access
-- **Browser impersonation** - Impersonate JA4 fingerprints in proxied requests
 - **Response overwriting** - Shortcut proxying with custom responses
 - **Forward proxying** - Use HTTP and SOCKS5 proxies to ensure requests originate from the right location
 - **Visual Editor** - Use the visual editor to easily setup a proxy

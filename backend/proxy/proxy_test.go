@@ -1055,7 +1055,7 @@ func TestReadAndDecompressBody(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := makeEncodedResponse(tc.encoding, tc.body)
-			got, wasCompressed, err := m.readAndDecompressBody(resp, false)
+			got, wasCompressed, err := m.readAndDecompressBody(resp)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1070,30 +1070,51 @@ func TestReadAndDecompressBody(t *testing.T) {
 
 	// no encoding is returned as is and reported not compressed
 	resp := makeEncodedResponse("", payload)
-	got, wasCompressed, err := m.readAndDecompressBody(resp, false)
+	got, wasCompressed, err := m.readAndDecompressBody(resp)
 	if err != nil || wasCompressed || string(got) != string(payload) {
 		t.Fatalf("plain body\n got: %s was: %v err: %v", got, wasCompressed, err)
 	}
 }
 
-func TestReadAndDecompressBody_AlreadyDecompressed(t *testing.T) {
+func TestReadAndDecompressBody_InvalidEncodingErrorsAndRestoresBody(t *testing.T) {
 	m := newTestHandler()
 
-	// header claims gzip but the body is plain, so the reader fails and the
-	// stale Content-Encoding header is removed and the body returned as is
-	resp := makeEncodedResponse("gzip", []byte("not actually gzip"))
-	got, wasCompressed, err := m.readAndDecompressBody(resp, false)
+	// a non empty body that claims gzip but is not. this is reported as an
+	// error, and the original bytes are put back on the response so the caller
+	// can still forward it untouched for the client to decode natively.
+	raw := []byte("not actually gzip")
+	resp := makeEncodedResponse("gzip", raw)
+	if _, _, err := m.readAndDecompressBody(resp); err == nil {
+		t.Fatal("want an error for a body that does not match its Content-Encoding")
+	}
+	restored, err := io.ReadAll(resp.Body)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("reading restored body: %v", err)
+	}
+	if !bytes.Equal(restored, raw) {
+		t.Fatalf("response body not restored for forwarding: got %q, want %q", restored, raw)
+	}
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatal("Content-Encoding must stay intact so the client decodes natively")
+	}
+}
+
+func TestReadAndDecompressBody_EmptyEncodedBody(t *testing.T) {
+	m := newTestHandler()
+
+	// a 302, 304 or 204 can carry a Content-Encoding header with an empty body.
+	// this must not fail: the body is returned unchanged and not reported as
+	// compressed, so the response forwards cleanly.
+	resp := makeEncodedResponse("gzip", []byte{})
+	got, wasCompressed, err := m.readAndDecompressBody(resp)
+	if err != nil {
+		t.Fatalf("empty encoded body must not error: %v", err)
 	}
 	if wasCompressed {
-		t.Error("must report not compressed")
+		t.Error("empty body must not be reported as compressed")
 	}
-	if string(got) != "not actually gzip" {
-		t.Errorf("body must be unchanged, got: %s", got)
-	}
-	if resp.Header.Get("Content-Encoding") != "" {
-		t.Error("stale content-encoding header must be removed")
+	if len(got) != 0 {
+		t.Errorf("body must stay empty, got %d bytes", len(got))
 	}
 }
 
@@ -1277,5 +1298,136 @@ func TestBuildScriptRequestInput_MapsConnectionFields(t *testing.T) {
 	}
 	if _, ok := in["ip"].(string); !ok {
 		t.Fatalf("ip = %v, want a string", in["ip"])
+	}
+}
+
+func TestStoredImpersonateConfigParsesAndIsIgnored(t *testing.T) {
+	// an existing stored config may still carry the removed impersonate key.
+	// it must still parse, pass through unchanged, and have no effect: the
+	// upstream client is built and a request goes through as normal.
+	m := newTestHandler()
+
+	stored := "version: \"0.0\"\n" +
+		"global:\n" +
+		"  impersonate:\n" +
+		"    enabled: true\n" +
+		"    retain_ua: true\n" +
+		"example.com:\n" +
+		"  to: phish.test\n"
+
+	cfg, err := m.parseProxyConfig(stored)
+	if err != nil {
+		t.Fatalf("stored config with impersonate must still parse: %v", err)
+	}
+	if cfg.Global == nil || cfg.Global.Impersonate == nil || !cfg.Global.Impersonate.Enabled {
+		t.Fatalf("impersonate key must survive parsing (kept for compatibility): %+v", cfg.Global)
+	}
+
+	// the key is ignored at runtime: the client builds and forwards normally.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	reqCtx := &RequestContext{ProxyConfig: cfg}
+	client, err := m.createUpstreamClient(reqCtx)
+	if err != nil {
+		t.Fatalf("createUpstreamClient with impersonate config: %v", err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("request through client built from impersonate config failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestUpstreamClientDeliversBodyStillCompressed(t *testing.T) {
+	// the upstream transport sets DisableCompression, so a compressed response
+	// from the target reaches readAndDecompressBody still compressed, with its
+	// Content-Encoding intact. that is the invariant readAndDecompressBody
+	// relies on: it is the only decoder, so it always sees the raw target bytes.
+	plain := []byte("hello world, hello world, hello world")
+	gz := gzipBytes(t, plain)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", strconv.Itoa(len(gz)))
+		_, _ = w.Write(gz)
+	}))
+	defer srv.Close()
+
+	m := newTestHandler()
+	reqCtx := &RequestContext{ProxyConfig: &service.ProxyServiceConfigYAML{}}
+	client, err := m.createUpstreamClient(reqCtx)
+	if err != nil {
+		t.Fatalf("createUpstreamClient: %v", err)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	// a real browser victim sends these, and the proxy forwards them unchanged
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("client.Do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if !bytes.Equal(raw, gz) {
+		t.Fatalf("transport altered the body: got %d bytes, want the %d compressed bytes untouched", len(raw), len(gz))
+	}
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip left intact", resp.Header.Get("Content-Encoding"))
+	}
+}
+
+func TestParseAllowedProxyURL(t *testing.T) {
+	m := &ProxyHandler{}
+
+	allowed := []struct {
+		name string
+		in   string
+		want string // expected scheme after normalization
+	}{
+		{"bare ip port defaults to http", "1.2.3.4:8080", "http"},
+		{"http scheme", "http://proxy.example.com:8080", "http"},
+		{"https scheme", "https://proxy.example.com:8080", "https"},
+		{"socks5 scheme", "socks5://proxy.example.com:1080", "socks5"},
+		{"socks5 with auth", "socks5://user:pass@proxy.example.com:1080", "socks5"},
+		{"auth without scheme defaults to http", "user:pass@1.2.3.4:8080", "http"},
+	}
+	for _, tc := range allowed {
+		t.Run(tc.name, func(t *testing.T) {
+			u, err := m.parseAllowedProxyURL(tc.in)
+			if err != nil {
+				t.Fatalf("parseAllowedProxyURL(%q) returned error: %v", tc.in, err)
+			}
+			if u.Scheme != tc.want {
+				t.Fatalf("scheme = %q, want %q", u.Scheme, tc.want)
+			}
+		})
+	}
+
+	rejected := []struct {
+		name string
+		in   string
+	}{
+		{"socks4 is not dialable", "socks4://proxy.example.com:1080"},
+		{"socks4a is not dialable", "socks4a://proxy.example.com:1080"},
+		{"unknown scheme", "ftp://proxy.example.com:21"},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := m.parseAllowedProxyURL(tc.in); err == nil {
+				t.Fatalf("parseAllowedProxyURL(%q) = nil error, want a rejected scheme", tc.in)
+			}
+		})
 	}
 }

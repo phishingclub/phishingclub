@@ -1,6 +1,5 @@
 <script>
 	import { createEventDispatcher, onMount } from 'svelte';
-	import Note from '$lib/components/Note.svelte';
 	import TextField from '$lib/components/TextField.svelte';
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 	import TextareaField from '$lib/components/TextareaField.svelte';
@@ -29,7 +28,6 @@
 		global: {
 			tls: { mode: 'managed' },
 			access: { mode: 'private', on_deny: '' },
-			impersonate: { enabled: false, retain_ua: false },
 			variables: { enabled: false, allowed: [] },
 			capture: [],
 			rewrite: [],
@@ -218,10 +216,6 @@
 				if (parsed.global) {
 					configData.global.tls = parsed.global.tls || { mode: 'managed' };
 					configData.global.access = parsed.global.access || { mode: 'private', on_deny: '' };
-					configData.global.impersonate = parsed.global.impersonate || {
-						enabled: false,
-						retain_ua: false
-					};
 					configData.global.variables = parsed.global.variables || {
 						enabled: false,
 						allowed: []
@@ -298,7 +292,6 @@
 			global: {
 				tls: { mode: 'managed' },
 				access: { mode: 'private', on_deny: '' },
-				impersonate: { enabled: false, retain_ua: false },
 				variables: { enabled: false, allowed: [] },
 				capture: [],
 				rewrite: [],
@@ -382,14 +375,6 @@
 			global.access = { mode: configData.global.access.mode };
 			if (configData.global.access.on_deny) {
 				global.access.on_deny = configData.global.access.on_deny;
-			}
-		}
-		if (configData.global.impersonate?.enabled) {
-			global.impersonate = {
-				enabled: configData.global.impersonate.enabled
-			};
-			if (configData.global.impersonate.retain_ua) {
-				global.impersonate.retain_ua = configData.global.impersonate.retain_ua;
 			}
 		}
 		if (configData.global.variables?.enabled) {
@@ -1106,14 +1091,6 @@
 				global.access.on_deny = configData.global.access.on_deny;
 			}
 		}
-		if (configData.global.impersonate?.enabled) {
-			global.impersonate = {
-				enabled: configData.global.impersonate.enabled
-			};
-			if (configData.global.impersonate.retain_ua) {
-				global.impersonate.retain_ua = configData.global.impersonate.retain_ua;
-			}
-		}
 		if (configData.global.variables?.enabled) {
 			global.variables = {
 				enabled: configData.global.variables.enabled
@@ -1256,10 +1233,6 @@
 			if (parsed.global) {
 				configData.global.tls = parsed.global.tls || { mode: 'managed' };
 				configData.global.access = parsed.global.access || { mode: 'private', on_deny: '' };
-				configData.global.impersonate = parsed.global.impersonate || {
-					enabled: false,
-					retain_ua: false
-				};
 				configData.global.variables = parsed.global.variables || {
 					enabled: false,
 					allowed: []
@@ -1286,7 +1259,6 @@
 				configData.global = {
 					tls: { mode: 'managed' },
 					access: { mode: 'private', on_deny: '' },
-					impersonate: { enabled: false, retain_ua: false },
 					variables: { enabled: false, allowed: [] },
 					capture: [],
 					rewrite: [],
@@ -2643,62 +2615,6 @@
 										>Status code (e.g. 404, 503) or redirect URL (e.g. https://example.com)</span
 									>
 								</div>
-							{/if}
-						</div>
-					</div>
-
-					<!-- Impersonation -->
-					<div class="global-section">
-						<h3 class="section-title">
-							<svg
-								class="section-icon"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-							>
-								<path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-							</svg>
-							Client Browser Impersonation
-						</h3>
-						<div class="section-content">
-							<label class="checkbox-label">
-								<input
-									type="checkbox"
-									checked={configData.global.impersonate.enabled}
-									on:change={(e) => {
-										configData.global.impersonate.enabled = e.currentTarget.checked;
-										configData = configData;
-									}}
-									class="checkbox-input"
-								/>
-								<span class="checkbox-text">Enable Impersonation</span>
-							</label>
-							<span class="form-hint"
-								>Detects client browser and uses a matching fingerprint profile (Chrome or Firefox
-								only, others default to Chrome)</span
-							>
-							{#if configData.global.impersonate.enabled}
-								<Note class="mt-1"
-									>Unstable: the Firefox profile fails the TLS handshake on many sites and the
-									Chrome profile can fail to connect at random. Turn this off if requests to the
-									target fail.</Note
-								>
-								<label class="checkbox-label" style="margin-top: 0.5rem;">
-									<input
-										type="checkbox"
-										checked={configData.global.impersonate.retain_ua}
-										on:change={(e) => {
-											configData.global.impersonate.retain_ua = e.currentTarget.checked;
-											configData = configData;
-										}}
-										class="checkbox-input"
-									/>
-									<span class="checkbox-text">Retain User Agent</span>
-								</label>
-								<span class="form-hint"
-									>Use the client's User-Agent header instead of the impersonated browser's default</span
-								>
 							{/if}
 						</div>
 					</div>
