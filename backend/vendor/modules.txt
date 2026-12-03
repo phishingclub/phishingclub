@@ -473,13 +473,6 @@ github.com/wzshiming/socks5
 # github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e
 ## explicit; go 1.19
 github.com/xo/terminfo
-# github.com/yeqown/go-qrcode/v2 v2.2.4
-## explicit; go 1.18
-github.com/yeqown/go-qrcode/v2
-# github.com/yeqown/reedsolomon v1.0.0
-## explicit
-github.com/yeqown/reedsolomon
-github.com/yeqown/reedsolomon/binary
 # github.com/ysmood/fetchup v0.2.3
 ## explicit; go 1.20
 github.com/ysmood/fetchup

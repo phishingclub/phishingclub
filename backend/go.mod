@@ -31,7 +31,6 @@ require (
 	github.com/pquerna/otp v1.4.0
 	github.com/stretchr/testify v1.11.1
 	github.com/wneessen/go-mail v0.7.2
-	github.com/yeqown/go-qrcode/v2 v2.2.4
 	go.uber.org/zap v1.27.0
 	golang.org/x/crypto v0.56.0
 	golang.org/x/mod v0.40.0
@@ -110,7 +109,6 @@ require (
 	github.com/ugorji/go/codec v1.2.12 // indirect
 	github.com/wzshiming/socks5 v0.7.0 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
-	github.com/yeqown/reedsolomon v1.0.0 // indirect
 	github.com/ysmood/fetchup v0.2.3 // indirect
 	github.com/ysmood/goob v0.4.0 // indirect
 	github.com/ysmood/got v0.40.0 // indirect

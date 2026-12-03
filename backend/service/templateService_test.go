@@ -247,3 +247,45 @@ func TestTemplateMathFunctions(t *testing.T) {
 		}
 	}
 }
+
+// GenerateQRCode backs the qr template function. The table must keep its
+// grid size and orientation so QR codes in emails stay the same size and scan.
+func TestGenerateQRCode(t *testing.T) {
+	out, err := GenerateQRCode("https://a.io", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "<table") || !strings.HasSuffix(out, "</table>") {
+		t.Fatalf("not a table: %.60s", out)
+	}
+	rows := strings.Split(strings.TrimSuffix(out, "</tr></table>"), "</tr>")
+	// a 12 character URL at level Q is a version 2 code, 25 by 25 modules
+	if len(rows) != 25 {
+		t.Fatalf("expected 25 rows, got %d", len(rows))
+	}
+	for i, row := range rows {
+		if n := strings.Count(row, "<td "); n != 25 {
+			t.Fatalf("row %d: expected 25 cells, got %d", i, n)
+		}
+	}
+	// the top left finder pattern starts with 7 dark modules and a light separator
+	cells := strings.Split(rows[0], "<td ")[1:]
+	for x := 0; x < 7; x++ {
+		if !strings.Contains(cells[x], `bgcolor="#000000"`) {
+			t.Fatalf("finder cell %d is not dark", x)
+		}
+	}
+	if !strings.Contains(cells[7], `bgcolor="#FFFFFF"`) {
+		t.Fatal("finder separator is not light")
+	}
+	if !strings.Contains(cells[0], `width="3"`) {
+		t.Fatal("dot size argument not used")
+	}
+
+	if _, err := GenerateQRCode(); err == nil {
+		t.Fatal("expected error without a URL")
+	}
+	if _, err := GenerateQRCode(42); err == nil {
+		t.Fatal("expected error for a non string URL")
+	}
+}

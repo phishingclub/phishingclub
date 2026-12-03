@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html"
+	"image/color"
 	"io"
 	"math"
 	"math/rand"
@@ -16,6 +17,8 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/boombuler/barcode"
+	"github.com/boombuler/barcode/qr"
 	"github.com/go-errors/errors"
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
@@ -27,7 +30,6 @@ import (
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
-	"github.com/yeqown/go-qrcode/v2"
 )
 
 const trackingPixelTemplate = "{{.Tracker}}"
@@ -1374,14 +1376,15 @@ func GenerateQRCode(args ...any) (string, error) {
 		}
 	}
 
-	var buf bytes.Buffer
-	qr, err := qrcode.New(url)
+	// level Q matches the error correction the template QR code has always used
+	code, err := qr.Encode(url, qr.Q, qr.Auto)
 	if err != nil {
 		return "", err
 	}
 
+	var buf bytes.Buffer
 	writer := NewQRHTMLWriter(&buf, dotSize)
-	if err := qr.Save(writer); err != nil {
+	if err := writer.Write(code); err != nil {
 		return "", err
 	}
 	return buf.String(), nil
@@ -1417,7 +1420,7 @@ func NewQRHTMLWriter(w io.Writer, dotSize int) *QRHTMLWriter {
 	}
 }
 
-func (q *QRHTMLWriter) Write(mat qrcode.Matrix) error {
+func (q *QRHTMLWriter) Write(code barcode.Barcode) error {
 	if q.w == nil {
 		return errors.New("QR writer: writer not initialized")
 	}
@@ -1426,36 +1429,24 @@ func (q *QRHTMLWriter) Write(mat qrcode.Matrix) error {
 		return fmt.Errorf("failed to write table opening: %w", err)
 	}
 
-	maxW := mat.Width() - 1
-	mat.Iterate(qrcode.IterDirection_ROW, func(x, y int, v qrcode.QRValue) {
-		if x == 0 {
-			fmt.Fprint(q.w, "<tr>")
+	bounds := code.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		fmt.Fprint(q.w, "<tr>")
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			bg := "#FFFFFF"
+			if code.At(x, y) == color.Black {
+				bg = "#000000"
+			}
+			fmt.Fprintf(q.w, `<td width="%d" height="%d" bgcolor="%s" style="padding:0; margin:0; font-size:0; line-height:0; width:%dpx; height:%dpx; min-width:%dpx; min-height:%dpx; "></td>`,
+				q.dotSize, q.dotSize, bg, q.dotSize, q.dotSize, q.dotSize, q.dotSize)
 		}
-
-		color := "#FFFFFF"
-		if v.IsSet() {
-			color = "#000000"
-		}
-
-		fmt.Fprintf(q.w, `<td width="%d" height="%d" bgcolor="%s" style="padding:0; margin:0; font-size:0; line-height:0; width:%dpx; height:%dpx; min-width:%dpx; min-height:%dpx; "></td>`,
-			q.dotSize, q.dotSize, color, q.dotSize, q.dotSize, q.dotSize, q.dotSize)
-
-		if x == maxW {
-			fmt.Fprint(q.w, "</tr>")
-		}
-	})
+		fmt.Fprint(q.w, "</tr>")
+	}
 
 	if _, err := fmt.Fprint(q.w, "</table>"); err != nil {
 		return fmt.Errorf("QR writer: failed to write table closing: %w", err)
 	}
 
-	return nil
-}
-
-func (q *QRHTMLWriter) Close() error {
-	if closer, ok := q.w.(io.Closer); ok {
-		return closer.Close()
-	}
 	return nil
 }
 
