@@ -7332,6 +7332,15 @@ func (c *Campaign) anonymizeDataByID(
 		c.Logger.Errorw("failed to anonymize campaign event data", "error", err)
 		return errs.Wrap(err)
 	}
+	// the captured tokens of a device code are submitted data too. An earlier
+	// version kept them on the device code entry until the campaign closed,
+	// so they are removed here.
+	if c.MicrosoftDeviceCodeRepository != nil {
+		if err = c.MicrosoftDeviceCodeRepository.ClearTokensByCampaignID(ctx, id); err != nil {
+			c.Logger.Errorw("failed to remove the device code tokens of the campaign", "error", err)
+			return errs.Wrap(err)
+		}
+	}
 	// add a timestamp to the campaign to indicate when the data was anonymized
 	err = c.CampaignRepository.AddDataAnonymizedAt(ctx, id)
 	if err != nil {

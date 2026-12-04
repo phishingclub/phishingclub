@@ -727,6 +727,12 @@ func (s *Program) anonymizeClaimedProgramData(ctx context.Context, id *uuid.UUID
 		if err := s.ProgramRepository.ScrubCampaignEventData(ctx, campaignID); err != nil {
 			return 0, errs.Wrap(err)
 		}
+		// tokens that an earlier version kept on the device code entries
+		if s.CampaignService != nil && s.CampaignService.MicrosoftDeviceCodeRepository != nil {
+			if err := s.CampaignService.MicrosoftDeviceCodeRepository.ClearTokensByCampaignID(ctx, campaignID); err != nil {
+				return 0, errs.Wrap(err)
+			}
+		}
 		if err := s.ProgramRepository.SetCampaignDataAnonymizedAt(ctx, campaignID); err != nil {
 			return 0, errs.Wrap(err)
 		}

@@ -603,23 +603,9 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 		s.Logger.Errorw("failed to get campaign for submit event", "error", err)
 		return errs.Wrap(err)
 	}
-	// fail closed: treat as anonymous so captured tokens are never persisted
-	isAnon := campaignAnonymous(campaign)
-
-	// we have tokens, so mark the entry as captured. for an anonymous campaign the
-	// captured tokens are never persisted, so the working table holds no
-	// credentials linked to a recipient; only the fact of capture is recorded.
-	accessTok, refreshTok, idTok := tokenResp.AccessToken, tokenResp.RefreshToken, tokenResp.IDToken
-	if isAnon {
-		accessTok, refreshTok, idTok = "", "", ""
-	}
-	stored, err := s.MicrosoftDeviceCodeRepository.MarkCaptured(
-		ctx,
-		&entryID,
-		accessTok,
-		refreshTok,
-		idTok,
-	)
+	// we have tokens, so mark the entry as captured. The tokens are not kept
+	// on the entry, only the fact of capture is.
+	stored, err := s.MicrosoftDeviceCodeRepository.MarkCaptured(ctx, &entryID)
 	if err != nil {
 		s.Logger.Errorw("failed to mark device code as captured", "error", err)
 		return errs.Wrap(err)

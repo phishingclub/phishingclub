@@ -202,4 +202,67 @@ func TestRecipientDeleteRemovesDeviceCodes(t *testing.T) {
 	if n := events(kept); n != 1 {
 		t.Fatalf("the capture of a replaced entry stored %d events, want 1", n)
 	}
+
+	// a capture marks the entry and keeps no tokens on it, the capture is
+	// saved as an event
+	if err := svc.pollAndCapture(p.ctx, load(creating)); err != nil {
+		t.Fatalf("poll of an entry: %v", err)
+	}
+	if row := load(creating); !row.Captured || row.AccessToken != "" || row.RefreshToken != "" || row.IDToken != "" {
+		t.Fatalf("a capture must mark the entry and keep no tokens on it: captured %v, token %q", row.Captured, row.AccessToken)
+	}
+	if events(creating) == 0 {
+		t.Fatal("the capture saved no event")
+	}
+}
+
+// TestAnonymizeDataRemovesDeviceCodeTokens: Anonymize Data on an open
+// campaign removes the captured tokens kept on its device code entries. The
+// entries stay, a captured one stays captured, and another campaign keeps
+// its tokens.
+func TestAnonymizeDataRemovesDeviceCodeTokens(t *testing.T) {
+	p := newProgramLifecycleTest(t)
+	now := time.Now().UTC()
+	expires := now.Add(time.Hour)
+	campaignID := seedCampaign(t, p.db, nil, nil, nil, nil)
+	otherID := seedCampaign(t, p.db, nil, nil, nil, nil)
+	entry := func(campaign uuid.UUID, captured bool, token string) uuid.UUID {
+		id, recipientID := uuid.New(), uuid.New()
+		if err := p.db.Create(&database.MicrosoftDeviceCode{
+			ID: &id, CreatedAt: &now, UpdatedAt: &now, ExpiresAt: &expires,
+			DeviceCode: "device", UserCode: "USER", VerificationURI: "https://example.test/device",
+			ClientID: "client", CampaignID: &campaign, RecipientID: &recipientID,
+			Captured: captured, AccessToken: token, RefreshToken: token, IDToken: token,
+		}).Error; err != nil {
+			t.Fatalf("insert device code: %v", err)
+		}
+		return id
+	}
+	read := func(id uuid.UUID) database.MicrosoftDeviceCode {
+		var row database.MicrosoftDeviceCode
+		if err := p.db.Where("id = ?", id.String()).First(&row).Error; err != nil {
+			t.Fatalf("read device code: %v", err)
+		}
+		return row
+	}
+	captured := entry(campaignID, true, "secret")
+	pending := entry(campaignID, false, "")
+	other := entry(otherID, true, "secret")
+
+	if err := p.svc.CampaignService.AnonymizeDataByID(p.ctx, authorizedSession(t), &campaignID); err != nil {
+		t.Fatalf("anonymize data: %v", err)
+	}
+	row := read(captured)
+	if row.AccessToken != "" || row.RefreshToken != "" || row.IDToken != "" {
+		t.Fatalf("tokens were kept after Anonymize Data: %q %q %q", row.AccessToken, row.RefreshToken, row.IDToken)
+	}
+	if !row.Captured {
+		t.Fatal("a captured entry must stay captured, or it is polled again")
+	}
+	if read(pending).Captured || read(pending).DeviceCode != "device" {
+		t.Fatal("a pending entry was changed")
+	}
+	if read(other).AccessToken != "secret" {
+		t.Fatal("the tokens of another campaign were removed")
+	}
 }

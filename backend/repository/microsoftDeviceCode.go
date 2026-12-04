@@ -90,21 +90,18 @@ func (r *MicrosoftDeviceCode) GetAllPendingNotExpired(ctx context.Context) ([]*m
 	return result, nil
 }
 
-// MarkCaptured marks a microsoft device code entry as captured and stores the
-// tokens. It returns false when the entry is gone, as after it was replaced
-// or deleted while the code was polled.
+// MarkCaptured marks the entry as captured and reports whether the entry was
+// still there. The tokens are not kept on the entry: the capture is saved as
+// a campaign event, which follows the data settings of the campaign.
 func (r *MicrosoftDeviceCode) MarkCaptured(
 	ctx context.Context,
 	id *uuid.UUID,
-	accessToken string,
-	refreshToken string,
-	idToken string,
 ) (bool, error) {
 	row := map[string]any{
 		"captured":      true,
-		"access_token":  accessToken,
-		"refresh_token": refreshToken,
-		"id_token":      idToken,
+		"access_token":  "",
+		"refresh_token": "",
+		"id_token":      "",
 	}
 	AddUpdatedAt(row)
 	res := r.DB.WithContext(ctx).Model(&database.MicrosoftDeviceCode{}).
@@ -146,6 +143,22 @@ func (r *MicrosoftDeviceCode) DeleteByRecipientID(ctx context.Context, recipient
 	res := r.DB.WithContext(ctx).
 		Where("recipient_id = ?", recipientID.String()).
 		Delete(&database.MicrosoftDeviceCode{})
+	return errs.Wrap(res.Error)
+}
+
+// ClearTokensByCampaignID removes the captured tokens that an earlier version
+// kept on the device code entries of the campaign. The entries stay, so a
+// captured one is not polled again and a pending one still works.
+func (r *MicrosoftDeviceCode) ClearTokensByCampaignID(ctx context.Context, campaignID *uuid.UUID) error {
+	row := map[string]any{
+		"access_token":  "",
+		"refresh_token": "",
+		"id_token":      "",
+	}
+	AddUpdatedAt(row)
+	res := r.DB.WithContext(ctx).Model(&database.MicrosoftDeviceCode{}).
+		Where("campaign_id = ?", campaignID.String()).
+		Updates(row)
 	return errs.Wrap(res.Error)
 }
 
