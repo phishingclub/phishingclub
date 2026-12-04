@@ -44,6 +44,7 @@ func newProgramTestDBExecMode(t *testing.T, execMode string, more ...testdb.Step
 			&database.ProgramWebhook{},
 			&database.CampaignTemplate{},
 			&database.CampaignTemplateLanguage{},
+			&database.ResourceTag{},
 			&database.Recipient{},
 			&database.Event{},
 		),
