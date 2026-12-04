@@ -75,6 +75,7 @@
 	import AutoRefresh from '$lib/components/AutoRefresh.svelte';
 	import CheckboxField from '$lib/components/CheckboxField.svelte';
 	import ConditionalDisplay from '$lib/components/ConditionalDisplay.svelte';
+	import { displayMode, showsSimulation } from '$lib/store/displayMode';
 	import ToolTip from '$lib/components/ToolTip.svelte';
 	import LanguageRouteFields from '$lib/components/LanguageRouteFields.svelte';
 	import { languageName } from '$lib/utils/languages.js';
@@ -3065,49 +3066,52 @@
 								/>
 							</div>
 
-							<div class="w-full">
-								<SelectSquare
-									disabled={modalMode === 'update' ||
-										((selfManagedPool || selfManagedLanguages) && !formValues.isAnonymous)}
-									toolTipText="No names, emails, IPs or entered data are stored."
-									label="Anonymous campaign?"
-									options={saveSubbmitedDataOptions}
-									bind:value={formValues.isAnonymous}
-								/>
-								{#if selfManagedPool && (formValues.isAnonymous || modalMode !== 'update')}
-									<p class="mb-4 text-sm text-slate-600 dark:text-gray-300">
-										Anonymous self managed campaigns can use only one template, because you send
-										each email yourself.
-									</p>
-								{:else if selfManagedLanguages && (formValues.isAnonymous || modalMode !== 'update')}
-									<p class="mb-4 text-sm text-slate-600 dark:text-gray-300">
-										Anonymous self managed campaigns can use only one language, because you send
-										each email yourself.
-									</p>
-								{/if}
-								{#if modalMode === 'update'}
-									<p
-										class="flex items-start gap-1.5 mb-4 text-sm text-slate-600 dark:text-gray-300"
-									>
-										<svg
-											xmlns="http://www.w3.org/2000/svg"
-											class="h-4 w-4 mt-0.5 flex-shrink-0"
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke="currentColor"
-											aria-hidden="true"
+							<!-- red team mode does not offer anonymous campaigns. One that is anonymous through the campaign defaults still shows it -->
+							{#if showsSimulation($displayMode) || formValues.isAnonymous}
+								<div class="w-full">
+									<SelectSquare
+										disabled={modalMode === 'update' ||
+											((selfManagedPool || selfManagedLanguages) && !formValues.isAnonymous)}
+										toolTipText="No names, emails, IPs or entered data are stored."
+										label="Anonymous campaign?"
+										options={saveSubbmitedDataOptions}
+										bind:value={formValues.isAnonymous}
+									/>
+									{#if selfManagedPool && (formValues.isAnonymous || modalMode !== 'update')}
+										<p class="mb-4 text-sm text-slate-600 dark:text-gray-300">
+											Anonymous self managed campaigns can use only one template, because you send
+											each email yourself.
+										</p>
+									{:else if selfManagedLanguages && (formValues.isAnonymous || modalMode !== 'update')}
+										<p class="mb-4 text-sm text-slate-600 dark:text-gray-300">
+											Anonymous self managed campaigns can use only one language, because you send
+											each email yourself.
+										</p>
+									{/if}
+									{#if modalMode === 'update'}
+										<p
+											class="flex items-start gap-1.5 mb-4 text-sm text-slate-600 dark:text-gray-300"
 										>
-											<path
-												stroke-linecap="round"
-												stroke-linejoin="round"
-												stroke-width="2"
-												d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-											/>
-										</svg>
-										Anonymous mode is fixed once the campaign is created and cannot be changed.
-									</p>
-								{/if}
-							</div>
+											<svg
+												xmlns="http://www.w3.org/2000/svg"
+												class="h-4 w-4 mt-0.5 flex-shrink-0"
+												fill="none"
+												viewBox="0 0 24 24"
+												stroke="currentColor"
+												aria-hidden="true"
+											>
+												<path
+													stroke-linecap="round"
+													stroke-linejoin="round"
+													stroke-width="2"
+													d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+												/>
+											</svg>
+											Anonymous mode is fixed once the campaign is created and cannot be changed.
+										</p>
+									{/if}
+								</div>
+							{/if}
 
 							{#if formValues.isAnonymous}
 								<div
@@ -3117,14 +3121,17 @@
 									are never stored for anonymous campaigns.
 								</div>
 							{:else}
-								<div class="w-full">
-									<SelectSquare
-										toolTipText="Consider privacy when saving data."
-										label="Save submitted data?"
-										options={saveSubbmitedDataOptions}
-										bind:value={formValues.saveSubmittedData}
-									/>
-								</div>
+								<!-- red team mode has no choice here: data is saved unless the campaign defaults say otherwise -->
+								<ConditionalDisplay show="simulation">
+									<div class="w-full">
+										<SelectSquare
+											toolTipText="Consider privacy when saving data."
+											label="Save submitted data?"
+											options={saveSubbmitedDataOptions}
+											bind:value={formValues.saveSubmittedData}
+										/>
+									</div>
+								</ConditionalDisplay>
 
 								<ConditionalDisplay show="blackbox">
 									<div class="w-full">
