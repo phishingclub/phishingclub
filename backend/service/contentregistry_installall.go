@@ -34,6 +34,9 @@ const (
 	installAllBroken = "broken"
 	// the install overwrites a global report template, which needs a confirm.
 	installAllReportTemplate = "reportTemplate"
+	// the install brings a remote browser or script package and the Bait Box
+	// is not set to allow packages that run code.
+	installAllCode = "code"
 )
 
 // InstallAllVariable is one variable an install in the plan reads. PackageID is
@@ -201,7 +204,7 @@ func (s *ContentRegistry) PlanInstallAll(
 	}
 
 	for _, p := range candidates {
-		plan.Packages = append(plan.Packages, installAllPackage(p, manifests, installed))
+		plan.Packages = append(plan.Packages, installAllPackage(p, manifests, installed, reg.AllowCodePackages))
 	}
 	sort.SliceStable(plan.Packages, func(i, j int) bool {
 		a, b := plan.Packages[i], plan.Packages[j]
@@ -266,10 +269,11 @@ func (s *ContentRegistry) lookupManifests(
 
 // installAllPackage builds the plan entry of one package: what its install
 // brings along, the variables it reads and whether it can be installed in bulk.
+// allowCode is the registry setting for packages that run code.
 // It follows what planInstall does with the verified archives: the packages the
 // root references that are not installed, and the packages those reference.
 func installAllPackage(
-	p registry.PackageSummary, manifests map[string]manifestLookup, installed map[string]bool,
+	p registry.PackageSummary, manifests map[string]manifestLookup, installed map[string]bool, allowCode bool,
 ) InstallAllPackage {
 	id := p.Namespace + "/" + p.Name
 	out := InstallAllPackage{
@@ -335,6 +339,14 @@ func installAllPackage(
 		}
 	}
 	share := sharesVariables(root.m)
+	// a package that runs code blocks before a report template, since no confirm lifts it
+	if !allowCode {
+		for _, m := range pkgs {
+			if runsCode(m.Type) {
+				block(installAllCode, m.ID)
+			}
+		}
+	}
 	for _, m := range pkgs {
 		if m.Type == "reporttemplate" {
 			block(installAllReportTemplate, m.ID)

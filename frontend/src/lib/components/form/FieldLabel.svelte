@@ -26,8 +26,9 @@
 		</span>
 	{/if}
 	{#if toolTipText && toolTipText.length > 0}
+		<!-- a line break in the text starts a new line in the tooltip -->
 		<ToolTip>
-			{toolTipText}
+			{#each toolTipText.split('\n') as line, i}{#if i > 0}<br />{/if}{line}{/each}
 		</ToolTip>
 	{/if}
 </span>

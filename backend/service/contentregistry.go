@@ -296,6 +296,9 @@ type RegistryView struct {
 	URL         string `json:"url"`
 	InsecureTLS bool   `json:"insecureTLS"`
 	HasToken    bool   `json:"hasToken"`
+	// AllowCodePackages is true when remote browser and script packages may
+	// install from this registry.
+	AllowCodePackages bool `json:"allowCodePackages"`
 }
 
 // RegistryStatusView reports whether one registry answered its info endpoint.
@@ -421,7 +424,7 @@ func (s *ContentRegistry) checkRegistryCompatible(info *registry.RegistryInfo) e
 }
 
 func (s *ContentRegistry) AddRegistry(
-	ctx context.Context, session *model.Session, name, url, token string, insecure bool,
+	ctx context.Context, session *model.Session, name, url, token string, insecure, allowCodePackages bool,
 ) (_ *uuid.UUID, err error) {
 	ae, err := s.authorize(session, "Registry.Add")
 	if err != nil {
@@ -431,6 +434,7 @@ func (s *ContentRegistry) AddRegistry(
 	name = strings.TrimSpace(name)
 	url = strings.TrimSpace(url)
 	ae.Details["url"] = auditURL(url)
+	ae.Details["allowCodePackages"] = allowCodePackages
 	token = strings.TrimSpace(token)
 	if name == "" || url == "" {
 		return nil, errs.NewValidationError(fmt.Errorf("name and URL are required"))
@@ -451,10 +455,11 @@ func (s *ContentRegistry) AddRegistry(
 		return nil, err
 	}
 	row := &database.Registry{
-		Name:        name,
-		URL:         strings.TrimRight(url, "/"),
-		Token:       token,
-		InsecureTLS: insecure,
+		Name:              name,
+		URL:               strings.TrimRight(url, "/"),
+		Token:             token,
+		InsecureTLS:       insecure,
+		AllowCodePackages: allowCodePackages,
 	}
 	id, err := s.RegistryRepository.InsertRegistry(ctx, row)
 	if err != nil {
@@ -473,6 +478,9 @@ type UpdateRegistryInput struct {
 	Token      string
 	ClearToken bool
 	Insecure   bool
+	// AllowCodePackages lets remote browser and script packages install from
+	// the registry.
+	AllowCodePackages bool
 }
 
 // UpdateRegistry edits a stored registry, see UpdateRegistryInput.
@@ -485,6 +493,7 @@ func (s *ContentRegistry) UpdateRegistry(
 	}
 	defer s.auditFailure(ae, &err)
 	ae.Details["registryId"] = id.String()
+	ae.Details["allowCodePackages"] = in.AllowCodePackages
 	if strings.TrimSpace(in.Token) != "" {
 		ae.Details["tokenChanged"] = true
 	}
@@ -519,7 +528,8 @@ func (s *ContentRegistry) UpdateRegistry(
 	if _, err := s.testConnection(ctx, client); err != nil {
 		return connectError(url, err)
 	}
-	if err := s.RegistryRepository.UpdateRegistry(ctx, id, name, url, token, in.Insecure); err != nil {
+	err = s.RegistryRepository.UpdateRegistry(ctx, id, name, url, token, in.Insecure, in.AllowCodePackages)
+	if err != nil {
 		return errs.Wrap(err)
 	}
 	s.AuditLogAuthorized(ae)
@@ -569,11 +579,12 @@ func (s *ContentRegistry) ListRegistries(ctx context.Context, session *model.Ses
 	out := make([]RegistryView, len(rows))
 	for i, r := range rows {
 		out[i] = RegistryView{
-			ID:          r.ID.String(),
-			Name:        r.Name,
-			URL:         r.URL,
-			InsecureTLS: r.InsecureTLS,
-			HasToken:    r.Token != "",
+			ID:                r.ID.String(),
+			Name:              r.Name,
+			URL:               r.URL,
+			InsecureTLS:       r.InsecureTLS,
+			HasToken:          r.Token != "",
+			AllowCodePackages: r.AllowCodePackages,
 		}
 	}
 	return out, nil

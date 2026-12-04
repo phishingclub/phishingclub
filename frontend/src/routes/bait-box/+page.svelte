@@ -140,6 +140,7 @@
 	let regURL = '';
 	let regToken = '';
 	let regInsecure = 'false';
+	let regAllowCode = false;
 	let addError = '';
 
 	// edit registry modal. the token field stays blank and only overwrites the
@@ -152,6 +153,7 @@
 	let editURL = '';
 	let editToken = '';
 	let editInsecure = 'false';
+	let editAllowCode = false;
 	let editClearToken = false;
 	let editHadToken = false;
 	let editError = '';
@@ -671,6 +673,10 @@
 				return names
 					? `The token may not read ${names}.`
 					: 'The token may not read this package.';
+			case 'code':
+				return names
+					? `Installs ${names}, which ${by.length === 1 ? 'runs' : 'run'} code on this server. Edit the Bait Box and turn on "Allow code packages".`
+					: 'Runs code on this server. Edit the Bait Box and turn on "Allow code packages".';
 			default:
 				return names ? `Could not read ${names}.` : 'Could not be read from the Bait Box.';
 		}
@@ -830,6 +836,10 @@
 	// referenced packages the token may not read. they may exist, so they get the token
 	// message rather than the missing package one, and they block the install too.
 	$: confirmRefusedDeps = confirmInstallFull?.refusedDependencies || [];
+	// the packages this install would write that run code on the server, and whether
+	// the Bait Box allows them. a blocked install is disabled like a broken one.
+	$: confirmCodePackages = confirmInstallFull?.codePackages || [];
+	$: confirmCodeBlocked = !!confirmInstallFull?.codeBlocked;
 	// the variable inputs collected in the install modal, keyed as varKeyOf gives and
 	// filled from each variable default when the manifest loads, picks excepted.
 	let installVars = {};
@@ -853,6 +863,13 @@
 			`This package cannot be installed. It references ${what} on the Bait Box ` +
 			`(${deps.join(', ')}). Ask the package author to republish it against the current ` +
 			'package address.'
+		);
+	}
+	// the one message for a package that runs code when the Bait Box does not allow it.
+	function codeBlockedMessage(ids) {
+		return (
+			`This package cannot be installed. ${ids.join(', ')} ${ids.length === 1 ? 'runs' : 'run'} ` +
+			'code on this server. Edit the Bait Box and turn on "Allow code packages".'
 		);
 	}
 	// server messages start lower case and have no full stop.
@@ -911,6 +928,10 @@
 		}
 		if (confirmRefusedDeps.length) {
 			installVarsError = `This package cannot be installed. ${sentence(confirmInstallFull.refusedMessage)}`;
+			return;
+		}
+		if (confirmCodeBlocked) {
+			installVarsError = codeBlockedMessage(confirmCodePackages);
 			return;
 		}
 		if (installBlocked) {
@@ -1464,12 +1485,19 @@
 		regURL = '';
 		regToken = '';
 		regInsecure = 'false';
+		regAllowCode = false;
 		addError = '';
 		showAddRegistry = true;
 	}
 	async function submitAddRegistry() {
 		addSubmitting = true;
-		const res = await api.registry.add(regName, regURL, regToken, regInsecure === 'true');
+		const res = await api.registry.add(
+			regName,
+			regURL,
+			regToken,
+			regInsecure === 'true',
+			regAllowCode
+		);
 		addSubmitting = false;
 		if (res.success) {
 			addToast('Bait Box added', 'Success');
@@ -1491,6 +1519,7 @@
 		editClearToken = false;
 		editHadToken = !!selectedRegistry.hasToken;
 		editInsecure = selectedRegistry.insecureTLS ? 'true' : 'false';
+		editAllowCode = !!selectedRegistry.allowCodePackages;
 		editError = '';
 		showEditRegistry = true;
 	}
@@ -1502,7 +1531,8 @@
 			editURL,
 			editClearToken ? '' : editToken,
 			editInsecure === 'true',
-			editClearToken
+			editClearToken,
+			editAllowCode
 		);
 		editSubmitting = false;
 		if (res.success) {
@@ -2982,6 +3012,13 @@ Escape closes, the arrows page through the screenshots -->
 					on:change={(e) => (regInsecure = e.currentTarget.checked ? 'true' : 'false')}
 					>Allow self signed TLS</CheckboxField
 				>
+				<CheckboxField
+					id="allowCode"
+					inline
+					bind:value={regAllowCode}
+					toolTipText={'Remote browser and script packages run code on this server.\nTurn this on only if you trust everyone who can publish to this Bait Box.'}
+					>Allow code packages</CheckboxField
+				>
 			</div>
 			<FormError message={addError} />
 			<FormFooter
@@ -3036,6 +3073,13 @@ Escape closes, the arrows page through the screenshots -->
 					value={editInsecure === 'true'}
 					on:change={(e) => (editInsecure = e.currentTarget.checked ? 'true' : 'false')}
 					>Allow self signed TLS</CheckboxField
+				>
+				<CheckboxField
+					id="editAllowCode"
+					inline
+					bind:value={editAllowCode}
+					toolTipText={'Remote browser and script packages run code on this server.\nTurn this on only if you trust everyone who can publish to this Bait Box.'}
+					>Allow code packages</CheckboxField
 				>
 			</div>
 			<FormError message={editError} />
@@ -3995,6 +4039,28 @@ Escape closes, the arrows page through the screenshots -->
 							</p>
 						</div>
 					{/if}
+					<!-- packages that run code on the server. a Bait Box that does not allow them
+					blocks the install, otherwise the notice only names them -->
+					{#if confirmCodeBlocked}
+						<div
+							class="rounded-md border-2 border-amber-200 bg-amber-50/60 p-3 dark:border-amber-500/30 dark:bg-amber-900/10"
+						>
+							<p class="text-sm text-amber-700 dark:text-amber-400">
+								{codeBlockedMessage(confirmCodePackages)}
+							</p>
+						</div>
+					{:else if confirmCodePackages.length}
+						<div
+							class="rounded-md border-2 border-amber-200 bg-amber-50/60 p-3 dark:border-amber-500/30 dark:bg-amber-900/10"
+						>
+							<p class="text-sm text-amber-700 dark:text-amber-400">
+								{confirmCodePackages.join(', ')}
+								{confirmCodePackages.length === 1
+									? "runs its author's code"
+									: "run their authors' code"} on this server.
+							</p>
+						</div>
+					{/if}
 
 					<!-- a required pick the operator owns no entity of blocks the install, so the
 					notice stays above the scroll region and the Install button is disabled -->
@@ -4161,7 +4227,10 @@ Escape closes, the arrows page through the screenshots -->
 				<FormFooter
 					closeModal={() => (confirmInstallVisible = false)}
 					isSubmitting={installVarsSubmitting}
-					disabled={confirmBrokenDeps.length > 0 || confirmRefusedDeps.length > 0 || installBlocked}
+					disabled={confirmBrokenDeps.length > 0 ||
+						confirmRefusedDeps.length > 0 ||
+						confirmCodeBlocked ||
+						installBlocked}
 					okText="Install"
 				/>
 			</div>

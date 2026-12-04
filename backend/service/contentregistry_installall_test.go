@@ -181,6 +181,52 @@ func TestPlanInstallAll(t *testing.T) {
 	}
 }
 
+// TestPlanInstallAllCodePackages: a package that runs code, and a bundle that
+// brings one, is left out of the bulk install unless the registry allows
+// packages that run code.
+func TestPlanInstallAllCodePackages(t *testing.T) {
+	h := newRegFixture(t)
+	manifests := []registry.Manifest{
+		planManifest("acme/kit", "bundle", []string{"acme/login", "acme/rb"}),
+		planManifest("acme/login", "page", nil),
+		planManifest("acme/rb", "remotebrowser", nil),
+		planManifest("acme/hook", "script", nil),
+	}
+	listed := []string{"acme/kit", "acme/login", "acme/rb", "acme/hook"}
+	srv := fakePlanRegistry(t, listed, manifests)
+	for _, allow := range []bool{false, true} {
+		name := "Box"
+		if allow {
+			name = "Open Box"
+		}
+		id, err := h.s.RegistryRepository.InsertRegistry(
+			h.ctx, &database.Registry{Name: name, URL: srv.URL, InsecureTLS: true, AllowCodePackages: allow},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := h.s.PlanInstallAll(h.ctx, h.session, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"acme/kit": "acme/rb", "acme/rb": "acme/rb", "acme/hook": "acme/hook"}
+		for _, p := range plan.Packages {
+			by, code := want[p.ID]
+			switch {
+			case allow || !code:
+				if p.Blocked != "" {
+					t.Fatalf("allow %v: %s is blocked: %s", allow, p.ID, p.Blocked)
+				}
+			case p.Blocked != installAllCode || strings.Join(p.BlockedBy, " ") != by:
+				t.Fatalf("%s: blocked %q by %v", p.ID, p.Blocked, p.BlockedBy)
+			}
+		}
+		if len(plan.Packages) != len(listed) {
+			t.Fatalf("packages: %d", len(plan.Packages))
+		}
+	}
+}
+
 // TestPlanInstallAllStopsWhenUnreachable: when the Bait Box stops answering the
 // plan fails, so packages are never reported as unreadable one by one.
 func TestPlanInstallAllStopsWhenUnreachable(t *testing.T) {

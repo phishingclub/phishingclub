@@ -52,15 +52,18 @@ func (r *Registry) GetRegistryByID(ctx context.Context, id *uuid.UUID) (*databas
 }
 
 // UpdateRegistry stores a new name, url, token and insecure flag
-func (r *Registry) UpdateRegistry(ctx context.Context, id *uuid.UUID, name, url, token string, insecure bool) error {
+func (r *Registry) UpdateRegistry(
+	ctx context.Context, id *uuid.UUID, name, url, token string, insecure, allowCodePackages bool,
+) error {
 	return r.DB.WithContext(ctx).Model(&database.Registry{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
-			"name":         name,
-			"url":          url,
-			"token":        token,
-			"insecure_tls": insecure,
-			"updated_at":   now(),
+			"name":                name,
+			"url":                 url,
+			"token":               token,
+			"insecure_tls":        insecure,
+			"allow_code_packages": allowCodePackages,
+			"updated_at":          now(),
 		}).Error
 }
 

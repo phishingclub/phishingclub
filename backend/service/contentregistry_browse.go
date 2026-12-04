@@ -138,11 +138,17 @@ type InspectResult struct {
 	// RefusedDependencies lists the referenced package ids the registry refused to
 	// read with this token. They may exist, so they are kept apart from
 	// BrokenDependencies, and RefusedMessage carries the token refused message.
-	RefusedDependencies []string            `json:"refusedDependencies,omitempty"`
-	RefusedMessage      string              `json:"refusedMessage,omitempty"`
-	Attachments         []InspectAttachment `json:"attachments"`
-	Assets              []InspectAsset      `json:"assets"`
-	Files               []InspectFile       `json:"files"`
+	RefusedDependencies []string `json:"refusedDependencies,omitempty"`
+	RefusedMessage      string   `json:"refusedMessage,omitempty"`
+	// CodePackages lists the ids of the remote browser and script packages an
+	// install would write: the package itself and the ones it references that
+	// are not installed yet. CodeBlocked is set when the registry does not allow
+	// them, so the install would be refused.
+	CodePackages []string            `json:"codePackages,omitempty"`
+	CodeBlocked  bool                `json:"codeBlocked,omitempty"`
+	Attachments  []InspectAttachment `json:"attachments"`
+	Assets       []InspectAsset      `json:"assets"`
+	Files        []InspectFile       `json:"files"`
 }
 
 // errReferencesUnchecked is the inspect error when a referenced package lookup
@@ -228,6 +234,32 @@ func (s *ContentRegistry) Inspect(
 		}
 		return nil, registryError("could not inspect package", checkErr)
 	}
+	// name the packages that run code, so the view can say so before the
+	// install. Only a bundle brings packages of another type. A member that can
+	// not be read here is left out; the install checks every package again.
+	if runsCode(m.Type) {
+		out.CodePackages = append(out.CodePackages, m.ID)
+	}
+	if m.Type == "bundle" {
+		var pending []string
+		for _, id := range depIDs {
+			if resolved[id].vr == nil {
+				continue
+			}
+			if ex, _ := s.RegistryRepository.GetInstalledPackage(ctx, registryID, id); ex != nil {
+				continue
+			}
+			pending = append(pending, id)
+		}
+		if found, lerr := s.lookupManifests(ctx, client, pending); lerr == nil {
+			for _, id := range pending {
+				if dm := found[id].m; dm != nil && runsCode(dm.Type) {
+					out.CodePackages = append(out.CodePackages, id)
+				}
+			}
+		}
+	}
+	out.CodeBlocked = len(out.CodePackages) > 0 && !reg.AllowCodePackages
 	paths := make([]string, 0, len(pkg.Files))
 	for p := range pkg.Files {
 		paths = append(paths, p)

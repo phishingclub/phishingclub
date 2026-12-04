@@ -29,6 +29,9 @@ type Registry struct {
 	URL         string     `gorm:"not null"`
 	Token       string     `gorm:""`
 	InsecureTLS bool       `gorm:"not null;default:false"`
+	// AllowCodePackages lets remote browser and script packages install from
+	// this registry. Their content is code that runs on the server.
+	AllowCodePackages bool `gorm:"not null;default:false"`
 }
 
 func (Registry) TableName() string { return REGISTRY_TABLE }

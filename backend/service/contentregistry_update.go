@@ -1720,6 +1720,11 @@ func (s *ContentRegistry) applyUpdate(
 	if err != nil {
 		return nil, err
 	}
+	// the update writes the package and each member it installs
+	written := append([]*registry.VerifiedPackage{pkg}, mplan.toInstall...)
+	if err := s.checkCodePackagesFor(ctx, ip.RegistryID, written...); err != nil {
+		return nil, err
+	}
 	if len(mplan.toInstall) > 0 {
 		added := make([]string, 0, len(mplan.toInstall))
 		for _, dp := range mplan.toInstall {

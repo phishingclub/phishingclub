@@ -20,6 +20,8 @@ type addRegistryRequest struct {
 	URL      string `json:"url"`
 	Token    string `json:"token"`
 	Insecure bool   `json:"insecure"`
+	// AllowCodePackages lets remote browser and script packages install
+	AllowCodePackages bool `json:"allowCodePackages"`
 }
 
 // AddRegistry connects a new registry
@@ -33,7 +35,7 @@ func (c *ContentRegistry) AddRegistry(g *gin.Context) {
 		return
 	}
 	id, err := c.ContentRegistryService.AddRegistry(
-		g.Request.Context(), session, req.Name, req.URL, req.Token, req.Insecure,
+		g.Request.Context(), session, req.Name, req.URL, req.Token, req.Insecure, req.AllowCodePackages,
 	)
 	if !c.handleErrors(g, err) {
 		return
@@ -47,6 +49,8 @@ type updateRegistryRequest struct {
 	Token      string `json:"token"`
 	ClearToken bool   `json:"clearToken"`
 	Insecure   bool   `json:"insecure"`
+	// AllowCodePackages lets remote browser and script packages install
+	AllowCodePackages bool `json:"allowCodePackages"`
 }
 
 // UpdateRegistry keeps the stored url and token when they are sent empty;
@@ -66,11 +70,12 @@ func (c *ContentRegistry) UpdateRegistry(g *gin.Context) {
 	}
 	err := c.ContentRegistryService.UpdateRegistry(
 		g.Request.Context(), session, id, service.UpdateRegistryInput{
-			Name:       req.Name,
-			URL:        req.URL,
-			Token:      req.Token,
-			ClearToken: req.ClearToken,
-			Insecure:   req.Insecure,
+			Name:              req.Name,
+			URL:               req.URL,
+			Token:             req.Token,
+			ClearToken:        req.ClearToken,
+			Insecure:          req.Insecure,
+			AllowCodePackages: req.AllowCodePackages,
 		},
 	)
 	if !c.handleErrors(g, err) {

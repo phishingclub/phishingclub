@@ -64,7 +64,7 @@ func (tr *tokenRegistry) lastAuth() string {
 func TestRegistryTokenTrimmedOnAdd(t *testing.T) {
 	h := newRegFixture(t)
 	reg := newTokenRegistry(t, "secret")
-	id, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL, "  secret \n", true)
+	id, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL, "  secret \n", true, false)
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -80,7 +80,7 @@ func TestRegistryTokenTrimmedOnAdd(t *testing.T) {
 func TestRegistryAddRefusedTokenMessage(t *testing.T) {
 	h := newRegFixture(t)
 	reg := newTokenRegistry(t, "secret")
-	_, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL, "wrong", true)
+	_, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL, "wrong", true, false)
 	if err == nil {
 		t.Fatal("expected a refused token")
 	}
@@ -97,7 +97,7 @@ func TestRegistryAddTransportErrorIsShort(t *testing.T) {
 	h := newRegFixture(t)
 	reg := newTokenRegistry(t, "")
 	// without the insecure flag the self signed test cert is refused.
-	_, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL, "", false)
+	_, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL, "", false, false)
 	if err == nil {
 		t.Fatal("expected a TLS error")
 	}
@@ -378,14 +378,14 @@ func TestRegistryAuditKeys(t *testing.T) {
 	reg := newTokenRegistry(t, "secret")
 
 	// add: the url is recorded even when the connection test fails.
-	if _, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL+" ", "wrong-token", true); err == nil {
+	if _, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL+" ", "wrong-token", true, false); err == nil {
 		t.Fatal("expected the refused token to fail the add")
 	}
 	add := events("Registry.Add")
 	if len(add) != 1 || add[0]["url"] != reg.srv.URL || add[0]["result"] != "failed" {
 		t.Fatalf("add failure event: %v", add)
 	}
-	rid, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL, "secret", true)
+	rid, err := h.s.AddRegistry(h.ctx, h.session, "Box", reg.srv.URL, "secret", true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

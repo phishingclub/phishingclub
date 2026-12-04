@@ -4702,16 +4702,32 @@ export class API {
 		list: async () => {
 			return await getJSON(this.getPath('/registry'));
 		},
-		add: async (name, url, token, insecure) => {
-			return await postJSON(this.getPath('/registry'), { name, url, token, insecure });
+		add: async (name, url, token, insecure, allowCodePackages = false) => {
+			return await postJSON(this.getPath('/registry'), {
+				name,
+				url,
+				token,
+				insecure,
+				allowCodePackages
+			});
 		},
-		updateRegistry: async (id, name, url, token, insecure, clearToken = false) => {
+		// the server stores allowCodePackages as sent, so pass the current value.
+		updateRegistry: async (
+			id,
+			name,
+			url,
+			token,
+			insecure,
+			clearToken = false,
+			allowCodePackages = false
+		) => {
 			return await patchJSON(this.getPath(`/registry/${id}`), {
 				name,
 				url,
 				token,
 				insecure,
-				clearToken
+				clearToken,
+				allowCodePackages
 			});
 		},
 		remove: async (id) => {

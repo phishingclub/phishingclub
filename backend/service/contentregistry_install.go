@@ -17,6 +17,7 @@ import (
 	"github.com/phishingclub/phishingclub/registry"
 	"github.com/phishingclub/phishingclub/vo"
 	"gopkg.in/yaml.v3"
+	"gorm.io/gorm"
 )
 
 // installAttachmentYAML is one attachment entry. It is shared by the top level
@@ -517,6 +518,9 @@ func (s *ContentRegistry) planInstall(
 	// it off; a plain package has one package, so the mode has no effect.
 	plan.share = sharesVariables(root.Manifest)
 	varPkgs := append([]*registry.VerifiedPackage{root}, plan.toInstall...)
+	if err := s.checkCodePackagesFor(ctx, registryID, varPkgs...); err != nil {
+		return nil, err
+	}
 	if err := checkSharedPicks(varPkgs, plan.share); err != nil {
 		return nil, err
 	}
@@ -928,6 +932,51 @@ func checkDependencyType(parent *registry.Manifest, dep *registry.VerifiedPackag
 		))
 	}
 	return nil
+}
+
+// runsCode reports whether the content of a package of this type is code that
+// runs on the server: the script of a remote browser, or a script that runs on
+// campaign events.
+func runsCode(pkgType string) bool {
+	return pkgType == "remotebrowser" || pkgType == "script"
+}
+
+// checkCodePackages refuses to write a remote browser or script package from
+// a registry that does not allow them, see database.Registry.AllowCodePackages.
+// pkgs are the packages an install or update writes.
+func checkCodePackages(reg *database.Registry, pkgs ...*registry.VerifiedPackage) error {
+	if reg.AllowCodePackages {
+		return nil
+	}
+	for _, pkg := range pkgs {
+		if pkg == nil || pkg.Manifest == nil || !runsCode(pkg.Manifest.Type) {
+			continue
+		}
+		kind := "script"
+		if pkg.Manifest.Type == "remotebrowser" {
+			kind = "remote browser"
+		}
+		return errs.NewValidationError(fmt.Errorf(
+			"%s is a %s package and runs code on this server; "+
+				"edit the Bait Box and turn on \"Allow code packages\"",
+			pkg.Manifest.ID, kind,
+		))
+	}
+	return nil
+}
+
+// checkCodePackagesFor is checkCodePackages with the setting of the registry
+// read from the database. A registry that is gone allows nothing.
+func (s *ContentRegistry) checkCodePackagesFor(
+	ctx context.Context, registryID *uuid.UUID, pkgs ...*registry.VerifiedPackage,
+) error {
+	reg, err := s.RegistryRepository.GetRegistryByID(ctx, registryID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		reg = &database.Registry{}
+	} else if err != nil {
+		return errs.Wrap(err)
+	}
+	return checkCodePackages(reg, pkgs...)
 }
 
 // dataYAMLError is a data.yaml that does not parse. The message names only the

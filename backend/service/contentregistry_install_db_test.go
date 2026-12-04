@@ -373,3 +373,104 @@ func TestCheckPackageBlocks(t *testing.T) {
 		}
 	}
 }
+
+// TestInstallCodePackagesNeedRegistrySetting: a script or remote browser
+// package, alone or as a bundle member, installs only from a registry that
+// allows packages that run code.
+func TestInstallCodePackagesNeedRegistrySetting(t *testing.T) {
+	h := newOwnershipFixture(t)
+	if err := h.db.AutoMigrate(&database.InstalledPackageMember{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pkgs := map[string]fakeArchive{
+		"acme/hook": buildFakeArchive(t, "acme/hook", "script", nil, map[string]string{
+			"content/hook/data.yaml": "scripts:\n  - name: Hook\n    file: script.js\n",
+			"content/hook/script.js": "1",
+		}),
+		"acme/rb": buildFakeArchive(t, "acme/rb", "remotebrowser", nil, map[string]string{
+			"content/rb/data.yaml":  "remoteBrowsers:\n  - name: Browser\n    file: browser.js\n    mode: local\n",
+			"content/rb/browser.js": "1",
+		}),
+		"acme/login": buildFakeArchive(t, "acme/login", "page", nil, map[string]string{
+			"content/login/data.yaml":  "pages:\n  - name: Kit Login\n    file: index.html\n",
+			"content/login/index.html": "<html>login</html>",
+		}),
+		"acme/kit": buildFakeArchive(
+			t, "acme/kit", "bundle", []string{"acme/login", "acme/rb"}, map[string]string{"README.md": "kit"},
+		),
+		"acme/plain": buildFakeArchive(
+			t, "acme/plain", "bundle", []string{"acme/login"}, map[string]string{"README.md": "plain"},
+		),
+	}
+	srv := fakeRegistry(t, pkgs)
+	regID, err := h.s.RegistryRepository.InsertRegistry(
+		h.ctx, &database.Registry{Name: "fake", URL: srv.URL, InsecureTLS: true},
+	)
+	if err != nil {
+		t.Fatalf("insert registry: %v", err)
+	}
+	const refusal = "Allow code packages"
+	for _, name := range []string{"hook", "rb", "kit"} {
+		_, err := h.s.Install(h.ctx, h.session, regID, "acme", name, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), refusal) {
+			t.Fatalf("install of %s: expected a refusal, got %v", name, err)
+		}
+	}
+	all, err := h.s.RegistryRepository.GetAllInstalledPackages(h.ctx)
+	if err != nil {
+		t.Fatalf("list installed: %v", err)
+	}
+	if len(all) != 0 {
+		t.Fatalf("expected nothing installed, got %d rows", len(all))
+	}
+	if _, ok := h.pageIDByName("Kit Login"); ok {
+		t.Fatalf("a member of a refused bundle was created")
+	}
+	// a bundle without such a member installs with the setting off
+	if _, err := h.s.Install(h.ctx, h.session, regID, "acme", "plain", nil, nil); err != nil {
+		t.Fatalf("install of plain: %v", err)
+	}
+
+	// an update that brings a remote browser package into the installed bundle
+	// is refused the same way, and the bundle stays as installed
+	pkgs["acme/plain"] = buildFakeArchive(
+		t, "acme/plain", "bundle", []string{"acme/login", "acme/rb"}, map[string]string{"README.md": "plain two"},
+	)
+	plain, err := h.s.RegistryRepository.GetInstalledPackage(h.ctx, regID, "acme/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.s.Update(h.ctx, h.session, plain.ID, nil, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), refusal) {
+		t.Fatalf("update that adds a remote browser: expected a refusal, got %v", err)
+	}
+	if ex, _ := h.s.RegistryRepository.GetInstalledPackage(h.ctx, regID, "acme/rb"); ex != nil {
+		t.Fatalf("the remote browser package of a refused update was installed")
+	}
+
+	// with the setting on the same packages pass the check
+	reg, err := h.s.RegistryRepository.GetRegistryByID(h.ctx, regID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = h.s.UpdateRegistry(h.ctx, h.session, regID, UpdateRegistryInput{
+		Name: reg.Name, Insecure: true, AllowCodePackages: true,
+	})
+	if err != nil {
+		t.Fatalf("update registry: %v", err)
+	}
+	reg, err = h.s.RegistryRepository.GetRegistryByID(h.ctx, regID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reg.AllowCodePackages {
+		t.Fatalf("the setting was not stored")
+	}
+	code := []*registry.VerifiedPackage{
+		{Manifest: &registry.Manifest{ID: "acme/hook", Type: "script"}},
+		{Manifest: &registry.Manifest{ID: "acme/rb", Type: "remotebrowser"}},
+	}
+	if err := checkCodePackages(reg, code...); err != nil {
+		t.Fatalf("with the setting on: %v", err)
+	}
+}
