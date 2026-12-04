@@ -149,9 +149,13 @@ func optCidrs(n nullable.Nullable[vo.IPNetSlice]) string {
 	return ""
 }
 
+// optRBConfig omits AllowInternal on purpose: a package can not carry it and
+// an update keeps the list the operator set, so it is not reconcilable content.
 func optRBConfig(n nullable.Nullable[model.RemoteBrowserConfig]) string {
 	if n.IsSpecified() && !n.IsNull() {
-		if b, err := json.Marshal(n.MustGet()); err == nil {
+		cfg := n.MustGet()
+		cfg.AllowInternal = nil
+		if b, err := json.Marshal(cfg); err == nil {
 			return string(b)
 		}
 	}

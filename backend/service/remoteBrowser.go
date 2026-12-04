@@ -279,6 +279,9 @@ func (s *RemoteBrowser) UpdateByID(
 			if cfg.Mode == "remote" && cfg.Remote == "" {
 				return fmt.Errorf("config.remote is required when mode is 'remote'")
 			}
+			if err := cfg.ValidateAllowInternal(); err != nil {
+				return err
+			}
 		}
 	}
 

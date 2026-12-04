@@ -228,23 +228,16 @@ func NewSession(ctx context.Context, execPath string) (_ *Session, err error) {
 		)...)
 	applyGuardFlags(l, proxy.addr())
 
-	if execPath != "" {
-		l = l.Bin(execPath)
-	} else {
-		b := launcher.NewBrowser()
-		b.RootDir = rootDir
-		binPath := b.BinPath()
-		if _, err := os.Stat(binPath); os.IsNotExist(err) {
-			if err := b.Download(); err != nil {
-				proxy.close()
-				return nil, errs.NewOperationalError(
-					"The report browser could not be downloaded. Check the server logs for details.",
-					err,
-				)
-			}
-		}
-		l = l.Bin(binPath)
+	binPath, err := ResolveBrowserBin(execPath, rootDir)
+	if err != nil {
+		proxy.close()
+		return nil, errs.NewOperationalError(
+			"The report browser could not be downloaded. Check the server logs for details.",
+			err,
+		)
 	}
+	l = l.Bin(binPath)
+	applySandbox(l, binPath)
 
 	u, err := l.Launch()
 	if err != nil {

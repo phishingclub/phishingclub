@@ -8,6 +8,10 @@ services:
   backend:
     user: "1000:1000"
     tty: true
+    # optional, lets the report browser and the remote browser start their
+    # sandbox. It also lets every process in the container create user namespaces.
+    # security_opt:
+    #   - seccomp=./seccomp-browser.json
     build:
       context: ./backend
       dockerfile: ./Dockerfile

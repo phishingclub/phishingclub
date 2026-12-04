@@ -554,7 +554,7 @@ var remoteBrowserSpec = &entitySpec[model.RemoteBrowser]{
 	planLabel:    "remote browser",
 	svc: func(s *ContentRegistry) entityService[model.RemoteBrowser] {
 		return entityService[model.RemoteBrowser]{
-			s.RemoteBrowser.Create, s.RemoteBrowser.UpdateByID, s.RemoteBrowser.DeleteByID,
+			s.RemoteBrowser.Create, s.updateRemoteBrowser, s.RemoteBrowser.DeleteByID,
 		}
 	},
 	load: func(s *ContentRegistry, ctx context.Context, id *uuid.UUID) (*model.RemoteBrowser, error) {
@@ -582,6 +582,24 @@ var remoteBrowserSpec = &entitySpec[model.RemoteBrowser]{
 		}
 		return out
 	},
+}
+
+// updateRemoteBrowser writes a remote browser built from a package and keeps
+// the allowed internal addresses the operator set, which a package can not
+// carry.
+func (s *ContentRegistry) updateRemoteBrowser(
+	ctx context.Context, session *model.Session, id *uuid.UUID, m *model.RemoteBrowser,
+) error {
+	if cfg, err := m.Config.Get(); err == nil && len(cfg.AllowInternal) == 0 {
+		cur, lerr := s.RemoteBrowser.RemoteBrowserRepository.GetByID(ctx, id, &repository.RemoteBrowserOption{})
+		if lerr == nil {
+			if curCfg, cerr := cur.Config.Get(); cerr == nil && len(curCfg.AllowInternal) > 0 {
+				cfg.AllowInternal = curCfg.AllowInternal
+				m.Config = nn(cfg)
+			}
+		}
+	}
+	return s.RemoteBrowser.UpdateByID(ctx, session, id, m)
 }
 
 // domainSpec offers no "both" resolution: a domain update does not change its

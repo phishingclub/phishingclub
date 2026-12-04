@@ -25,6 +25,7 @@ import (
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/launcher/flags"
 	"github.com/go-rod/rod/lib/proto"
+	rodutils "github.com/go-rod/rod/lib/utils"
 
 	"github.com/phishingclub/phishingclub/embedded"
 )
@@ -39,9 +40,166 @@ type Config struct {
 	Lang       string   `json:"lang"`       // BCP 47 locale e.g. "en-US" (mode=local)
 	Timezone   string   `json:"timezone"`   // IANA timezone e.g. "Europe/Copenhagen" to match the exit network
 	ExtraFlags []string `json:"extraFlags"` // additional Chrome CLI flags e.g. ["--use-gl=egl"] (mode=local)
+	// AllowInternal lists the internal addresses the browser may reach, each an
+	// IP address or a CIDR range. Without a Proxy the browser reaches public
+	// addresses and these ranges only (mode=local).
+	AllowInternal []string `json:"allowInternal,omitempty"`
 }
 
 const DefaultTimeout = 60_000 // ms
+
+// A session of the remote browser holds connections open far longer than a
+// report render: a page may wait minutes on a websocket or a long poll.
+const (
+	sessionTunnelIdle    = 10 * time.Minute
+	sessionHeaderTimeout = 60 * time.Second
+)
+
+// browserProbe is what one trial start of a browser binary showed.
+type browserProbe struct {
+	// starts is true when the browser ran an empty page and exited cleanly,
+	// in a container also when it only did so without its sandbox.
+	starts bool
+	// sandbox is false only when the browser said it can not use its sandbox.
+	sandbox bool
+}
+
+// browserProbes remembers the probe of each browser binary.
+var browserProbes struct {
+	mu   sync.Mutex
+	seen map[string]browserProbe
+}
+
+// sandboxWarn receives the warning of a browser started without its sandbox.
+var sandboxWarn = func(string) {}
+
+// SetSandboxWarning sets where the warning of a browser started without its
+// sandbox goes. It is set once at startup.
+func SetSandboxWarning(warn func(msg string)) { sandboxWarn = warn }
+
+// sandboxWarned holds the browser binaries the warning was logged for.
+var sandboxWarned sync.Map
+
+// noSandboxWarning is logged once per browser binary that starts without its
+// sandbox, and in the run log of every such session.
+const noSandboxWarning = "the browser runs without its sandbox. " +
+	"To turn the sandbox on in Docker, run the container with the seccomp profile seccomp-browser.json and not as root"
+
+// maxBlockedLogged is how many refused hosts one session logs.
+const maxBlockedLogged = 50
+
+// noSandboxOutput are the lines a browser prints when it can not use its
+// sandbox: no user namespaces, or started as root.
+var noSandboxOutput = []string{"No usable sandbox", "Running as root without --no-sandbox"}
+
+// inContainer is true when the server runs in a container. Only there may a
+// browser run without its sandbox, as it did before the sandbox was turned on.
+var inContainer = rodutils.InContainer
+
+// probeBrowser starts the browser at bin on an empty page, once per binary,
+// and keeps the answer. In a container a browser that can not use its sandbox
+// is started a second time without it, to see whether it starts at all.
+func probeBrowser(bin string) browserProbe {
+	browserProbes.mu.Lock()
+	defer browserProbes.mu.Unlock()
+	if p, ok := browserProbes.seen[bin]; ok {
+		return p
+	}
+	run := func(extra ...string) (bool, string) {
+		dir, err := os.MkdirTemp("", "browser-probe-")
+		if err != nil {
+			return false, ""
+		}
+		defer os.RemoveAll(dir)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		args := append([]string{
+			"--headless=new", "--disable-gpu", "--user-data-dir=" + dir, "--dump-dom", "about:blank",
+		}, extra...)
+		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd.Env = chromeEnv("HOME=" + dir)
+		out, err := cmd.CombinedOutput()
+		return err == nil, string(out)
+	}
+	p := browserProbe{sandbox: true}
+	var out string
+	p.starts, out = run()
+	for _, line := range noSandboxOutput {
+		if strings.Contains(out, line) {
+			p.sandbox = false
+		}
+	}
+	if !p.sandbox && inContainer {
+		p.starts, _ = run("--no-sandbox")
+	}
+	if browserProbes.seen == nil {
+		browserProbes.seen = map[string]browserProbe{}
+	}
+	browserProbes.seen[bin] = p
+	return p
+}
+
+// sandboxUsable reports whether the browser at bin can start its sandbox.
+// Only a browser that says it can not use its sandbox counts as unusable, any
+// other outcome leaves the sandbox on so the real launch reports the problem.
+func sandboxUsable(bin string) bool { return probeBrowser(bin).sandbox }
+
+// systemBrowserNames are the browsers looked for on the PATH of the server,
+// in this order.
+var systemBrowserNames = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
+
+// systemBrowser returns the first installed browser that starts, or "" when
+// there is none. Outside a container it must start with its sandbox. An
+// installed browser gets its security updates from the system, which the
+// downloaded one never does.
+func systemBrowser() string {
+	for _, name := range systemBrowserNames {
+		bin, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if probeBrowser(bin).starts {
+			return bin
+		}
+	}
+	return ""
+}
+
+// ResolveBrowserBin picks the browser binary to launch: execPath when the
+// server config sets one, else an installed browser that starts, else the
+// Chromium kept under rootDir, which is downloaded when it is not there yet.
+func ResolveBrowserBin(execPath, rootDir string) (string, error) {
+	if execPath != "" {
+		return execPath, nil
+	}
+	if bin := systemBrowser(); bin != "" {
+		return bin, nil
+	}
+	b := launcher.NewBrowser()
+	b.RootDir = rootDir
+	bin := b.BinPath()
+	if _, err := os.Stat(bin); os.IsNotExist(err) {
+		if err := b.Download(); err != nil {
+			return "", err
+		}
+	}
+	return bin, nil
+}
+
+// applySandbox makes the browser at bin start with its sandbox. The launcher
+// turns the sandbox off by itself inside a container, which is removed here.
+// In a container the sandbox only starts with the seccomp profile, which the
+// operator chooses to add. Without it the browser starts without a sandbox
+// and logs a warning. Outside a container the sandbox always stays on.
+func applySandbox(l *launcher.Launcher, bin string) *launcher.Launcher {
+	if !inContainer || sandboxUsable(bin) {
+		return l.Delete(flags.NoSandbox)
+	}
+	if _, warned := sandboxWarned.LoadOrStore(bin, true); !warned {
+		sandboxWarn(noSandboxWarning)
+	}
+	return l.Set(flags.NoSandbox)
+}
 
 // DefaultChromiumUA is the fallback user-agent used when the real browser version
 // cannot be probed. It presents a Linux Chrome identity matching the host OS so
@@ -376,8 +534,8 @@ func cleanGoError(s string) string {
 type Runner struct {
 	Script string
 	Config Config
-	// ExecPath is the server-configured Chrome binary path (from config.json,
-	// not user-supplied). Empty = Rod auto-download.
+	// ExecPath is the Chrome binary path from config.json, never set by a
+	// user. Empty picks one, see ResolveBrowserBin.
 	ExecPath string
 	// Logger, when set, receives Chrome process stdout/stderr at debug level.
 	Logger   *zap.SugaredLogger
@@ -947,24 +1105,13 @@ func (r *Runner) Run(ctx context.Context) error {
 				Delete("enable-automation").
 				Env(chromeEnv(chromeVars...)...)
 
-			var binPath string
-			if r.ExecPath != "" {
-				binPath = r.ExecPath
-				emitter.log(fmt.Sprintf("[session] using browser: %s", binPath))
-				l = l.Bin(binPath)
-			} else {
-				b := launcher.NewBrowser()
-				b.RootDir = rootDir
-				binPath = b.BinPath()
-				if _, err := os.Stat(binPath); os.IsNotExist(err) {
-					if err := b.Download(); err != nil {
-						emitter.errorf(fmt.Sprintf("browser download failed: %v", err))
-						return goja.Undefined()
-					}
-				}
-				emitter.log(fmt.Sprintf("[session] using browser: %s", binPath))
-				l = l.Bin(binPath)
+			binPath, err := ResolveBrowserBin(r.ExecPath, rootDir)
+			if err != nil {
+				emitter.errorf(fmt.Sprintf("browser download failed: %v", err))
+				return goja.Undefined()
 			}
+			emitter.log(fmt.Sprintf("[session] using browser: %s", binPath))
+			l = l.Bin(binPath)
 
 			// Set the user-agent at the process level via the launch flag so every
 			// context (main frame, web workers, and service workers) reports the same
@@ -984,9 +1131,60 @@ func (r *Runner) Run(ctx context.Context) error {
 			emitter.log(fmt.Sprintf("[session] using user-agent: %s", launchUA))
 			l = l.Set("user-agent", launchUA)
 
+			if l = applySandbox(l, binPath); l.Has(flags.NoSandbox) {
+				emitter.log("[session] " + noSandboxWarning)
+			}
 			if opts.Proxy != "" {
+				// the proxy also gets the requests for loopback, which the browser
+				// would otherwise send straight to this server
 				emitter.log(fmt.Sprintf("[session] using proxy: %s", opts.Proxy))
-				l = l.Proxy(opts.Proxy).Set("proxy-bypass-list", "")
+				l = l.Proxy(opts.Proxy).Set("proxy-bypass-list", "<-loopback>")
+			} else {
+				// without a proxy of its own the browser sends its requests through
+				// the egress guard, which refuses internal addresses outside
+				// AllowInternal. UDP from WebRTC goes around the guard and is
+				// not checked.
+				allow, aerr := ParseInternalAllow(r.Config.AllowInternal)
+				if aerr != nil {
+					emitter.errorf(fmt.Sprintf("allowed internal addresses: %v", aerr))
+					return goja.Undefined()
+				}
+				// each refused host is logged once, so the operator sees why a
+				// page does not load
+				var blockedSeen sync.Map
+				var blockedLogged atomic.Int32
+				guard, gerr := startGuardedProxyWith(guardOptions{
+					allow:         allow,
+					tunnelIdle:    sessionTunnelIdle,
+					headerTimeout: sessionHeaderTimeout,
+					onBlocked: func(host string) {
+						// a page can ask for any number of hosts, only the first
+						// ones are kept and logged
+						if blockedLogged.Load() >= maxBlockedLogged {
+							return
+						}
+						if _, seen := blockedSeen.LoadOrStore(host, true); seen {
+							return
+						}
+						blockedLogged.Add(1)
+						// the browser can still ask for a page after the run ended
+						// and closed the event channel
+						defer func() { _ = recover() }()
+						emitter.log(fmt.Sprintf(
+							"[session] blocked %s, an internal address. Add it under Allowed internal addresses to reach it",
+							host,
+						))
+					},
+				})
+				if gerr != nil {
+					emitter.errorf(fmt.Sprintf("egress guard failed to start: %v", gerr))
+					return goja.Undefined()
+				}
+				go func() {
+					<-outerCtx.Done()
+					guard.close()
+				}()
+				l = l.Set("proxy-server", guard.addr()).Set("proxy-bypass-list", "<-loopback>")
 			}
 			if opts.Lang != "" {
 				// Sets navigator.language, navigator.languages, and the Accept-Language

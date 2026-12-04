@@ -9,6 +9,14 @@ services:
     # processes of the report browser do not stay as zombies
     init: true
 
+    # Optional. In Docker the browser behind reports and the remote browser runs
+    # without its own sandbox. To turn the sandbox on, save seccomp-browser.json
+    # from the repository next to this file and remove the # on the two lines
+    # below. The profile is the Docker default plus chroot, clone and unshare,
+    # so every process in the container can then create user namespaces.
+    # security_opt:
+    #   - seccomp=./seccomp-browser.json
+
     # Mount config and data directories
     volumes:
       - ./config:/app/config

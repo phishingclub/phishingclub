@@ -1,10 +1,22 @@
 package remotebrowser
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/phishingclub/phishingclub/embedded"
+
+	"github.com/go-rod/rod/lib/launcher"
+	"github.com/go-rod/rod/lib/launcher/flags"
 )
 
 // TestRequestToMapNil proves a nil Request still yields a fully shaped object so
@@ -153,5 +165,124 @@ func TestPreludeStateMachine(t *testing.T) {
 	want := "password,totp,done|password,totp,done|password,totp,done"
 	if got != want {
 		t.Fatalf("state walk = %q, want %q (logs: %v)", got, want, logs)
+	}
+}
+
+// TestRunnerEgressGuarded runs a script on a real browser and checks that a
+// session without a proxy cannot reach an internal address, here loopback,
+// unless the config allows it. Skips without a browser.
+func TestRunnerEgressGuarded(t *testing.T) {
+	bin := findChromeBin()
+	if bin == "" {
+		t.Skip("no chrome/chromium binary available")
+	}
+	var hits atomic.Int64
+	victim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("<html><body>REACHED</body></html>"))
+	}))
+	defer victim.Close()
+
+	script := `
+	  var s = newSession();
+	  try { s.navigate(` + strconv.Quote(victim.URL+"/") + `); } catch (e) { log("navigate failed"); }
+	  s.close();
+	`
+	var blockedLogged bool
+	run := func(allow []string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		r := NewRunner(script, Config{Mode: "local", Headless: true, Timeout: 60_000, AllowInternal: allow})
+		r.ExecPath = bin
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		blockedLogged = false
+		for ev := range r.Events {
+			if ev.Type == "error" {
+				t.Logf("runner error: %s", ev.Message)
+			}
+			if ev.Type == "log" && strings.Contains(ev.Message, "blocked 127.0.0.1") {
+				blockedLogged = true
+			}
+		}
+		<-done
+	}
+
+	run(nil)
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("loopback was reached %d times without being allowed", n)
+	}
+	if !blockedLogged {
+		t.Fatalf("the blocked address was not logged to the session")
+	}
+	run([]string{"127.0.0.1"})
+	if hits.Load() == 0 {
+		t.Fatalf("allowed loopback was not reached")
+	}
+	if blockedLogged {
+		t.Fatalf("an allowed address was logged as blocked")
+	}
+}
+
+// TestSystemBrowserPicksOneThatStarts: an installed browser is used only when
+// it starts, the names are tried in order, and only in a container may a
+// browser run without its sandbox.
+func TestSystemBrowserPicksOneThatStarts(t *testing.T) {
+	was := inContainer
+	t.Cleanup(func() { inContainer = was; browserProbes.seen = nil })
+	inContainer = false
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	t.Setenv("PATH", dir)
+	if bin := systemBrowser(); bin != "" {
+		t.Fatalf("found %s on an empty PATH", bin)
+	}
+	// the first name does not start, the second has no usable sandbox, the
+	// third one starts
+	write("google-chrome", "exit 1")
+	nosb := write("google-chrome-stable", `echo "No usable sandbox!"; exit 1`)
+	want := write("chromium", "exit 0")
+	if bin := systemBrowser(); bin != want {
+		t.Fatalf("got %q want %q", bin, want)
+	}
+	if got, err := ResolveBrowserBin("", t.TempDir()); err != nil || got != want {
+		t.Fatalf("resolve: %q %v", got, err)
+	}
+	if got, _ := ResolveBrowserBin("/opt/own/chrome", t.TempDir()); got != "/opt/own/chrome" {
+		t.Fatalf("the configured path must win, got %q", got)
+	}
+	if sandboxUsable(nosb) {
+		t.Fatalf("a browser that reports no usable sandbox was probed as usable")
+	}
+	if !sandboxUsable(want) {
+		t.Fatalf("a browser that starts was probed as having no sandbox")
+	}
+
+	// a browser that starts only without its sandbox
+	only := write("google-chrome", `case "$*" in *--no-sandbox*) exit 0;; esac; echo "No usable sandbox!"; exit 1`)
+	browserProbes.seen = nil
+	if bin := systemBrowser(); bin != want {
+		t.Fatalf("outside a container got %q want %q", bin, want)
+	}
+	if l := applySandbox(launcher.New().Set(flags.NoSandbox), only); l.Has(flags.NoSandbox) {
+		t.Fatalf("outside a container the sandbox was turned off")
+	}
+	inContainer = true
+	browserProbes.seen = nil
+	if bin := systemBrowser(); bin != only {
+		t.Fatalf("in a container got %q want %q", bin, only)
+	}
+	if l := applySandbox(launcher.New(), only); !l.Has(flags.NoSandbox) {
+		t.Fatalf("in a container the browser must fall back to no sandbox")
+	}
+	if l := applySandbox(launcher.New().Set(flags.NoSandbox), want); l.Has(flags.NoSandbox) {
+		t.Fatalf("a usable sandbox was turned off")
 	}
 }

@@ -3,6 +3,8 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,6 +62,9 @@ type RemoteBrowserConfig struct {
 	Timeout    int      `json:"timeout"`    // ms; 0 = default (60000)
 	Lang       string   `json:"lang"`       // BCP 47 locale e.g. "da-DK" (mode=local)
 	ExtraFlags []string `json:"extraFlags"` // additional Chrome CLI flags (mode=local)
+	// AllowInternal lists the internal addresses the browser may reach, each an
+	// IP address or a CIDR range (mode=local)
+	AllowInternal []string `json:"allowInternal,omitempty"`
 }
 
 // RemoteBrowser is a saved remote browser script with its connection config.
@@ -92,6 +97,34 @@ func (m *RemoteBrowser) Validate() error {
 			if cfg.Mode == "remote" && cfg.Remote == "" {
 				return fmt.Errorf("config.remote is required when mode is 'remote'")
 			}
+			if err := cfg.ValidateAllowInternal(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// MaxAllowInternal is the most entries AllowInternal may hold.
+const MaxAllowInternal = 64
+
+// ValidateAllowInternal checks that each AllowInternal entry is an IP address
+// or a CIDR range.
+func (c RemoteBrowserConfig) ValidateAllowInternal() error {
+	if len(c.AllowInternal) > MaxAllowInternal {
+		return validate.WrapErrorWithField(
+			fmt.Errorf("holds more than %d entries", MaxAllowInternal), "allowInternal",
+		)
+	}
+	for _, e := range c.AllowInternal {
+		e = strings.TrimSpace(e)
+		if net.ParseIP(e) != nil {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(e); err != nil {
+			return validate.WrapErrorWithField(
+				fmt.Errorf("%q is not an IP address or a CIDR range", e), "allowInternal",
+			)
 		}
 	}
 	return nil

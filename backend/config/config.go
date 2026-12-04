@@ -170,8 +170,9 @@ type (
 		// URL scheme restriction) because operators are trusted at server level.
 		// Only enable on instances where every operator is trusted as a server admin.
 		Enabled bool `json:"enabled"`
-		// ExecPath is the path to a Chrome/Chromium binary. When empty Rod uses
-		// its own auto-downloaded Chromium. Set at the server level only.
+		// ExecPath is the path to a Chrome/Chromium binary. When empty an
+		// installed Chrome or Chromium is used, and without one Chromium is
+		// downloaded on first use. Set at the server level only.
 		ExecPath string `json:"exec_path"`
 	}
 

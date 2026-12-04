@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/vo"
 )
@@ -71,5 +72,25 @@ func TestPageFingerprintSeparation(t *testing.T) {
 	// a rename alone reads as drift
 	if pageFingerprint(mk("Login", "v1")) == pageFingerprint(mk("Signin", "v1")) {
 		t.Fatal("rename did not change the fingerprint")
+	}
+}
+
+// TestRemoteBrowserFingerprintSkipsAllowInternal: the allowed internal
+// addresses are set by the operator and no package carries them, so setting
+// them must not read as an edit of the installed content.
+func TestRemoteBrowserFingerprintSkipsAllowInternal(t *testing.T) {
+	fp := func(cfg model.RemoteBrowserConfig) string {
+		return remoteBrowserFingerprint(&model.RemoteBrowser{Config: nullable.NewNullableWithValue(cfg)})
+	}
+	plain := model.RemoteBrowserConfig{Mode: "local", Headless: true}
+	listed := plain
+	listed.AllowInternal = []string{"10.0.0.0/8"}
+	if fp(plain) != fp(listed) {
+		t.Fatal("the allowed internal addresses changed the fingerprint")
+	}
+	other := plain
+	other.Proxy = "http://proxy:8080"
+	if fp(plain) == fp(other) {
+		t.Fatal("a changed proxy did not change the fingerprint")
 	}
 }

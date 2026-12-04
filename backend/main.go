@@ -35,6 +35,7 @@ import (
 	"github.com/phishingclub/phishingclub/ipdata"
 	"github.com/phishingclub/phishingclub/middleware"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/remotebrowser"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/seed"
 	"github.com/phishingclub/phishingclub/service"
@@ -335,6 +336,7 @@ func main() {
 		brandingPath,
 		conf.Script.Enabled,
 	)
+	remotebrowser.SetSandboxWarning(func(msg string) { logger.Warnw(msg) })
 	// a phishing domain may not take the name the admin server answers on
 	services.Domain.AdminHosts = func() []string {
 		hosts := []string{conf.TLSHost()}

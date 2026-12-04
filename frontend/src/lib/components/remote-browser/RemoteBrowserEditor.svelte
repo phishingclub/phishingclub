@@ -60,6 +60,7 @@
 	let cfgTimeout = 5; // minutes (converted to ms on save)
 	let cfgLang = ''; // BCP 47 locale, e.g. "en-US" (local mode only)
 	let cfgExtraFlags = ''; // one --flag=value per line, passed to Chrome at launch (local mode only)
+	let cfgAllowInternal = ''; // one IP address or CIDR range per line the browser may reach (local mode only)
 
 	function parseConfig(raw) {
 		try {
@@ -71,6 +72,7 @@
 			cfgTimeout = Math.round((obj.timeout || 300000) / 60000);
 			cfgLang = obj.lang || '';
 			cfgExtraFlags = (obj.extraFlags || []).join('\n');
+			cfgAllowInternal = (obj.allowInternal || []).join('\n');
 		} catch {
 			// keep defaults
 		}
@@ -85,7 +87,8 @@
 				headless: cfgHeadless,
 				timeout: cfgTimeout * 60000,
 				lang: cfgLang,
-				extraFlags: cfgExtraFlags.split('\n').map(s => s.trim()).filter(Boolean)
+				extraFlags: cfgExtraFlags.split('\n').map(s => s.trim()).filter(Boolean),
+				allowInternal: cfgAllowInternal.split('\n').map(s => s.trim()).filter(Boolean)
 			},
 			null,
 			2
@@ -1343,6 +1346,23 @@ declare var Infinity: number;
 									on:keyup={() => dispatch('change', getModel())}
 									rows="3"
 									placeholder="e.g. --use-gl=egl"
+									class="font-mono rounded-md py-2 px-3 text-slate-800 dark:text-gray-300 border bg-grayblue-light dark:bg-gray-900/60 transition-colors duration-200 border-transparent dark:border-gray-700/60 focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 resize-y w-full text-sm"
+								></textarea>
+							</div>
+							<div class="flex flex-col">
+								<label for="rb-allow-internal">
+									<FieldLabel optional>Allowed internal addresses</FieldLabel>
+								</label>
+								<p class="-mt-1 mb-2 text-xs text-gray-500 dark:text-gray-400">
+									One IP address or CIDR range per line. The browser reaches public addresses and
+									these. Not used with a proxy.
+								</p>
+								<textarea
+									id="rb-allow-internal"
+									bind:value={cfgAllowInternal}
+									on:keyup={() => dispatch('change', getModel())}
+									rows="2"
+									placeholder="e.g. 10.20.0.0/16"
 									class="font-mono rounded-md py-2 px-3 text-slate-800 dark:text-gray-300 border bg-grayblue-light dark:bg-gray-900/60 transition-colors duration-200 border-transparent dark:border-gray-700/60 focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 resize-y w-full text-sm"
 								></textarea>
 							</div>

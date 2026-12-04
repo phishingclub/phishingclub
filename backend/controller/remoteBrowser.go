@@ -488,6 +488,7 @@ func modelConfigToRunnerConfig(c nullable.Nullable[model.RemoteBrowserConfig]) r
 		}
 		cfg.Lang = mc.Lang
 		cfg.ExtraFlags = mc.ExtraFlags
+		cfg.AllowInternal = mc.AllowInternal
 	}
 	return cfg
 }

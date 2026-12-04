@@ -3,6 +3,7 @@ package remotebrowser
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -37,6 +38,27 @@ type guardedProxy struct {
 	// refuseHost, when set, names hosts the proxy never connects to.
 	refuseHost func(host string) bool
 	refused    atomic.Int64 // requests refused by refuseHost
+	// allow holds internal ranges this proxy may reach, empty for none.
+	allow []*net.IPNet
+	// tunnelIdle is how long a CONNECT tunnel may carry no data before it is closed.
+	tunnelIdle time.Duration
+	// onBlocked, when set, gets the host of every request refused as internal.
+	onBlocked func(host string)
+}
+
+// guardOptions are the settings of one guardedProxy. The zero value is the
+// guard of the report browser.
+type guardOptions struct {
+	// refuseHost, when set, names hosts the proxy never connects to.
+	refuseHost func(host string) bool
+	// allow holds internal ranges the proxy may reach.
+	allow []*net.IPNet
+	// tunnelIdle replaces tunnelIdleTimeout when set.
+	tunnelIdle time.Duration
+	// headerTimeout replaces the 15 second wait for response headers when set.
+	headerTimeout time.Duration
+	// onBlocked, when set, gets the host of every request refused as internal.
+	onBlocked func(host string)
 }
 
 // blockedCIDRs are ranges that must never be reached from the report browser.
@@ -52,19 +74,29 @@ var blockedCIDRs = parseCIDRs(
 	"169.254.0.0/16",     // link local incl 169.254.169.254 metadata
 	"172.16.0.0/12",      // private
 	"192.0.0.0/24",       // IETF protocol assignments incl 192.0.0.170 NAT64 discovery
+	"192.0.2.0/24",       // documentation
 	"192.168.0.0/16",     // private
 	"198.18.0.0/15",      // benchmarking
+	"198.51.100.0/24",    // documentation
+	"203.0.113.0/24",     // documentation
 	"240.0.0.0/4",        // reserved
 	"255.255.255.255/32", // limited broadcast
-	"192.88.99.0/24", // 6to4 relay anycast
+	"192.88.99.0/24",     // 6to4 relay anycast
 	// IPv6
-	"::1/128",      // loopback
-	"::/128",       // unspecified
-	"64:ff9b::/96", // NAT64
-	"2001::/32",    // Teredo (a v4 in v6 transition range, unused for content)
-	"fc00::/7",     // unique local
-	"fe80::/10",    // link local
-	"fec0::/10",    // deprecated site local
+	"::1/128",         // loopback
+	"::/128",          // unspecified
+	"64:ff9b::/96",    // NAT64
+	"64:ff9b:1::/48",  // local use NAT64
+	"::ffff:0:0:0/96", // IPv4 translated
+	"100::/64",        // discard only
+	"100:0:0:1::/64",  // dummy prefix
+	"2001::/23",       // IETF protocol assignments incl Teredo, ORCHID and benchmarking
+	"2001:db8::/32",   // documentation
+	"3fff::/20",       // documentation
+	"5f00::/16",       // segment routing identifiers
+	"fc00::/7",        // unique local
+	"fe80::/10",       // link local
+	"fec0::/10",       // deprecated site local
 )
 
 func parseCIDRs(cidrs ...string) []*net.IPNet {
@@ -137,10 +169,59 @@ func embeddedV4(ip net.IP) net.IP {
 	return net.IPv4(ip[12], ip[13], ip[14], ip[15])
 }
 
-// dialGuarded resolves the host in addr, selects a public address, and connects
-// to that exact address. If no resolved address is public it returns an error and
-// no connection is made.
-func dialGuarded(ctx context.Context, network, addr string) (net.Conn, error) {
+// ParseInternalAllow parses the internal ranges a remote browser may reach.
+// Each entry is a CIDR range or a single IP address.
+func ParseInternalAllow(entries []string) ([]*net.IPNet, error) {
+	out := make([]*net.IPNet, 0, len(entries))
+	for _, e := range entries {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if ip := net.ParseIP(e); ip != nil {
+			bits := 8 * net.IPv6len
+			if v4 := ip.To4(); v4 != nil {
+				ip, bits = v4, 8*net.IPv4len
+			}
+			out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+			continue
+		}
+		_, n, err := net.ParseCIDR(e)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an IP address or a CIDR range", e)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// guardDialer connects only to public addresses and to the internal ranges in
+// allow.
+type guardDialer struct {
+	allow []*net.IPNet
+}
+
+// blocked reports whether the dialer must not connect to ip.
+func (g guardDialer) blocked(ip net.IP) bool {
+	if !isInternalIP(ip) {
+		return false
+	}
+	if ip == nil {
+		return true
+	}
+	for _, n := range g.allow {
+		if n.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// dial resolves the host in addr and connects to the first address that is
+// not blocked and answers. It connects to that exact address, so a name that
+// resolves again to another address cannot move the connection. If every
+// resolved address is blocked it returns errBlocked and connects to nothing.
+func (g guardDialer) dial(ctx context.Context, _, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		// malformed target, not a policy decision: fail closed but do not label it a block.
@@ -158,8 +239,9 @@ func dialGuarded(ctx context.Context, network, addr string) (net.Conn, error) {
 		}
 		candidates = ips
 	}
+	var dialErr error
 	for _, ip := range candidates {
-		if isInternalIP(ip) {
+		if g.blocked(ip) {
 			continue
 		}
 		d := net.Dialer{
@@ -167,15 +249,30 @@ func dialGuarded(ctx context.Context, network, addr string) (net.Conn, error) {
 			// recheck the concrete address at connect time as a second layer.
 			Control: func(_, address string, _ syscall.RawConn) error {
 				h, _, _ := net.SplitHostPort(address)
-				if isInternalIP(net.ParseIP(h)) {
+				if g.blocked(net.ParseIP(h)) {
 					return errBlocked
 				}
 				return nil
 			},
 		}
-		return d.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		dialErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if dialErr != nil {
+		return nil, dialErr
 	}
 	return nil, &net.OpError{Op: "dial", Err: errBlocked}
+}
+
+// dialGuarded is the dial of a guard that allows no internal range.
+func dialGuarded(ctx context.Context, network, addr string) (net.Conn, error) {
+	return guardDialer{}.dial(ctx, network, addr)
 }
 
 // errBlocked marks a destination refused by policy (its address is internal).
@@ -199,20 +296,35 @@ func startGuardedProxy() (*guardedProxy, error) {
 // startGuardedProxyRefusing starts the proxy like startGuardedProxy, also
 // refusing every host refuseHost names when refuseHost is set.
 func startGuardedProxyRefusing(refuseHost func(host string) bool) (*guardedProxy, error) {
+	return startGuardedProxyWith(guardOptions{refuseHost: refuseHost})
+}
+
+// startGuardedProxyWith starts the proxy on an ephemeral loopback port with
+// the given settings.
+func startGuardedProxyWith(opts guardOptions) (*guardedProxy, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
+	if opts.tunnelIdle <= 0 {
+		opts.tunnelIdle = tunnelIdleTimeout
+	}
+	if opts.headerTimeout <= 0 {
+		opts.headerTimeout = 15 * time.Second
+	}
 	p := &guardedProxy{
 		ln:         ln,
-		refuseHost: refuseHost,
+		refuseHost: opts.refuseHost,
+		allow:      opts.allow,
+		tunnelIdle: opts.tunnelIdle,
+		onBlocked:  opts.onBlocked,
 		transport: &http.Transport{
-			DialContext:           dialGuarded,
+			DialContext:           guardDialer{allow: opts.allow}.dial,
 			ForceAttemptHTTP2:     false,
 			MaxIdleConns:          32,
 			IdleConnTimeout:       20 * time.Second,
 			TLSHandshakeTimeout:   8 * time.Second,
-			ResponseHeaderTimeout: 15 * time.Second,
+			ResponseHeaderTimeout: opts.headerTimeout,
 		},
 	}
 	p.srv = &http.Server{
@@ -229,6 +341,19 @@ func (p *guardedProxy) addr() string { return p.ln.Addr().String() }
 func (p *guardedProxy) close() {
 	_ = p.srv.Close()
 	p.transport.CloseIdleConnections()
+}
+
+// countBlocked counts one request refused as internal and reports its host.
+func (p *guardedProxy) countBlocked(hostport string) {
+	p.blocked.Add(1)
+	if p.onBlocked == nil {
+		return
+	}
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	p.onBlocked(host)
 }
 
 // blockedRequests is the number of requests refused by policy so far.
@@ -283,7 +408,7 @@ func (p *guardedProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := p.transport.RoundTrip(out)
 	if err != nil {
 		if errors.Is(err, errBlocked) {
-			p.blocked.Add(1)
+			p.countBlocked(r.URL.Host)
 			http.Error(w, "blocked by policy", http.StatusForbidden)
 		} else {
 			http.Error(w, "upstream error", http.StatusBadGateway)
@@ -301,8 +426,8 @@ func (p *guardedProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, resp.Body) // stream, never buffer whole bodies
 }
 
-// tunnelIdleTimeout bounds how long a CONNECT tunnel may sit with no data before
-// it is torn down, so a slow or idle peer cannot hold a connection and goroutine
+// tunnelIdleTimeout bounds how long a CONNECT tunnel of the report browser may
+// sit with no data before it is torn down, so a slow or idle peer cannot hold a connection and goroutine
 // indefinitely.
 const tunnelIdleTimeout = 30 * time.Second
 
@@ -313,10 +438,10 @@ func (p *guardedProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "blocked by policy", http.StatusForbidden)
 		return
 	}
-	upstream, err := dialGuarded(r.Context(), "tcp", r.Host)
+	upstream, err := guardDialer{allow: p.allow}.dial(r.Context(), "tcp", r.Host)
 	if err != nil {
 		if errors.Is(err, errBlocked) {
-			p.blocked.Add(1)
+			p.countBlocked(r.Host)
 			http.Error(w, "blocked by policy", http.StatusForbidden)
 		} else {
 			http.Error(w, "upstream error", http.StatusBadGateway)
@@ -335,28 +460,28 @@ func (p *guardedProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
-	tunnelPipe(client, upstream)
+	tunnelPipe(client, upstream, p.tunnelIdle)
 }
 
 // tunnelPipe streams bytes both ways between a CONNECT client and its upstream.
 // It tears the tunnel down only after the whole tunnel has been idle (no data in
-// either direction) for tunnelIdleTimeout, so a legitimate one directional
+// either direction) for idle, so a legitimate one directional
 // transfer such as a large download is never killed while it is still
 // progressing, while an idle tunnel cannot hold a connection open forever.
-func tunnelPipe(client, upstream net.Conn) {
+func tunnelPipe(client, upstream net.Conn, idle time.Duration) {
 	var lastActivity atomic.Int64
 	lastActivity.Store(time.Now().UnixNano())
 	stop := make(chan struct{})
 
 	go func() {
-		ticker := time.NewTicker(tunnelIdleTimeout / 3)
+		ticker := time.NewTicker(idle / 3)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-ticker.C:
-				if time.Since(time.Unix(0, lastActivity.Load())) >= tunnelIdleTimeout {
+				if time.Since(time.Unix(0, lastActivity.Load())) >= idle {
 					_ = client.Close()
 					_ = upstream.Close()
 					return

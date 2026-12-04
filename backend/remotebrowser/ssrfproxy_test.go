@@ -31,13 +31,19 @@ func TestIsInternalIP(t *testing.T) {
 		"::":              true,
 		"fc00::1":         true, "fd12:3456::1": true, "fe80::1": true,
 		"::ffff:10.0.0.1": true, "::ffff:127.0.0.1": true, // v4 mapped
-		"64:ff9b::7f00:1": true, // NAT64 wrapping 127.0.0.1
-		"2002:7f00:1::":   true, // 6to4 wrapping 127.0.0.1
-		"::a00:1":         true, // v4 compatible wrapping 10.0.0.1
-		"2001::1":         true, // Teredo range
-		"224.0.0.1":       true, // multicast
-		"ff02::1":         true, // v6 multicast
-		"8.8.8.8":         false, "1.1.1.1": false, "203.0.113.7": false, "2606:4700::1111": false,
+		"64:ff9b::7f00:1": true,                                            // NAT64 wrapping 127.0.0.1
+		"2002:7f00:1::":   true,                                            // 6to4 wrapping 127.0.0.1
+		"::a00:1":         true,                                            // v4 compatible wrapping 10.0.0.1
+		"2001::1":         true,                                            // Teredo range
+		"224.0.0.1":       true,                                            // multicast
+		"ff02::1":         true,                                            // v6 multicast
+		"192.0.2.1":       true, "198.51.100.1": true, "203.0.113.7": true, // documentation
+		"2001:db8::1": true, "3fff::1": true, // v6 documentation
+		"64:ff9b:1::1": true, // local use NAT64
+		"100::1":       true, // discard only
+		"2001:10::1":   true, // ORCHID
+		"5f00::1":      true, // segment routing
+		"8.8.8.8":      false, "1.1.1.1": false, "2606:4700::1111": false, "2001:4860:4860::8888": false,
 	}
 	for ipStr, want := range cases {
 		if got := isInternalIP(net.ParseIP(ipStr)); got != want {
@@ -86,6 +92,60 @@ func TestGuardedProxyBlocksInternal(t *testing.T) {
 	defer mu.Unlock()
 	if hits != 0 {
 		t.Errorf("internal victim was reached %d times; the guard failed", hits)
+	}
+}
+
+// A guard with an allowed internal range reaches that range and still blocks
+// every other internal address.
+func TestGuardedProxyAllowsListedInternal(t *testing.T) {
+	victim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("REACHED"))
+	}))
+	defer victim.Close()
+	allow, err := ParseInternalAllow([]string{" 127.0.0.1 ", "", "10.20.0.0/16"})
+	if err != nil || len(allow) != 2 {
+		t.Fatalf("parse allow: %v %v", allow, err)
+	}
+	proxy, err := startGuardedProxyWith(guardOptions{allow: allow})
+	if err != nil {
+		t.Fatalf("start proxy: %v", err)
+	}
+	defer proxy.close()
+	resp, err := proxyClient(proxy).Get(victim.URL + "/")
+	if err != nil {
+		t.Fatalf("allowed loopback was not reached: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("allowed loopback: status %d", resp.StatusCode)
+	}
+	// 127.0.0.2 is loopback too but not in the list
+	if resp, err := proxyClient(proxy).Get("http://127.0.0.2:1/"); err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("unlisted loopback: status %d", resp.StatusCode)
+		}
+	}
+	if _, err := proxyClient(proxy).Get("https://169.254.169.254/"); err == nil {
+		t.Errorf("expected the CONNECT to an unlisted internal target to fail")
+	}
+	if proxy.blockedRequests() != 2 {
+		t.Errorf("blocked requests: %d", proxy.blockedRequests())
+	}
+	g := guardDialer{allow: allow}
+	for ip, want := range map[string]bool{
+		"127.0.0.1": false, "10.20.3.4": false, "::ffff:10.20.3.4": false,
+		"10.21.0.1": true, "192.168.1.1": true, "::1": true, "8.8.8.8": false,
+	} {
+		if got := g.blocked(net.ParseIP(ip)); got != want {
+			t.Errorf("blocked(%s)=%v want %v", ip, got, want)
+		}
+	}
+	if !g.blocked(nil) {
+		t.Errorf("an address that does not parse must be blocked")
+	}
+	if _, err := ParseInternalAllow([]string{"intranet.example"}); err == nil {
+		t.Errorf("a host name must not parse as an allowed range")
 	}
 }
 
