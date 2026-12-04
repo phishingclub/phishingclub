@@ -206,7 +206,8 @@ func systemBrowser() string {
 
 // ResolveBrowserBin picks the browser binary to launch: execPath when the
 // server config sets one, else an installed browser that starts, else the
-// Chromium kept under rootDir, which is downloaded when it is not there yet.
+// browser kept under rootDir, which is downloaded when it is not there yet,
+// see ensurePinnedBrowser.
 func ResolveBrowserBin(execPath, rootDir string) (string, error) {
 	if execPath != "" {
 		return execPath, nil
@@ -214,15 +215,7 @@ func ResolveBrowserBin(execPath, rootDir string) (string, error) {
 	if bin := systemBrowser(); bin != "" {
 		return bin, nil
 	}
-	b := launcher.NewBrowser()
-	b.RootDir = rootDir
-	bin := b.BinPath()
-	if _, err := os.Stat(bin); os.IsNotExist(err) {
-		if err := b.Download(); err != nil {
-			return "", err
-		}
-	}
-	return bin, nil
+	return ensurePinnedBrowser(rootDir)
 }
 
 // applySandbox makes the browser at bin start with its sandbox. The launcher

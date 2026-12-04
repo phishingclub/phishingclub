@@ -27,6 +27,9 @@ func WipeBrowserCache() error {
 	if err != nil {
 		return fmt.Errorf("reportpdf: %w", err)
 	}
+	// not while a download unpacks into the folder
+	browserDownloadMu.Lock()
+	defer browserDownloadMu.Unlock()
 	return os.RemoveAll(dir)
 }
 
