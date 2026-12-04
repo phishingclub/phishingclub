@@ -190,12 +190,18 @@
 					break;
 				}
 				case 429: {
+					// the limit on wrong codes of an account answers with a
+					// message and lasts minutes, the limit per address has none
+					const wait =
+						typeof res.error === 'string' && res.error.includes('minutes')
+							? 'a few minutes'
+							: 'a few seconds';
 					if (method === 'recovery') {
-						mfaRecoveryLoginError = 'Too many attempts - try again in a few seconds';
+						mfaRecoveryLoginError = `Too many attempts - try again in ${wait}`;
 						break;
 					}
 					if (formValues.mfaTOTP) {
-						mfaError = 'Too many attempts - try again in a few seconds';
+						mfaError = `Too many attempts - try again in ${wait}`;
 						break;
 					}
 					loginError = 'Too many attempts - try again in a few seconds';

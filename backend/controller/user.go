@@ -787,6 +787,10 @@ func (c *User) SetupTOTP(g *gin.Context) {
 		c.Response.BadRequestMessage(g, "Invalid TOTP")
 		return
 	}
+	if errors.Is(err, errs.ErrUserMFATooManyAttempts) {
+		c.Response.TooManyRequests(g, "Too many wrong codes, try again in a few minutes")
+		return
+	}
 	if ok := handleServerError(g, c.Response, err); !ok {
 		return
 	}

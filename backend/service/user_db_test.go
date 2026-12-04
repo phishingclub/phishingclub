@@ -73,6 +73,89 @@ func TestTOTPCodeUsedOnce(t *testing.T) {
 	}
 }
 
+// TestMFAWrongCodeLimit gives wrong codes at the same time, TOTP and recovery
+// codes mixed: only the allowed number is checked, then even the right code
+// is refused. Right codes do not use up attempts, and another account is not
+// held back.
+func TestMFAWrongCodeLimit(t *testing.T) {
+	f := newLoginAuditFixture(t)
+	ip := "203.0.113.9"
+	// right codes leave the attempts as they are
+	for i := 0; i < mfaWrongCodes+2; i++ {
+		ok, err := f.users.CheckLoginMFARecoveryCode(f.ctx, &f.adminID, vo.NewString64Must(loginTestRecoveryCode), ip)
+		if err != nil || !ok {
+			t.Fatalf("right recovery code %d refused: %v", i, err)
+		}
+	}
+	// a right code sent again is refused but is not a guess
+	used, err := totp.GenerateCode(loginTestSecret, time.Now())
+	if err != nil {
+		t.Fatalf("code: %v", err)
+	}
+	for i := 0; i < mfaWrongCodes+2; i++ {
+		err := f.users.CheckTOTP(f.ctx, &f.adminID, vo.NewString64Must(used))
+		if (i == 0) != (err == nil) || (i > 0 && !errors.Is(err, errs.ErrUserWrongTOTP)) {
+			t.Fatalf("right code sent again, try %d: %v", i, err)
+		}
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	wrong, limited := 0, 0
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			var err error
+			if i%2 == 0 {
+				err = f.users.CheckLoginTOTP(f.ctx, &f.adminID, vo.NewString64Must("abcdef"), ip)
+			} else {
+				_, err = f.users.CheckLoginMFARecoveryCode(f.ctx, &f.adminID, vo.NewString64Must("not-the-code"), ip)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case errors.Is(err, errs.ErrUserMFATooManyAttempts):
+				limited++
+			case errors.Is(err, errs.ErrUserWrongTOTP), errors.Is(err, errs.ErrUserWrongRecoveryCode):
+				wrong++
+			default:
+				t.Errorf("check: %v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if wrong != mfaWrongCodes || limited != 24-mfaWrongCodes {
+		t.Fatalf("checked %d and refused %d wrong codes, want %d and %d", wrong, limited, mfaWrongCodes, 24-mfaWrongCodes)
+	}
+	// the right codes are refused too while the account is held back
+	code, err := totp.GenerateCode(loginTestSecret, time.Now())
+	if err != nil {
+		t.Fatalf("code: %v", err)
+	}
+	if err := f.users.CheckLoginTOTP(f.ctx, &f.adminID, vo.NewString64Must(code), ip); !errors.Is(err, errs.ErrUserMFATooManyAttempts) {
+		t.Fatalf("a TOTP passed the limit: %v", err)
+	}
+	if _, err := f.users.CheckLoginMFARecoveryCode(f.ctx, &f.adminID, vo.NewString64Must(loginTestRecoveryCode), ip); !errors.Is(err, errs.ErrUserMFATooManyAttempts) {
+		t.Fatalf("a recovery code passed the limit: %v", err)
+	}
+	if err := f.users.CheckTOTPToDisable(f.ctx, f.fixtureUserSession(), &f.adminID, vo.NewString64Must(code)); !errors.Is(err, errs.ErrUserMFATooManyAttempts) {
+		t.Fatalf("a code to turn MFA off passed the limit: %v", err)
+	}
+	reasons := 0
+	for _, e := range f.events("User.LoginMFA") {
+		if details(e)["reason"] == "tooManyAttempts" && e["authorized"] == false {
+			reasons++
+		}
+	}
+	if reasons != limited+2 {
+		t.Fatalf("%d refused attempts audited, want %d", reasons, limited+2)
+	}
+	// another account has its own attempts
+	if _, ok := takeMFAAttempt(uuid.NewString()); !ok {
+		t.Fatal("another account was held back")
+	}
+}
+
 // TestRecoveryCodeUsedOnce disables MFA with one recovery code from many
 // logins at once: exactly one goes on
 func TestRecoveryCodeUsedOnce(t *testing.T) {

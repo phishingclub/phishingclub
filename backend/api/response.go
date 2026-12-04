@@ -42,6 +42,7 @@ type JSONResponseHandler interface {
 	Forbidden(g *gin.Context)
 	BadRequest(g *gin.Context)
 	BadRequestMessage(g *gin.Context, message string)
+	TooManyRequests(g *gin.Context, message string)
 	Conflict(g *gin.Context, message string, data any)
 	ValidationFailed(g *gin.Context, field string, err error)
 	ServerError(g *gin.Context)
@@ -126,6 +127,15 @@ func (r *jsonResponseHandler) BadRequest(g *gin.Context) {
 func (r *jsonResponseHandler) BadRequestMessage(g *gin.Context, message string) {
 	g.JSON(
 		http.StatusBadRequest,
+		r.newError(message),
+	)
+	g.Abort()
+}
+
+// TooManyRequests responds with 429 - TOO MANY REQUESTS and a message
+func (r *jsonResponseHandler) TooManyRequests(g *gin.Context, message string) {
+	g.JSON(
+		http.StatusTooManyRequests,
 		r.newError(message),
 	)
 	g.Abort()

@@ -28,6 +28,9 @@ var (
 	ErrUserWrongPasword      = goerrors.New("wrong password")
 	ErrUserWrongTOTP         = goerrors.New("incorrect code")
 	ErrUserWrongRecoveryCode = goerrors.New("incorrect recovery code")
+	// ErrUserMFATooManyAttempts refuses an MFA code of an account that gave
+	// too many wrong codes
+	ErrUserMFATooManyAttempts = goerrors.New("too many wrong codes, try again in a few minutes")
 
 	// ErrMFAEnabled refuses a TOTP setup of a user whose MFA is on and who
 	// gave no valid current code

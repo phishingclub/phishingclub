@@ -181,6 +181,10 @@ func (c *Common) handleErrors(
 	err error,
 ) bool {
 	if err != nil {
+		if errors.Is(err, errs.ErrUserMFATooManyAttempts) {
+			c.Response.TooManyRequests(g, "Too many wrong codes, try again in a few minutes")
+			return false
+		}
 		if ok := handleAuthorizationError(g, c.Response, err); !ok {
 			c.Logger.Debugw("authorization error",
 				"auth_error", err,

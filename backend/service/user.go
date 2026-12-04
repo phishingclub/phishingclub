@@ -587,6 +587,10 @@ func (u *User) SetupTOTP(
 				ae.Details["reason"] = "wrongCode"
 				u.AuditLogNotAuthorized(ae)
 			}
+			if errors.Is(err, errs.ErrUserMFATooManyAttempts) {
+				ae.Details["reason"] = "tooManyAttempts"
+				u.AuditLogNotAuthorized(ae)
+			}
 			return nil, err
 		}
 	}
@@ -823,10 +827,13 @@ func (u *User) CheckTOTPToDisable(
 	token *vo.String64,
 ) error {
 	err := u.CheckTOTP(ctx, userID, token)
-	if errors.Is(err, errs.ErrUserWrongTOTP) {
+	if errors.Is(err, errs.ErrUserWrongTOTP) || errors.Is(err, errs.ErrUserMFATooManyAttempts) {
 		ae := NewAuditEvent("User.DisableTOTP", session)
 		ae.Details["userId"] = userID.String()
 		ae.Details["reason"] = "wrongCode"
+		if errors.Is(err, errs.ErrUserMFATooManyAttempts) {
+			ae.Details["reason"] = "tooManyAttempts"
+		}
 		u.AuditLogNotAuthorized(ae)
 	}
 	return err
@@ -838,12 +845,18 @@ func (u *User) CheckTOTP(
 	userID *uuid.UUID,
 	token *vo.String64,
 ) error {
+	giveBack, ok := takeMFAAttempt(userID.String())
+	if !ok {
+		u.Logger.Debug("failed to verify TOTP - too many wrong codes")
+		return errs.ErrUserMFATooManyAttempts
+	}
 	// get the secret
 	secret, _, err := u.UserRepository.GetTOTP(
 		ctx,
 		userID,
 	)
 	if err != nil {
+		giveBack()
 		u.Logger.Errorw("failed to verify TOTP - failed to get TOTP", "error", err)
 		return err
 	}
@@ -854,6 +867,8 @@ func (u *User) CheckTOTP(
 		u.Logger.Debug("failed to verify TOTP - invalid token")
 		return errs.ErrUserWrongTOTP
 	}
+	// the code was right, so it was not a guess, also when it was used before
+	giveBack()
 	if !u.TOTPReplayCache.tryUse(userID.String(), token.String()) {
 		u.Logger.Debug("failed to verify TOTP - token already used")
 		return errs.ErrUserWrongTOTP
@@ -1199,6 +1214,9 @@ func (u *User) auditLoginMFA(userID *uuid.UUID, ip string, method string, err er
 	case errors.Is(err, wrongCode):
 		ae.Details["reason"] = "wrongCode"
 		u.AuditLogNotAuthorized(ae)
+	case errors.Is(err, errs.ErrUserMFATooManyAttempts):
+		ae.Details["reason"] = "tooManyAttempts"
+		u.AuditLogNotAuthorized(ae)
 	default:
 		u.AuditLogFailed(ae, err)
 	}
@@ -1211,11 +1229,17 @@ func (u *User) CheckMFARecoveryCode(
 	userID *uuid.UUID,
 	recoveryCode *vo.String64,
 ) (bool, error) {
+	giveBack, ok := takeMFAAttempt(userID.String())
+	if !ok {
+		u.Logger.Debug("failed to check recovery code - too many wrong codes")
+		return false, errs.ErrUserMFATooManyAttempts
+	}
 	dbRecoveryCode, err := u.UserRepository.GetMFARecoveryCode(
 		ctx,
 		userID,
 	)
 	if err != nil {
+		giveBack()
 		u.Logger.Errorw("failed to get recovery code", "error", err)
 		return false, errs.Wrap(err)
 	}
@@ -1223,6 +1247,7 @@ func (u *User) CheckMFARecoveryCode(
 		u.Logger.Info("invalid recovery code")
 		return false, errs.ErrUserWrongRecoveryCode
 	}
+	giveBack()
 	return true, nil
 }
 
