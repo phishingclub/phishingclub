@@ -5762,9 +5762,6 @@ func (c *Campaign) closeCampaign(
 		c.Logger.Errorw("failed to cancel recipients", "error", err)
 		return errs.Wrap(err)
 	}
-	if c.RemoteBrowserService != nil {
-		c.RemoteBrowserService.TerminateByCampaignID(*id)
-	}
 	err = campaign.Closed()
 	if go_errors.Is(err, errs.ErrCampaignAlreadyClosed) {
 		c.Logger.Debugw("campaign already closed", "error", err)
@@ -5785,6 +5782,11 @@ func (c *Campaign) closeCampaign(
 	if err != nil {
 		c.Logger.Errorw("failed to close campaign by id", "error", err)
 		return errs.Wrap(err)
+	}
+	// the remote browser sessions are ended after the close time is stored,
+	// a session that starts from here on sees the campaign as closed
+	if c.RemoteBrowserService != nil {
+		c.RemoteBrowserService.TerminateByCampaignID(*id)
 	}
 	// a victim still in a proxy session writes nothing more into the campaign
 	c.clearProxySessions(id)

@@ -902,6 +902,9 @@ func (m *RemoteBrowserController) ServeVictim(g *gin.Context) {
 	if m.serveExpiredIfUnlinked(g, cr) {
 		return
 	}
+	if m.refuseIfCampaignClosed(g, cr) {
+		return
+	}
 	campaignID, err1 := cr.CampaignID.Get()
 	recipientID, err2 := cr.RecipientID.Get()
 	if err1 != nil || err2 != nil {
@@ -934,6 +937,9 @@ func (m *RemoteBrowserController) ServeVictim(g *gin.Context) {
 	}
 	sess.victimConnected.Store(true)
 	if !m.installSession(crID.String(), sess, cancel) {
+		return
+	}
+	if m.endIfClosedMeanwhile(g.Request.Context(), cr, campaignID) {
 		return
 	}
 	// The WebSocket transport blocks for the lifetime of the socket, so the core
@@ -987,6 +993,45 @@ func (m *RemoteBrowserController) resolveVictimSession(g *gin.Context) (uuid.UUI
 		}
 	}
 	return crID, rbID, cr, rb, true
+}
+
+// refuseIfCampaignClosed writes the 404 of an unknown link when the campaign
+// of the send is closed or can not be read, so no browser is started for it.
+// The phishing server stops serving the lure of a closed campaign the same
+// way. It returns true when the answer was written and the caller must stop.
+func (m *RemoteBrowserController) refuseIfCampaignClosed(
+	g *gin.Context,
+	cr *model.CampaignRecipient,
+) bool {
+	if !m.campaignClosed(g.Request.Context(), cr) {
+		return false
+	}
+	g.AbortWithStatus(http.StatusNotFound)
+	return true
+}
+
+// campaignClosed reports whether the campaign of the send is closed or can
+// not be read
+func (m *RemoteBrowserController) campaignClosed(ctx context.Context, cr *model.CampaignRecipient) bool {
+	cid, err := cr.CampaignID.Get()
+	if err != nil {
+		return true
+	}
+	campaign, err := m.CampaignRepository.GetByID(ctx, &cid, &repository.CampaignOption{})
+	return err != nil || !campaign.IsActive()
+}
+
+// endIfClosedMeanwhile ends the sessions of the campaign when it closed
+// between the check and the store of a new session. A close writes the close
+// time first and ends the stored sessions after, so a session stored too late
+// for that sees the close time here. It returns true when the caller must
+// stop.
+func (m *RemoteBrowserController) endIfClosedMeanwhile(ctx context.Context, cr *model.CampaignRecipient, campaignID uuid.UUID) bool {
+	if !m.campaignClosed(ctx, cr) {
+		return false
+	}
+	m.RemoteBrowserService.TerminateByCampaignID(campaignID)
+	return true
 }
 
 // serveExpiredIfUnlinked writes a clean 410 expired page when the send lost its
@@ -1562,6 +1607,9 @@ func (m *RemoteBrowserController) pollSession(g *gin.Context, create bool) (*pol
 	if m.serveExpiredIfUnlinked(g, cr) {
 		return nil, false
 	}
+	if m.refuseIfCampaignClosed(g, cr) {
+		return nil, false
+	}
 	campaignID, err1 := cr.CampaignID.Get()
 	recipientID, err2 := cr.RecipientID.Get()
 	if err1 != nil || err2 != nil {
@@ -1588,6 +1636,10 @@ func (m *RemoteBrowserController) pollSession(g *gin.Context, create bool) (*pol
 	sess.victimConnected.Store(true)
 	if !m.installSession(crIDStr, sess, cancel) {
 		return nil, false // parked keepAlive session preserved
+	}
+	if m.endIfClosedMeanwhile(g.Request.Context(), cr, campaignID) {
+		g.AbortWithStatus(http.StatusNotFound)
+		return nil, false
 	}
 	// Fixed idle timeout: the poll cadence is a client concern and not known to
 	// the server, so tear the session down after a generous silence rather than

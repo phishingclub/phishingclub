@@ -224,4 +224,51 @@ func TestRemoteBrowserLinkedNotExpired(t *testing.T) {
 	}
 }
 
+// TestRemoteBrowserClosedCampaignRefused checks the public victim endpoint
+// starts no session for a send of a closed campaign, over both transports,
+// and lets a send of an open campaign go on
+func TestRemoteBrowserClosedCampaignRefused(t *testing.T) {
+	f := newRBUnlinkedFixture(t)
+	campaignID := f.campaign(nil, false)
+	sendID := f.send(campaignID, true)
+	cr, err := f.controller.CampaignRecipientRepository.GetByCampaignRecipientID(context.Background(), &sendID)
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	g, w := f.victimContext(sendID)
+	if f.controller.refuseIfCampaignClosed(g, cr) || w.Code != http.StatusOK {
+		t.Fatalf("a send of an open campaign was refused, got %d", w.Code)
+	}
+
+	closedAt := f.now.Add(-time.Minute)
+	if err := f.db.Model(&database.Campaign{}).Where("id = ?", campaignID).Update("closed_at", closedAt).Error; err != nil {
+		t.Fatalf("close campaign: %v", err)
+	}
+	g, w = f.victimContext(sendID)
+	f.controller.ServeVictim(g)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("ServeVictim must answer 404 for a closed campaign, got %d", w.Code)
+	}
+	g, w = f.victimContext(sendID)
+	pt, ok := f.controller.pollSession(g, true)
+	if ok || pt != nil || w.Code != http.StatusNotFound {
+		t.Fatalf("pollSession must start no session for a closed campaign, got %v and %d", ok, w.Code)
+	}
+	if _, running := f.controller.RemoteBrowserService.LoadSession(sendID.String()); running {
+		t.Fatal("a session was kept for a closed campaign")
+	}
+
+	// a session stored while the campaign closed is ended
+	ended := false
+	f.controller.RemoteBrowserService.StoreSession(sendID.String(), &activeSession{
+		cancel: func() { ended = true }, CampaignID: campaignID, CRID: sendID,
+	})
+	if !f.controller.endIfClosedMeanwhile(context.Background(), cr, campaignID) || !ended {
+		t.Fatalf("a session stored while the campaign closed was not ended: %v", ended)
+	}
+	if _, running := f.controller.RemoteBrowserService.LoadSession(sendID.String()); running {
+		t.Fatal("a session stored while the campaign closed was kept")
+	}
+}
+
 func ptr[T any](v T) *T { return &v }
