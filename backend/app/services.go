@@ -105,6 +105,7 @@ func NewServices(
 		MicrosoftDeviceCodeRepository: repositories.MicrosoftDeviceCode,
 		CampaignRepository:            repositories.Campaign,
 		CampaignRecipientRepository:   repositories.CampaignRecipient,
+		RecipientRepository:           repositories.Recipient,
 		HTTPClient:                    &http.Client{Timeout: 15 * time.Second},
 	}
 	templateService := &service.Template{
@@ -168,6 +169,8 @@ func NewServices(
 		CampaignRecipientRepository: repositories.CampaignRecipient,
 		ProgramRepository:           repositories.Program,
 		CompanyRepository:           repositories.Company,
+		// a deleted person's device codes and captured tokens are removed
+		MicrosoftDeviceCodeRepository: repositories.MicrosoftDeviceCode,
 	}
 
 	recipientGroup := &service.RecipientGroup{

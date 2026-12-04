@@ -33,6 +33,30 @@ type Recipient struct {
 	// ProxySessionManager holds the AiTM proxy sessions, a deleted person's
 	// sessions are ended
 	ProxySessionManager *ProxySessionManager
+	// MicrosoftDeviceCodeRepository holds the device codes and captured
+	// tokens, a deleted person's entries are removed
+	MicrosoftDeviceCodeRepository *repository.MicrosoftDeviceCode
+}
+
+// recipientDeletes holds the ids of the recipients whose delete is running.
+// A background writer that is about to store something of a person reads it
+// to learn that the person is on the way out, see recipientGone.
+var recipientDeletes sync.Map
+
+// recipientGone reports whether the recipient is deleted or is being deleted.
+// A lookup that fails for another reason counts as not gone.
+func recipientGone(ctx context.Context, recipients *repository.Recipient, id *uuid.UUID) bool {
+	if id == nil {
+		return false
+	}
+	if _, running := recipientDeletes.Load(*id); running {
+		return true
+	}
+	if recipients == nil {
+		return false
+	}
+	_, err := recipients.GetByID(ctx, id, &repository.RecipientOption{})
+	return errors.Is(err, gorm.ErrRecordNotFound)
 }
 
 // Create creates a new recipient
@@ -827,6 +851,21 @@ func (r *Recipient) deleteRecipientByID(
 	// a proxy session of the person would keep writing events under the id
 	if r.ProxySessionManager != nil && id != nil {
 		r.ProxySessionManager.ClearSessionsForRecipient(*id)
+	}
+	// the delete is marked as running until it ends, so a device code that is
+	// polled right now drops what it captured, see
+	// MicrosoftDeviceCode.pollAndCapture
+	if id != nil {
+		recipientDeletes.Store(*id, struct{}{})
+		defer recipientDeletes.Delete(*id)
+	}
+	// the device codes of the person go first, with the tokens captured for
+	// them
+	if r.MicrosoftDeviceCodeRepository != nil && id != nil {
+		if err := r.MicrosoftDeviceCodeRepository.DeleteByRecipientID(ctx, id); err != nil {
+			r.Logger.Errorw("failed to delete recipient - failed to delete device codes", "error", err)
+			return err
+		}
 	}
 	// remove recipient from all groups
 	err := r.RecipientGroupRepository.RemoveRecipientByIDFromAllGroups(ctx, id)

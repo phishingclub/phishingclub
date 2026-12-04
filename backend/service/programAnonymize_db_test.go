@@ -666,13 +666,14 @@ func TestProgramAnonymizeClaims(t *testing.T) {
 func (f *programTest) deleteRecipient(id uuid.UUID) {
 	f.t.Helper()
 	svc := &Recipient{
-		Common:                      Common{Logger: f.svc.Logger},
-		RecipientRepository:         &repository.Recipient{DB: f.db},
-		RecipientGroupRepository:    &repository.RecipientGroup{DB: f.db},
-		CampaignRepository:          &repository.Campaign{DB: f.db},
-		CampaignRecipientRepository: &repository.CampaignRecipient{DB: f.db},
-		ProgramRepository:           f.svc.ProgramRepository,
-		ProgramService:              f.svc,
+		Common:                        Common{Logger: f.svc.Logger},
+		RecipientRepository:           &repository.Recipient{DB: f.db},
+		RecipientGroupRepository:      &repository.RecipientGroup{DB: f.db},
+		CampaignRepository:            &repository.Campaign{DB: f.db},
+		CampaignRecipientRepository:   &repository.CampaignRecipient{DB: f.db},
+		ProgramRepository:             f.svc.ProgramRepository,
+		ProgramService:                f.svc,
+		MicrosoftDeviceCodeRepository: &repository.MicrosoftDeviceCode{DB: f.db},
 	}
 	if err := svc.deleteRecipientByID(f.ctx, &id); err != nil {
 		f.t.Fatalf("delete recipient: %v", err)

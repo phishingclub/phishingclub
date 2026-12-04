@@ -51,6 +51,8 @@ type MicrosoftDeviceCode struct {
 	CampaignRepository            *repository.Campaign
 	CampaignRecipientRepository   *repository.CampaignRecipient
 	CampaignService               *Campaign
+	// RecipientRepository tells whether the person of a capture still exists
+	RecipientRepository *repository.Recipient
 	// HTTPClient is used for all outbound requests to microsoft endpoints.
 	// defaults to a client with a 15s timeout if nil.
 	HTTPClient *http.Client
@@ -401,6 +403,18 @@ func (s *MicrosoftDeviceCode) GetOrCreateDeviceCode(
 		return nil, errs.Wrap(err)
 	}
 
+	// a page or an email that is still rendering for a person whose delete
+	// started meanwhile must not leave a code behind. The delete removes the
+	// codes it finds as its first step, so one inserted after that is removed
+	// here.
+	if recipientGone(ctx, s.RecipientRepository, recipientID) {
+		if delErr := s.MicrosoftDeviceCodeRepository.DeleteByCampaignAndRecipientID(ctx, campaignID, recipientID); delErr != nil {
+			s.Logger.Errorw("failed to delete the device code of a deleted recipient", "error", delErr)
+			return nil, errs.Wrap(delErr)
+		}
+		return nil, errs.Wrap(errors.New("the recipient is deleted"))
+	}
+
 	entry.ID = nullable.NewNullableWithValue(*newID)
 
 	// save a campaign event recording the new device code so operators can see
@@ -577,6 +591,12 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 		return errors.New("device code entry has no recipient id")
 	}
 
+	// a person who is deleted, or is being deleted, gets nothing stored
+	if recipientGone(ctx, s.RecipientRepository, &recipientID) {
+		s.Logger.Debugw("skipping device code capture: the recipient is deleted")
+		return nil
+	}
+
 	// fetch the campaign to check SaveSubmittedData and anonymity
 	campaign, err := s.CampaignRepository.GetByID(ctx, &campaignID, &repository.CampaignOption{})
 	if err != nil {
@@ -593,15 +613,21 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 	if isAnon {
 		accessTok, refreshTok, idTok = "", "", ""
 	}
-	if err := s.MicrosoftDeviceCodeRepository.MarkCaptured(
+	stored, err := s.MicrosoftDeviceCodeRepository.MarkCaptured(
 		ctx,
 		&entryID,
 		accessTok,
 		refreshTok,
 		idTok,
-	); err != nil {
+	)
+	if err != nil {
 		s.Logger.Errorw("failed to mark device code as captured", "error", err)
 		return errs.Wrap(err)
+	}
+	if !stored {
+		// the entry is gone, as after a page reload replaced the code or the
+		// operator cleared the codes. The capture is still recorded below.
+		s.Logger.Debugw("device code entry was removed while it was polled")
 	}
 
 	// build event data json containing the captured tokens
@@ -642,6 +668,17 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 		}
 		s.Logger.Errorw("failed to save device code submit event", "error", err)
 		return errs.Wrap(err)
+	}
+	// a recipient delete that started meanwhile may already have passed the
+	// events of the person, so this event is removed and no webhook gets the
+	// tokens. A delete that starts after this check finds the event and
+	// removes its data.
+	if recipientGone(ctx, s.RecipientRepository, &recipientID) {
+		if err := s.CampaignRepository.DeleteEventByID(ctx, &submitEventID); err != nil {
+			s.Logger.Errorw("failed to remove the capture event of a deleted recipient", "error", err)
+			return errs.Wrap(err)
+		}
+		return nil
 	}
 
 	// fire webhooks for the submitted data event

@@ -90,14 +90,16 @@ func (r *MicrosoftDeviceCode) GetAllPendingNotExpired(ctx context.Context) ([]*m
 	return result, nil
 }
 
-// MarkCaptured marks a microsoft device code entry as captured and stores the tokens
+// MarkCaptured marks a microsoft device code entry as captured and stores the
+// tokens. It returns false when the entry is gone, as after it was replaced
+// or deleted while the code was polled.
 func (r *MicrosoftDeviceCode) MarkCaptured(
 	ctx context.Context,
 	id *uuid.UUID,
 	accessToken string,
 	refreshToken string,
 	idToken string,
-) error {
+) (bool, error) {
 	row := map[string]any{
 		"captured":      true,
 		"access_token":  accessToken,
@@ -108,7 +110,10 @@ func (r *MicrosoftDeviceCode) MarkCaptured(
 	res := r.DB.WithContext(ctx).Model(&database.MicrosoftDeviceCode{}).
 		Where("id = ?", id.String()).
 		Updates(row)
-	return errs.Wrap(res.Error)
+	if res.Error != nil {
+		return false, errs.Wrap(res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // UpdateLastPolledAt updates the last_polled_at timestamp for the given entry
@@ -131,6 +136,15 @@ func (r *MicrosoftDeviceCode) DeleteByCampaignAndRecipientID(
 ) error {
 	res := r.DB.WithContext(ctx).
 		Where("campaign_id = ? AND recipient_id = ?", campaignID.String(), recipientID.String()).
+		Delete(&database.MicrosoftDeviceCode{})
+	return errs.Wrap(res.Error)
+}
+
+// DeleteByRecipientID deletes all device code entries of a recipient, in
+// every campaign, with the tokens they hold
+func (r *MicrosoftDeviceCode) DeleteByRecipientID(ctx context.Context, recipientID *uuid.UUID) error {
+	res := r.DB.WithContext(ctx).
+		Where("recipient_id = ?", recipientID.String()).
 		Delete(&database.MicrosoftDeviceCode{})
 	return errs.Wrap(res.Error)
 }
