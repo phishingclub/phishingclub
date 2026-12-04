@@ -939,7 +939,7 @@ func (m *RemoteBrowserController) ServeVictim(g *gin.Context) {
 	if !m.installSession(crID.String(), sess, cancel) {
 		return
 	}
-	if m.endIfClosedMeanwhile(g.Request.Context(), cr, campaignID) {
+	if m.endIfClosedMeanwhile(cr, crID.String(), sess) {
 		return
 	}
 	// The WebSocket transport blocks for the lifetime of the socket, so the core
@@ -1021,16 +1021,21 @@ func (m *RemoteBrowserController) campaignClosed(ctx context.Context, cr *model.
 	return err != nil || !campaign.IsActive()
 }
 
-// endIfClosedMeanwhile ends the sessions of the campaign when it closed
-// between the check and the store of a new session. A close writes the close
-// time first and ends the stored sessions after, so a session stored too late
-// for that sees the close time here. It returns true when the caller must
-// stop.
-func (m *RemoteBrowserController) endIfClosedMeanwhile(ctx context.Context, cr *model.CampaignRecipient, campaignID uuid.UUID) bool {
+// endIfClosedMeanwhile ends the new session when the campaign closed between
+// the check and the store of the session. A close writes the close time first
+// and ends the stored sessions after, so a session stored too late for that
+// sees the close time here. Only the new session is ended, the others of the
+// campaign are left to the close. The read does not use the context of the
+// request, a victim that goes away must not make it fail. It returns true
+// when the caller must stop.
+func (m *RemoteBrowserController) endIfClosedMeanwhile(cr *model.CampaignRecipient, key string, sess *activeSession) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	if !m.campaignClosed(ctx, cr) {
 		return false
 	}
-	m.RemoteBrowserService.TerminateByCampaignID(campaignID)
+	sess.Cancel()
+	m.RemoteBrowserService.CompareAndDeleteSession(key, sess)
 	return true
 }
 
@@ -1637,7 +1642,7 @@ func (m *RemoteBrowserController) pollSession(g *gin.Context, create bool) (*pol
 	if !m.installSession(crIDStr, sess, cancel) {
 		return nil, false // parked keepAlive session preserved
 	}
-	if m.endIfClosedMeanwhile(g.Request.Context(), cr, campaignID) {
+	if m.endIfClosedMeanwhile(cr, crIDStr, sess) {
 		g.AbortWithStatus(http.StatusNotFound)
 		return nil, false
 	}

@@ -258,16 +258,23 @@ func TestRemoteBrowserClosedCampaignRefused(t *testing.T) {
 		t.Fatal("a session was kept for a closed campaign")
 	}
 
-	// a session stored while the campaign closed is ended
-	ended := false
-	f.controller.RemoteBrowserService.StoreSession(sendID.String(), &activeSession{
-		cancel: func() { ended = true }, CampaignID: campaignID, CRID: sendID,
+	// a session stored while the campaign closed is ended, and only that one
+	ended, otherEnded := false, false
+	late := &activeSession{cancel: func() { ended = true }, CampaignID: campaignID, CRID: sendID}
+	otherKey := uuid.NewString()
+	f.controller.RemoteBrowserService.StoreSession(sendID.String(), late)
+	f.controller.RemoteBrowserService.StoreSession(otherKey, &activeSession{
+		cancel: func() { otherEnded = true }, CampaignID: campaignID,
 	})
-	if !f.controller.endIfClosedMeanwhile(context.Background(), cr, campaignID) || !ended {
+	defer f.controller.RemoteBrowserService.TerminateByCampaignID(campaignID)
+	if !f.controller.endIfClosedMeanwhile(cr, sendID.String(), late) || !ended {
 		t.Fatalf("a session stored while the campaign closed was not ended: %v", ended)
 	}
 	if _, running := f.controller.RemoteBrowserService.LoadSession(sendID.String()); running {
 		t.Fatal("a session stored while the campaign closed was kept")
+	}
+	if _, running := f.controller.RemoteBrowserService.LoadSession(otherKey); !running || otherEnded {
+		t.Fatal("another session of the campaign was ended")
 	}
 }
 
