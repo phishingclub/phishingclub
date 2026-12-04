@@ -1431,3 +1431,82 @@ func TestParseAllowedProxyURL(t *testing.T) {
 		})
 	}
 }
+
+// TestReadAndDecompressBodyIsCapped: a response body over the cap, packed or
+// unpacked, is not held in memory to rewrite. It is left on the response as
+// the target sent it, so it is forwarded untouched.
+func TestReadAndDecompressBodyIsCapped(t *testing.T) {
+	was := maxProxyBody
+	maxProxyBody = 1024
+	t.Cleanup(func() { maxProxyBody = was })
+	m := newTestHandler()
+
+	// a small packed body that unpacks to far more than the cap
+	var packed bytes.Buffer
+	zw := gzip.NewWriter(&packed)
+	if _, err := zw.Write(bytes.Repeat([]byte("a"), 200*1024)); err != nil {
+		t.Fatal(err)
+	}
+	zw.Close()
+	if int64(packed.Len()) > maxProxyBody {
+		t.Fatalf("the packed body must fit the cap, it is %d bytes", packed.Len())
+	}
+	resp := &http.Response{
+		Header: http.Header{"Content-Encoding": []string{"gzip"}},
+		Body:   io.NopCloser(bytes.NewReader(packed.Bytes())),
+	}
+	if _, _, err := m.readAndDecompressBody(resp); err == nil {
+		t.Fatal("a body that unpacks over the cap was read")
+	}
+	left, _ := io.ReadAll(resp.Body)
+	if !bytes.Equal(left, packed.Bytes()) {
+		t.Fatal("the packed body was not left on the response as sent")
+	}
+
+	// a plain body over the cap
+	large := bytes.Repeat([]byte("b"), 5000)
+	resp = &http.Response{Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(large))}
+	if _, _, err := m.readAndDecompressBody(resp); err == nil {
+		t.Fatal("a body over the cap was read")
+	}
+	left, _ = io.ReadAll(resp.Body)
+	if !bytes.Equal(left, large) {
+		t.Fatalf("the large body was not left whole on the response: %d of %d bytes", len(left), len(large))
+	}
+
+	// a body under the cap is read as before
+	resp = &http.Response{Header: http.Header{}, Body: io.NopCloser(strings.NewReader("small"))}
+	body, _, err := m.readAndDecompressBody(resp)
+	if err != nil || string(body) != "small" {
+		t.Fatalf("a small body: %q %v", body, err)
+	}
+}
+
+// TestBufferRequestBodyRefusesLarge: a request body over the cap is reported
+// as too large, by its length header or while it is read, and a body under
+// the cap can be read again in full.
+func TestBufferRequestBodyRefusesLarge(t *testing.T) {
+	was := maxProxyRequestBody
+	maxProxyRequestBody = 1024
+	t.Cleanup(func() { maxProxyRequestBody = was })
+	m := newTestHandler()
+	large := bytes.Repeat([]byte("c"), 5000)
+
+	req := httptest.NewRequest(http.MethodPost, "/upload", bytes.NewReader(large))
+	if tooLarge, err := m.bufferRequestBody(req); err != nil || !tooLarge {
+		t.Fatalf("a body with a length over the cap: %v %v", tooLarge, err)
+	}
+	// no length given, as in a chunked upload
+	req = httptest.NewRequest(http.MethodPost, "/upload", io.NopCloser(bytes.NewReader(large)))
+	req.ContentLength = -1
+	if tooLarge, err := m.bufferRequestBody(req); err != nil || !tooLarge {
+		t.Fatalf("a body over the cap without a length: %v %v", tooLarge, err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("user=a"))
+	if tooLarge, err := m.bufferRequestBody(req); err != nil || tooLarge {
+		t.Fatalf("a small body: %v %v", tooLarge, err)
+	}
+	if got, _ := io.ReadAll(req.Body); string(got) != "user=a" {
+		t.Fatalf("the small body was changed: %q", got)
+	}
+}

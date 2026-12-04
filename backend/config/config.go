@@ -174,6 +174,9 @@ type (
 		// installed Chrome or Chromium is used, and without one Chromium is
 		// downloaded on first use. Set at the server level only.
 		ExecPath string `json:"exec_path"`
+		// MaxBrowsers is how many browsers of remote browser sessions run at
+		// the same time. Zero uses the default of 50.
+		MaxBrowsers int `json:"max_browsers,omitempty"`
 	}
 
 	// ScriptServerConfig holds server side script settings.

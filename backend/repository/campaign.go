@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/phishingclub/phishingclub/ratelimit"
+	"golang.org/x/time/rate"
 	"slices"
 	"sort"
 	"strings"
@@ -257,6 +259,39 @@ func (r *Campaign) CountDashboardEvents(
 // Campaign is a Campaign repository
 type Campaign struct {
 	DB *gorm.DB
+	// EventLimiter caps how fast one recipient of a campaign adds tracking
+	// events, see SaveEventIfOpen. nil sets no cap.
+	EventLimiter *ratelimit.KeyRateLimiter
+}
+
+// NewEventLimiter is the cap on the tracking events of one kind of one
+// recipient of one campaign: 120 at once, then one every five seconds. A
+// person who opens, clicks and submits stays far below it, while a script that
+// requests one lure link over and over stops adding rows.
+func NewEventLimiter() *ratelimit.KeyRateLimiter {
+	return ratelimit.NewKeyRateLimiter(rate.Every(5*time.Second), 120, 10*time.Minute)
+}
+
+// EventLimitKey is the bucket of an event: its campaign, its recipient or
+// pseudonym, and its kind. Every kind has its own bucket, so a flood of page
+// visits never holds back a submit. Without a campaign or a person there is
+// no bucket and the key is empty.
+func EventLimitKey(campaignID, personID *uuid.UUID, kind string) string {
+	if campaignID == nil || personID == nil {
+		return ""
+	}
+	return campaignID.String() + ":" + personID.String() + ":" + kind
+}
+
+func eventLimitKey(e *model.CampaignEvent) string {
+	kind := ""
+	if e.EventID != nil {
+		kind = e.EventID.String()
+	}
+	if e.RecipientID != nil {
+		return EventLimitKey(e.CampaignID, e.RecipientID, kind)
+	}
+	return EventLimitKey(e.CampaignID, e.AnonymizedID, kind)
 }
 
 // applyTestCampaignFilter conditionally applies the is_test filter based on options
@@ -2711,6 +2746,13 @@ func (r *Campaign) SaveEventIfOpen(
 	ctx context.Context,
 	campaignEvent *model.CampaignEvent,
 ) error {
+	if r.EventLimiter != nil {
+		// an event over the cap is left out and the caller goes on as after a
+		// save: the page is still served and the session lives on
+		if key := eventLimitKey(campaignEvent); key != "" && !r.EventLimiter.Allow(key) {
+			return nil
+		}
+	}
 	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&database.CampaignEvent{}).Create(campaignEventRow(campaignEvent)).Error; err != nil {
 			return err

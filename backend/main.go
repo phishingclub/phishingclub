@@ -337,6 +337,7 @@ func main() {
 		conf.Script.Enabled,
 	)
 	remotebrowser.SetSandboxWarning(func(msg string) { logger.Warnw(msg) })
+	remotebrowser.SetMaxBrowsers(conf.RemoteBrowser.MaxBrowsers)
 	// a phishing domain may not take the name the admin server answers on
 	services.Domain.AdminHosts = func() []string {
 		hosts := []string{conf.TLSHost()}

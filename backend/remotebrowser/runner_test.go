@@ -286,3 +286,28 @@ func TestSystemBrowserPicksOneThatStarts(t *testing.T) {
 		t.Fatalf("a usable sandbox was turned off")
 	}
 }
+
+// TestBrowserLimit: no more browsers start than the limit, and a place that
+// is given back can be taken again.
+func TestBrowserLimit(t *testing.T) {
+	t.Cleanup(func() { maxBrowsers.Store(0); liveBrowsers.Store(0) })
+	liveBrowsers.Store(0)
+	SetMaxBrowsers(2)
+	if !acquireBrowser() || !acquireBrowser() {
+		t.Fatal("the places under the limit were refused")
+	}
+	if acquireBrowser() {
+		t.Fatal("a browser over the limit was allowed")
+	}
+	if liveBrowsers.Load() != 2 {
+		t.Fatalf("a refused browser was counted: %d", liveBrowsers.Load())
+	}
+	releaseBrowser()
+	if !acquireBrowser() {
+		t.Fatal("a place that was given back was refused")
+	}
+	SetMaxBrowsers(0)
+	if browserLimit() != DefaultMaxBrowsers {
+		t.Fatalf("no number in the config must give the default, got %d", browserLimit())
+	}
+}

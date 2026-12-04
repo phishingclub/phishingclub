@@ -85,6 +85,45 @@ var sandboxWarned sync.Map
 const noSandboxWarning = "the browser runs without its sandbox. " +
 	"To turn the sandbox on in Docker, run the container with the seccomp profile seccomp-browser.json and not as root"
 
+// DefaultMaxBrowsers is how many browsers of remote browser sessions run at
+// the same time when the config sets no number.
+const DefaultMaxBrowsers = 50
+
+// maxBrowsers is the limit set at startup, liveBrowsers counts the browsers
+// that are started and not yet killed.
+var (
+	maxBrowsers  atomic.Int64
+	liveBrowsers atomic.Int64
+)
+
+// SetMaxBrowsers sets how many browsers of remote browser sessions may run at
+// the same time. Zero or less keeps DefaultMaxBrowsers.
+func SetMaxBrowsers(n int) { maxBrowsers.Store(int64(n)) }
+
+// browserLimit is the limit in use
+func browserLimit() int64 {
+	if n := maxBrowsers.Load(); n > 0 {
+		return n
+	}
+	return DefaultMaxBrowsers
+}
+
+// acquireBrowser takes one of the browser places and reports false when all
+// are taken. Every true is followed by one releaseBrowser.
+func acquireBrowser() bool {
+	if liveBrowsers.Add(1) > browserLimit() {
+		liveBrowsers.Add(-1)
+		return false
+	}
+	return true
+}
+
+func releaseBrowser() { liveBrowsers.Add(-1) }
+
+// browserRefusedAt is when a refused browser was last written to the server
+// log, in unix seconds. One line a minute is written at most.
+var browserRefusedAt atomic.Int64
+
 // maxBlockedLogged is how many refused hosts one session logs.
 const maxBlockedLogged = 50
 
@@ -1216,8 +1255,24 @@ func (r *Runner) Run(ctx context.Context) error {
 				}
 				emitter.log(fmt.Sprintf("[session] extra flag: --%s", parts[0]))
 			}
+			// a browser takes a few hundred MB, so the server runs a fixed number
+			// of them. The place is given back once the browser is killed, so a
+			// session that is being replaced still counts until it is gone.
+			if !acquireBrowser() {
+				if last := browserRefusedAt.Load(); time.Now().Unix()-last >= 60 &&
+					browserRefusedAt.CompareAndSwap(last, time.Now().Unix()) && r.Logger != nil {
+					r.Logger.Warnw("a remote browser session did not start: the limit of running browsers is reached, sessions kept for takeover count too",
+						"limit", browserLimit())
+				}
+				emitter.errorf(fmt.Sprintf(
+					"browser launch refused: the server already runs its limit of %d browsers (remote_browser.max_browsers)",
+					browserLimit(),
+				))
+				return goja.Undefined()
+			}
 			u, err := l.Launch()
 			if err != nil {
+				releaseBrowser()
 				emitter.errorf(fmt.Sprintf("browser launch failed: %v", err))
 				return goja.Undefined()
 			}
@@ -1227,6 +1282,7 @@ func (r *Runner) Run(ctx context.Context) error {
 				<-outerCtx.Done()
 				l.Kill()
 				l.Cleanup()
+				releaseBrowser()
 			}()
 			// NoDefaultDevice disables rod's default LaptopWithMDPIScreen emulation
 			// (macOS Chrome 114 UA, "en" Accept-Language, 1280x800 device metrics),

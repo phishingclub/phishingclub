@@ -227,6 +227,19 @@ func (m *ProxyHandler) HandleHTTPRequest(w http.ResponseWriter, req *http.Reques
 		return m.writeResponse(w, m.createExpiredResponse())
 	}
 
+	// the request body is read into memory to rewrite it, so it is capped. It
+	// is read once here, and a body over the cap is refused before anything
+	// is sent to the target.
+	if tooLarge, err := m.bufferRequestBody(req); err != nil {
+		return err
+	} else if tooLarge {
+		return m.writeResponse(w, &http.Response{
+			StatusCode: http.StatusRequestEntityTooLarge,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("")),
+		})
+	}
+
 	// check for URL rewrite and redirect if needed
 	if rewriteResp := m.checkAndApplyURLRewrite(req, reqCtx); rewriteResp != nil {
 		return m.writeResponse(w, rewriteResp)
@@ -1307,12 +1320,15 @@ func (m *ProxyHandler) rewriteResponseBodyWithoutSessionContext(resp *http.Respo
 		return
 	}
 
-	defer resp.Body.Close()
+	// the body is closed only once it was read whole. A body that is too
+	// large stays open, it is forwarded as it is.
+	original := resp.Body
 	body, wasCompressed, err := m.readAndDecompressBody(resp)
 	if err != nil {
 		m.logger.Errorw("failed to read and decompress response body", "error", err)
 		return
 	}
+	defer original.Close()
 
 	body = m.patchUrls(configMap, body, CONVERT_TO_PHISHING_URLS)
 	body = m.applyURLPathRewritesWithoutSession(body, reqCtx)
@@ -3476,10 +3492,71 @@ func (m *ProxyHandler) normalizeRequestHeaders(req *http.Request, session *servi
 	}
 }
 
+// maxProxyBody is the largest response body the proxy reads into memory to
+// rewrite, packed or unpacked. A larger response is forwarded as the target
+// sent it.
+var maxProxyBody int64 = 64 << 20
+
+// maxProxyRequestBody is the largest request body the proxy takes. A visitor
+// picks its size, and the body is copied a few times while it is rewritten,
+// so it is smaller than the cap on responses.
+var maxProxyRequestBody int64 = 16 << 20
+
+// errProxyBodyTooLarge is the error of a response body over maxProxyBody
+var errProxyBodyTooLarge = errors.New("response body is too large to rewrite")
+
+// readAllLimited reads r to its end and reports false when it holds more
+// than limit bytes. The bytes read so far are returned in both cases.
+func readAllLimited(r io.Reader, limit int64) ([]byte, bool, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return data, false, err
+	}
+	if int64(len(data)) > limit {
+		return data, false, nil
+	}
+	return data, true, nil
+}
+
+// bufferRequestBody replaces the body of req with a copy held in memory and
+// reports true when the body is over maxProxyRequestBody, in which case it is not
+// read to its end.
+func (m *ProxyHandler) bufferRequestBody(req *http.Request) (bool, error) {
+	if req.Body == nil || req.Body == http.NoBody {
+		return false, nil
+	}
+	if req.ContentLength > maxProxyRequestBody {
+		return true, nil
+	}
+	body, whole, err := readAllLimited(req.Body, maxProxyRequestBody)
+	if err != nil {
+		return false, err
+	}
+	if !whole {
+		return true, nil
+	}
+	req.Body.Close()
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	return false, nil
+}
+
+// replayedBody reads the bytes already taken from a body first and the rest
+// of the body after them, and closes the body
+type replayedBody struct {
+	io.Reader
+	io.Closer
+}
+
 func (m *ProxyHandler) readAndDecompressBody(resp *http.Response) ([]byte, bool, error) {
-	body, err := io.ReadAll(resp.Body)
+	body, whole, err := readAllLimited(resp.Body, maxProxyBody)
 	if err != nil {
 		return nil, false, err
+	}
+	if !whole {
+		// too large to hold in memory: what was read goes back in front of
+		// the rest, so the caller forwards the response untouched
+		resp.Body = replayedBody{Reader: io.MultiReader(bytes.NewReader(body), resp.Body), Closer: resp.Body}
+		return nil, false, errProxyBodyTooLarge
 	}
 
 	m.logger.Debugw("read response body",
@@ -3515,7 +3592,10 @@ func (m *ProxyHandler) readAndDecompressBody(resp *http.Response) ([]byte, bool,
 			return failDecode(fmt.Errorf("gzip reader: %w", err))
 		}
 		defer gzipReader.Close()
-		decompressed, err := io.ReadAll(gzipReader)
+		decompressed, whole, err := readAllLimited(gzipReader, maxProxyBody)
+		if err == nil && !whole {
+			err = errProxyBodyTooLarge
+		}
 		if err != nil {
 			return failDecode(fmt.Errorf("gzip decompress: %w", err))
 		}
@@ -3527,14 +3607,20 @@ func (m *ProxyHandler) readAndDecompressBody(resp *http.Response) ([]byte, bool,
 	case "deflate":
 		deflateReader := flate.NewReader(bytes.NewBuffer(body))
 		defer deflateReader.Close()
-		decompressed, err := io.ReadAll(deflateReader)
+		decompressed, whole, err := readAllLimited(deflateReader, maxProxyBody)
+		if err == nil && !whole {
+			err = errProxyBodyTooLarge
+		}
 		if err != nil {
 			return failDecode(fmt.Errorf("deflate decompress: %w", err))
 		}
 		return decompressed, true, nil
 	case "br":
 		brReader := brotli.NewReader(bytes.NewBuffer(body))
-		decompressed, err := io.ReadAll(brReader)
+		decompressed, whole, err := readAllLimited(brReader, maxProxyBody)
+		if err == nil && !whole {
+			err = errProxyBodyTooLarge
+		}
 		if err != nil {
 			return failDecode(fmt.Errorf("brotli decompress: %w", err))
 		}
@@ -3549,7 +3635,10 @@ func (m *ProxyHandler) readAndDecompressBody(resp *http.Response) ([]byte, bool,
 			return failDecode(fmt.Errorf("zstd reader: %w", err))
 		}
 		defer zstdReader.Close()
-		decompressed, err := io.ReadAll(zstdReader)
+		decompressed, whole, err := readAllLimited(zstdReader, maxProxyBody)
+		if err == nil && !whole {
+			err = errProxyBodyTooLarge
+		}
 		if err != nil {
 			return failDecode(fmt.Errorf("zstd decompress: %w", err))
 		}

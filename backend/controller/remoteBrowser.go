@@ -33,11 +33,13 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/ipdata"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/ratelimit"
 	"github.com/phishingclub/phishingclub/remotebrowser"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/service"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
+	"golang.org/x/time/rate"
 )
 
 // activeSession tracks every victim WebSocket session from the moment it connects.
@@ -440,6 +442,12 @@ func (t *pollVictimTransport) watchIdle(ctx context.Context, timeout time.Durati
 // pollSessionCreateMu serializes poll session creation so two concurrent first
 // requests for one recipient do not each spin up a session.
 var pollSessionCreateMu sync.Mutex
+
+// victimSessionStarts caps how often one recipient starts a remote browser
+// session: six at once, then one every ten seconds. Every start launches a
+// browser, and the browser of a replaced session lives on for a few seconds,
+// so reconnecting in a loop would stack them up.
+var victimSessionStarts = ratelimit.NewKeyRateLimiter(rate.Every(10*time.Second), 6, 10*time.Minute)
 
 // framePollBatch length-prefixes each outbound message (4-byte big-endian length
 // then bytes) so one poll response can carry several.
@@ -898,6 +906,11 @@ func (m *RemoteBrowserController) ServeVictim(g *gin.Context) {
 	recipientID, err2 := cr.RecipientID.Get()
 	if err1 != nil || err2 != nil {
 		g.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
+
+	if !victimSessionStarts.Allow(crID.String()) {
+		g.AbortWithStatus(http.StatusTooManyRequests)
 		return
 	}
 
@@ -1553,6 +1566,11 @@ func (m *RemoteBrowserController) pollSession(g *gin.Context, create bool) (*pol
 	recipientID, err2 := cr.RecipientID.Get()
 	if err1 != nil || err2 != nil {
 		g.AbortWithStatus(http.StatusInternalServerError)
+		return nil, false
+	}
+
+	if !victimSessionStarts.Allow(crIDStr) {
+		g.AbortWithStatus(http.StatusTooManyRequests)
 		return nil, false
 	}
 

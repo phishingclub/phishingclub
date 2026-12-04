@@ -70,6 +70,9 @@ type Server struct {
 }
 
 // NewServer returns a new server
+// maxSubmitBody is the largest body a landing page takes in a submit
+const maxSubmitBody = 32 << 20
+
 func NewServer(
 	staticPath string,
 	ownManagedTLSCertPath string,
@@ -1673,6 +1676,9 @@ func (s *Server) checkAndServePhishingPage(
 		// a send without a person link belongs to an anonymous program, which
 		// never stores or forwards submitted data
 		if ev.pseudonym == nil && campaign.SaveSubmittedData.MustGet() {
+			// the submitted body is read into memory, so it is capped
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxSubmitBody)
+
 			// parse based on content type
 			contentType := c.Request.Header.Get("Content-Type")
 			mediaType, _, _ := mime.ParseMediaType(contentType)

@@ -65,7 +65,7 @@ func NewRepositories(
 		RecipientGroup:      &repository.RecipientGroup{DB: db},
 		SMTPConfiguration:   &repository.SMTPConfiguration{DB: db},
 		Email:               &repository.Email{DB: db},
-		Campaign:            &repository.Campaign{DB: db},
+		Campaign:            &repository.Campaign{DB: db, EventLimiter: repository.NewEventLimiter()},
 		CampaignRecipient:   &repository.CampaignRecipient{DB: db},
 		CampaignTemplate:    &repository.CampaignTemplate{DB: db},
 		Program:             &repository.Program{DB: db},

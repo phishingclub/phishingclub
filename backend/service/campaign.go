@@ -6716,6 +6716,10 @@ func (c *Campaign) SetSentAtByCampaignRecipientID(
 }
 
 // HandleWebhooks handles multiple webhooks for a campaign event
+// webhookLimiter caps the scripts and webhooks of one kind of event of one
+// recipient of one campaign
+var webhookLimiter = repository.NewEventLimiter()
+
 func (c *Campaign) HandleWebhooks(
 	ctx context.Context,
 	campaignID *uuid.UUID,
@@ -6723,6 +6727,11 @@ func (c *Campaign) HandleWebhooks(
 	eventName string,
 	capturedData map[string]interface{},
 ) error {
+	// the same cap as for saved events: a flood of one kind of event of one
+	// recipient stops running scripts and calling webhooks
+	if key := repository.EventLimitKey(campaignID, recipientID, eventName); key != "" && !webhookLimiter.Allow(key) {
+		return nil
+	}
 	// run scripts from the same seam so every event that fires a webhook can
 	// also run a script. Skipped when this call originates from a script
 	// write back, which breaks the emitEvent recursion. Script failures never

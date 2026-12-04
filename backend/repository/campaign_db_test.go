@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/phishingclub/phishingclub/ratelimit"
+	"golang.org/x/time/rate"
 	"path/filepath"
 	"sort"
 	"testing"
@@ -881,6 +883,55 @@ func TestSaveEventIfOpen(t *testing.T) {
 	}
 	if n := countWhere(t, db, &database.CampaignEvent{}, "campaign_id", open); n != 1 {
 		t.Fatalf("open campaign events %d, want 1", n)
+	}
+}
+
+// TestSaveEventIfOpenLimitsOneRecipient: one recipient of a campaign can add
+// only so many tracking events of one kind in a row. An event over the cap is
+// left out without an error, so the caller still serves the page and keeps
+// the session. Another kind of event, another recipient and another campaign
+// are not held back.
+func TestSaveEventIfOpenLimitsOneRecipient(t *testing.T) {
+	db := newProgramTestDB(t)
+	ctx := context.Background()
+	repo := &Campaign{DB: db, EventLimiter: ratelimit.NewKeyRateLimiter(rate.Every(time.Hour), 3, time.Hour)}
+	save := func(camp, recipient, pseudonym, kind *uuid.UUID) {
+		t.Helper()
+		id := uuid.New()
+		if err := repo.SaveEventIfOpen(ctx, &model.CampaignEvent{
+			ID: &id, CampaignID: camp, RecipientID: recipient, AnonymizedID: pseudonym, EventID: kind,
+			IP: vo.NewOptionalString64Must(""), UserAgent: vo.NewOptionalString255Must(""),
+			Data: vo.NewEmptyOptionalString1MB(),
+		}); err != nil {
+			t.Fatalf("save: %v", err)
+		}
+	}
+	camp, other := ptrUUID(), ptrUUID()
+	createHiddenCampaign(t, db, camp, nil)
+	createHiddenCampaign(t, db, other, nil)
+	flooder, quiet, pseudonym := ptrUUID(), ptrUUID(), ptrUUID()
+	visit, submit := ptrUUID(), ptrUUID()
+	for i := 0; i < 8; i++ {
+		save(camp, flooder, nil, visit)
+	}
+	if n := countWhere(t, db, &database.CampaignEvent{}, "recipient_id", flooder); n != 3 {
+		t.Fatalf("events of the flooding recipient %d, want 3", n)
+	}
+	save(camp, flooder, nil, submit)
+	save(other, flooder, nil, visit)
+	if n := countWhere(t, db, &database.CampaignEvent{}, "recipient_id", flooder); n != 5 {
+		t.Fatalf("another kind of event or another campaign was held back: %d events, want 5", n)
+	}
+	save(camp, quiet, nil, visit)
+	if n := countWhere(t, db, &database.CampaignEvent{}, "recipient_id", quiet); n != 1 {
+		t.Fatalf("another recipient was held back: %d", n)
+	}
+	// an anonymous event is counted on its pseudonym
+	for i := 0; i < 5; i++ {
+		save(camp, nil, pseudonym, visit)
+	}
+	if n := countWhere(t, db, &database.CampaignEvent{}, "anonymized_id", pseudonym); n != 3 {
+		t.Fatalf("anonymous events %d, want 3", n)
 	}
 }
 
