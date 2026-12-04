@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -877,8 +876,7 @@ func (a *APISender) buildHeader(
 	requestHeaders := apiSender.RequestHeaders
 	if requestHeaders.IsSpecified() && !requestHeaders.IsNull() {
 		for _, header := range requestHeaders.MustGet().Headers {
-			keyTemplate := template.New("key").Funcs(funcs)
-			keyTemplate, err := keyTemplate.Parse(header.Key)
+			keyTemplate, err := parseAPITemplate("key", header.Key, funcs, apiContextHeader)
 			if err != nil {
 				return nil, fmt.Errorf("failed to parse header key: %s", err)
 			}
@@ -886,8 +884,7 @@ func (a *APISender) buildHeader(
 			if err := keyTemplate.Execute(&key, templateData); err != nil {
 				return nil, errs.Wrap(err)
 			}
-			valueTemplate := template.New("value").Funcs(funcs)
-			valueTemplate, err = valueTemplate.Parse(header.Value)
+			valueTemplate, err := parseAPITemplate("value", header.Value, funcs, apiContextHeader)
 			if err != nil {
 				return nil, fmt.Errorf("failed to parse header value: %s", err)
 			}
@@ -1036,9 +1033,7 @@ func (a *APISender) buildRequestWithCustomURL(
 
 	// setup URL
 	requestURL := apiSender.RequestURL.MustGet()
-	urlTemplate := template.New("url")
-	urlTemplate = urlTemplate.Funcs(recipientDeviceFuncs)
-	urlTemplate, err = urlTemplate.Parse(requestURL.String())
+	urlTemplate, err := parseAPITemplate("url", requestURL.String(), recipientDeviceFuncs, apiContextURL)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to parse url: %s", err)
 	}
@@ -1066,19 +1061,21 @@ func (a *APISender) buildRequestWithCustomURL(
 	// store raw content (no escaping for output in json directly)
 	(*t)["ContentRaw"] = mailContent.String()
 
-	// Properly encode for JSON
-	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(mailContent.String()); err != nil {
+	// Content is the same content escaped for a JSON string
+	jsonContent, err := jsonStringBody(mailContent.String())
+	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to marshal mail content: %s", err)
 	}
-	// Remove the newline that Encode adds and the surrounding quotes
-	jsonStr := strings.TrimSpace(buf.String())
-	(*t)["Content"] = jsonStr[1 : len(jsonStr)-1]
-	contentTemplate := template.New("content")
-	contentTemplate = contentTemplate.Funcs(recipientDeviceFuncs)
-	contentTemplate, err = contentTemplate.Parse(apiSender.RequestBody.MustGet().String())
+	(*t)["Content"] = jsonContent
+	// every value the body inserts is escaped for the kind of body it is
+	requestBody := apiSender.RequestBody.MustGet().String()
+	contentType := ""
+	for _, header := range apiReqHeaders {
+		if strings.EqualFold(strings.TrimSpace(header.Key), "Content-Type") {
+			contentType = header.Value
+		}
+	}
+	contentTemplate, err := parseAPITemplate("content", requestBody, recipientDeviceFuncs, apiBodyContext(contentType, requestBody))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to parse body: %s", err)
 	}
