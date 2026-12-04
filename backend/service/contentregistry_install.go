@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -474,6 +475,9 @@ func (s *ContentRegistry) planInstall(
 		if derr != nil {
 			return nil, registryError("could not fetch referenced package "+d.ID, derr)
 		}
+		if terr := checkDependencyType(root.Manifest, dp); terr != nil {
+			return nil, terr
+		}
 		bundleBytes += packageBytes(dp)
 		if bundleBytes > maxBundleBytes {
 			return nil, errs.NewValidationError(fmt.Errorf(
@@ -819,6 +823,111 @@ func contentDocs(pkg *registry.VerifiedPackage) ([]contentDoc, error) {
 		out = append(out, contentDoc{prefix: strings.TrimSuffix(p, "data.yaml"), dy: &dy})
 	}
 	return out, nil
+}
+
+// packageTypeBlocks are the entity blocks a package of each type may declare
+// in its data.yaml. A package installs only content of its own type, so a
+// package shown as a page can not also create a remote browser, a script, a
+// domain or a sender. An email holds its attachments inside the email. The
+// assets block only sets how the files of the package are served and is open
+// to every type.
+var packageTypeBlocks = map[string][]string{
+	"email":          {"emails"},
+	"page":           {"pages"},
+	"asset":          {},
+	"attachment":     {"attachments"},
+	"script":         {"scripts"},
+	"proxy":          {"proxies"},
+	"allowdeny":      {"allowDenies"},
+	"remotebrowser":  {"remoteBrowsers"},
+	"reporttemplate": {"reportTemplates"},
+	"domain":         {"domains"},
+	"smtp":           {"smtpConfigurations"},
+	"webhook":        {"webhooks"},
+	"apisender":      {"apiSenders"},
+	"oauthprovider":  {"oauthProviders"},
+	"template":       {"campaignTemplates", "identifiers"},
+	"bundle":         {"campaignTemplates", "identifiers"},
+}
+
+// declaredBlocks are the entity blocks of a data.yaml that hold an entry, by
+// the name of the block in the file
+func (dy *installDataYAML) declaredBlocks() []string {
+	blocks := []struct {
+		name  string
+		count int
+	}{
+		{"pages", len(dy.Pages)},
+		{"emails", len(dy.Emails)},
+		{"scripts", len(dy.Scripts)},
+		{"reportTemplates", len(dy.ReportTemplates)},
+		{"proxies", len(dy.Proxies)},
+		{"remoteBrowsers", len(dy.RemoteBrowsers)},
+		{"domains", len(dy.Domains)},
+		{"allowDenies", len(dy.AllowDenies)},
+		{"smtpConfigurations", len(dy.SMTPConfigurations)},
+		{"webhooks", len(dy.Webhooks)},
+		{"oauthProviders", len(dy.OAuthProviders)},
+		{"apiSenders", len(dy.APISenders)},
+		{"identifiers", len(dy.Identifiers)},
+		{"attachments", len(dy.Attachments)},
+		{"campaignTemplates", len(dy.CampaignTemplates)},
+	}
+	out := []string{}
+	for _, b := range blocks {
+		if b.count > 0 {
+			out = append(out, b.name)
+		}
+	}
+	return out
+}
+
+// checkPackageBlocks refuses a package whose data.yaml declares content that
+// is not of the type of the package, see packageTypeBlocks. A type without an
+// entry declares nothing. A data.yaml that does not parse is left to the
+// install, which reports it.
+func checkPackageBlocks(pkg *registry.VerifiedPackage) error {
+	docs, err := contentDocs(pkg)
+	if err != nil {
+		return nil
+	}
+	allowed := packageTypeBlocks[pkg.Manifest.Type]
+	for _, doc := range docs {
+		for _, block := range doc.dy.declaredBlocks() {
+			if !slices.Contains(allowed, block) {
+				return errs.NewValidationError(fmt.Errorf(
+					"the package %s is of type %q but declares %s; a package may only hold content of its own type",
+					pkg.Manifest.ID, pkg.Manifest.Type, block,
+				))
+			}
+		}
+	}
+	return nil
+}
+
+// checkDependencyType refuses a dependency the parent package may not bring
+// along on install. A bundle may bring any package but another bundle or a
+// template. Every other package may only bring an allow deny list package of
+// its own namespace, so a package shown as a page can not install a remote
+// browser, a script or a sender through its dependencies.
+func checkDependencyType(parent *registry.Manifest, dep *registry.VerifiedPackage) error {
+	depType := dep.Manifest.Type
+	if parent.Type == "bundle" {
+		if depType == "bundle" || depType == "template" {
+			return errs.NewValidationError(fmt.Errorf(
+				"the bundle %s references %s, a %s package; a bundle can not reference a bundle or a template",
+				parent.ID, dep.Manifest.ID, depType,
+			))
+		}
+		return nil
+	}
+	if depType != "allowdeny" || dep.Manifest.Namespace() != parent.Namespace() {
+		return errs.NewValidationError(fmt.Errorf(
+			"the package %s depends on %s; a %s package can only depend on allow deny packages of its own namespace",
+			parent.ID, dep.Manifest.ID, parent.Type,
+		))
+	}
+	return nil
 }
 
 // dataYAMLError is a data.yaml that does not parse. The message names only the

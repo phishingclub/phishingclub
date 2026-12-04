@@ -293,6 +293,9 @@ func (s *ContentRegistry) planMemberDeps(
 			if ferr != nil {
 				return nil, registryError("could not fetch referenced package "+d.ID, ferr)
 			}
+			if terr := checkDependencyType(m.Manifest, dp); terr != nil {
+				return nil, terr
+			}
 			if len(dp.Manifest.Dependencies) > 0 {
 				return nil, errs.NewValidationError(fmt.Errorf(
 					"%s depends on %s, which depends on other packages. "+

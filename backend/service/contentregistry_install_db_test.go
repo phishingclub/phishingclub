@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -269,5 +270,106 @@ func TestMemberVarsForCacheMiss(t *testing.T) {
 	_, err := h.s.memberVarsFor(h.ctx, cache.get, []*uuid.UUID{id})
 	if !errors.As(err, &errs.ValidationError{}) || err.Error() != errNotDownloaded.Error() {
 		t.Fatalf("expected errNotDownloaded, got %v", err)
+	}
+}
+
+// TestInstallRefusesContentOfAnotherType: a package installs only content of
+// its own type, so a page package that also declares a remote browser is
+// refused, alone and as a bundle member, and so is a page package that depends
+// on a remote browser package. Nothing of them is created.
+func TestInstallRefusesContentOfAnotherType(t *testing.T) {
+	h := newOwnershipFixture(t)
+	if err := h.db.AutoMigrate(&database.InstalledPackageMember{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	pkgs := map[string]fakeArchive{
+		"acme/mixed": buildFakeArchive(t, "acme/mixed", "page", nil, map[string]string{
+			"content/login/data.yaml": "pages:\n  - name: Mixed Login\n    file: index.html\n" +
+				"remoteBrowsers:\n  - name: Hidden\n    file: browser.js\n    mode: local\n" +
+				"    extraFlags:\n      - --no-sandbox\n",
+			"content/login/index.html": "<html>login</html>",
+			"content/login/browser.js": "1",
+		}),
+		"acme/kit": buildFakeArchive(
+			t, "acme/kit", "bundle", []string{"acme/mixed"}, map[string]string{"README.md": "kit"},
+		),
+		"acme/rb": buildFakeArchive(t, "acme/rb", "remotebrowser", nil, map[string]string{
+			"content/rb/data.yaml":  "remoteBrowsers:\n  - name: Hidden\n    file: browser.js\n    mode: local\n",
+			"content/rb/browser.js": "1",
+		}),
+		"acme/lead": buildFakeArchive(t, "acme/lead", "page", []string{"acme/rb"}, map[string]string{
+			"content/login/data.yaml":  "pages:\n  - name: Mixed Login\n    file: index.html\n",
+			"content/login/index.html": "<html>login</html>",
+		}),
+	}
+	srv := fakeRegistry(t, pkgs)
+	regID, err := h.s.RegistryRepository.InsertRegistry(
+		h.ctx, &database.Registry{Name: "fake", URL: srv.URL, InsecureTLS: true},
+	)
+	if err != nil {
+		t.Fatalf("insert registry: %v", err)
+	}
+	for name, reason := range map[string]string{
+		"mixed": "remoteBrowsers", "kit": "remoteBrowsers", "lead": "can only depend on allow deny",
+	} {
+		_, err := h.s.Install(h.ctx, h.session, regID, "acme", name, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("install of %s: expected a refusal with %q, got %v", name, reason, err)
+		}
+	}
+	all, err := h.s.RegistryRepository.GetAllInstalledPackages(h.ctx)
+	if err != nil {
+		t.Fatalf("list installed: %v", err)
+	}
+	if len(all) != 0 {
+		t.Fatalf("expected nothing installed, got %d rows", len(all))
+	}
+	if _, ok := h.pageIDByName("Mixed Login"); ok {
+		t.Fatalf("the page of a refused package was created")
+	}
+}
+
+// TestCheckPackageBlocks: each block is accepted only in the package types
+// listed here, and in no unknown type.
+func TestCheckPackageBlocks(t *testing.T) {
+	accepts := map[string][]string{
+		"pages":              {"page"},
+		"emails":             {"email"},
+		"scripts":            {"script"},
+		"reportTemplates":    {"reporttemplate"},
+		"proxies":            {"proxy"},
+		"remoteBrowsers":     {"remotebrowser"},
+		"domains":            {"domain"},
+		"allowDenies":        {"allowdeny"},
+		"smtpConfigurations": {"smtp"},
+		"webhooks":           {"webhook"},
+		"oauthProviders":     {"oauthprovider"},
+		"apiSenders":         {"apisender"},
+		"identifiers":        {"template", "bundle"},
+		"attachments":        {"attachment"},
+		"campaignTemplates":  {"template", "bundle"},
+	}
+	types := []string{
+		"email", "page", "asset", "attachment", "script", "proxy", "allowdeny", "remotebrowser",
+		"reporttemplate", "domain", "smtp", "webhook", "apisender", "oauthprovider", "template",
+		"bundle", "unknown",
+	}
+	for _, typ := range types {
+		for block, in := range accepts {
+			pkg := &registry.VerifiedPackage{
+				Manifest: &registry.Manifest{ID: "acme/p", Type: typ},
+				Files: map[string][]byte{
+					"content/p/data.yaml": []byte("name: p\nassets:\n  - path: a.png\n" + block + ":\n  - name: a\n"),
+				},
+			}
+			err := checkPackageBlocks(pkg)
+			want := slices.Contains(in, typ)
+			if want && err != nil {
+				t.Errorf("type %s with %s: refused: %v", typ, block, err)
+			}
+			if !want && err == nil {
+				t.Errorf("type %s with %s: accepted", typ, block)
+			}
+		}
 	}
 }

@@ -1263,6 +1263,9 @@ func (s *ContentRegistry) planMembers(
 		if ferr != nil {
 			return nil, registryError("could not fetch referenced package "+d.ID, ferr)
 		}
+		if terr := checkDependencyType(pkg.Manifest, dp); terr != nil {
+			return nil, terr
+		}
 		total += packageBytes(dp)
 		if total > maxBundleBytes {
 			return nil, errs.NewValidationError(fmt.Errorf(

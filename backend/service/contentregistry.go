@@ -691,6 +691,8 @@ func (s *ContentRegistry) DeleteRegistry(ctx context.Context, session *model.Ses
 }
 
 // fetchPackage fetches and verifies one package at the Bait Box current version.
+// A package that declares content of another type than its own is refused, see
+// checkPackageBlocks.
 // On postgres a package whose stored text is not UTF-8 comes back together with
 // a packageTextError, see textChecked: a package the install or update writes
 // is refused, while a caller that reads only the manifest or the variables
@@ -705,6 +707,9 @@ func (s *ContentRegistry) fetchPackage(
 	}
 	pkg, _, err := client.FetchVerified(ctx, ns, name)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkPackageBlocks(pkg); err != nil {
 		return nil, err
 	}
 	return textChecked(pkg)
