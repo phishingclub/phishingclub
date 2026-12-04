@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/database"
@@ -62,6 +65,88 @@ func lureCodeFromPath(u *url.URL) (string, bool) {
 		return "", false
 	}
 	return segment, true
+}
+
+type logPathKey struct{}
+
+// LogPath is the path of one request as it may be written to the log. It
+// keeps the path as it was requested, since the proxy rewrites the path of a
+// request in place, and it remembers when the last segment was a lure code.
+type LogPath struct {
+	path     string
+	lureCode atomic.Bool
+}
+
+// WithLogPath returns req carrying a LogPath of its current path. A request
+// that already carries one is returned as it is.
+func WithLogPath(req *http.Request) (*http.Request, *LogPath) {
+	if lp, ok := req.Context().Value(logPathKey{}).(*LogPath); ok {
+		return req, lp
+	}
+	lp := &LogPath{path: req.URL.Path}
+	return req.WithContext(context.WithValue(req.Context(), logPathKey{}, lp)), lp
+}
+
+// String is the path to log. A lure code names a recipient, so a path that
+// ended in one is logged with ":code" in its place.
+func (lp *LogPath) String() string {
+	if lp.lureCode.Load() {
+		return strings.TrimSuffix(TrimLastPathSegment(lp.path), "/") + "/:code"
+	}
+	return lp.path
+}
+
+// HideLureCode marks the path of req as ending in a lure code when its last
+// segment is code. It covers the requests where the recipient is known by
+// other means, a query id or a proxy session, and the path still ends in
+// their code.
+func HideLureCode(req *http.Request, code string) {
+	lp, ok := req.Context().Value(logPathKey{}).(*LogPath)
+	if !ok || code == "" {
+		return
+	}
+	if segment, ok := LastPathSegment(lp.path); ok && segment == code {
+		lp.lureCode.Store(true)
+	}
+}
+
+// ErrorForLog is the text of err as it may be written to the log. The error
+// of a failed outgoing request holds the full URL with its query, and a
+// network error holds the address of the visitor, so both are cut down to
+// the operation and the cause.
+func ErrorForLog(err error) string {
+	if err == nil {
+		return ""
+	}
+	text := err.Error()
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		safe := urlErr.Op
+		if u, perr := url.Parse(urlErr.URL); perr == nil && u.Host != "" {
+			safe += " " + u.Host
+		}
+		if urlErr.Err != nil {
+			safe += ": " + ErrorForLog(urlErr.Err)
+		}
+		return strings.Replace(text, urlErr.Error(), safe, 1)
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		safe := opErr.Op + " " + opErr.Net
+		if opErr.Err != nil {
+			safe += ": " + opErr.Err.Error()
+		}
+		return strings.Replace(text, opErr.Error(), safe, 1)
+	}
+	return text
+}
+
+// LoggedPath is the path to log for req, see LogPath.
+func LoggedPath(req *http.Request) string {
+	if lp, ok := req.Context().Value(logPathKey{}).(*LogPath); ok {
+		return lp.String()
+	}
+	return req.URL.Path
 }
 
 // TrimLastPathSegment removes the final segment of a path, taking a consumed
@@ -165,12 +250,16 @@ func GetCampaignRecipientFromURLParams(
 	for _, param := range matchingUUIDParams {
 		campaignRecipient, err := campaignRecipientRepo.GetByCampaignRecipientID(ctx, param.id)
 		if err == nil && campaignRecipient != nil {
+			if code, cerr := campaignRecipient.LureCode.Get(); cerr == nil {
+				HideLureCode(req, code)
+			}
 			return campaignRecipient, LureMatch{ParamName: param.name}, nil
 		}
 	}
 	for _, param := range matchingCodeParams {
 		campaignRecipient, err := campaignRecipientRepo.GetByLureCodeOnDomain(ctx, param.value, domain)
 		if err == nil && campaignRecipient != nil {
+			HideLureCode(req, param.value)
 			return campaignRecipient, LureMatch{ParamName: param.name}, nil
 		}
 	}
@@ -180,6 +269,10 @@ func GetCampaignRecipientFromURLParams(
 		if segment, ok := lureCodeFromPath(req.URL); ok {
 			campaignRecipient, err := campaignRecipientRepo.GetByLureCodeOnDomain(ctx, segment, domain)
 			if err == nil && campaignRecipient != nil {
+				// the code names the recipient, so it stays out of the log
+				if lp, ok := req.Context().Value(logPathKey{}).(*LogPath); ok {
+					lp.lureCode.Store(true)
+				}
 				return campaignRecipient, LureMatch{PathSegment: segment}, nil
 			}
 		}

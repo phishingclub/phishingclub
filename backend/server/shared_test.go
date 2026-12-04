@@ -1,6 +1,12 @@
 package server
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -119,5 +125,45 @@ func TestTrimLastPathSegment(t *testing.T) {
 		if got := TrimLastPathSegment(c.path); got != c.want {
 			t.Errorf("TrimLastPathSegment(%q) = %q, want %q", c.path, got, c.want)
 		}
+	}
+}
+
+// TestErrorForLog: the logged text of an error has neither the query of an
+// outgoing request nor the address of the visitor, and keeps what wraps it.
+func TestErrorForLog(t *testing.T) {
+	urlErr := &url.Error{
+		Op: "Get", URL: "https://login.target.test/authorize?login_hint=jane@corp.test",
+		Err: context.Canceled,
+	}
+	got := ErrorForLog(fmt.Errorf("failed to execute request: %w", urlErr))
+	if got != "failed to execute request: Get login.target.test: context canceled" {
+		t.Fatalf("url error: %q", got)
+	}
+	opErr := &net.OpError{
+		Op: "write", Net: "tcp",
+		Source: &net.TCPAddr{IP: net.ParseIP("10.0.0.5"), Port: 443},
+		Addr:   &net.TCPAddr{IP: net.ParseIP("203.0.113.77"), Port: 51234},
+		Err:    errors.New("broken pipe"),
+	}
+	got = ErrorForLog(fmt.Errorf("copy: %w", opErr))
+	if got != "copy: write tcp: broken pipe" {
+		t.Fatalf("op error: %q", got)
+	}
+	if got := ErrorForLog(errors.New("plain")); got != "plain" {
+		t.Fatalf("plain error: %q", got)
+	}
+}
+
+// TestHideLureCode: a path that ends in the code of a recipient known by
+// other means is logged without it, any other path is logged as requested.
+func TestHideLureCode(t *testing.T) {
+	req, lp := WithLogPath(httptest.NewRequest(http.MethodGet, "/acc/CODE12345678?id=x", nil))
+	HideLureCode(req, "OTHERCODE123")
+	if lp.String() != "/acc/CODE12345678" {
+		t.Fatalf("another code hid the path: %q", lp.String())
+	}
+	HideLureCode(req, "CODE12345678")
+	if lp.String() != "/acc/:code" || LoggedPath(req) != "/acc/:code" {
+		t.Fatalf("the code was not hidden: %q", lp.String())
 	}
 }

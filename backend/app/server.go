@@ -595,13 +595,12 @@ func (s *Server) Handler(c *gin.Context) {
 	// add error recovery for handler
 	defer func() {
 		if r := recover(); r != nil {
+			// no query, user agent or address: they tell who made the request
 			s.logger.Errorw("panic in handler",
 				"panic", r,
 				"host", c.Request.Host,
-				"url", c.Request.URL.String(),
+				"path", server.LoggedPath(c.Request),
 				"method", c.Request.Method,
-				"userAgent", c.Request.UserAgent(),
-				"remoteAddr", c.Request.RemoteAddr,
 				"stack", string(debug.Stack()),
 			)
 			c.Status(http.StatusInternalServerError)
@@ -646,7 +645,7 @@ func (s *Server) Handler(c *gin.Context) {
 		err = s.proxyServer.HandleHTTPRequest(c.Writer, c.Request, domain)
 		if err != nil {
 			s.logger.Errorw("failed to handle proxy request",
-				"error", err,
+				"error", server.ErrorForLog(err),
 				"host", host,
 			)
 			c.Status(http.StatusInternalServerError)
@@ -694,7 +693,7 @@ func (s *Server) Handler(c *gin.Context) {
 		err = s.proxyServer.HandleHTTPRequest(c.Writer, c.Request, domain)
 		if err != nil {
 			s.logger.Errorw("failed to handle proxy request",
-				"error", err,
+				"error", server.ErrorForLog(err),
 			)
 			c.Status(http.StatusInternalServerError)
 		}
@@ -1857,8 +1856,8 @@ func (s *Server) checkAndServePhishingPage(
 			if err != nil {
 				s.logger.Errorw(
 					"failed to update notable event",
-					"campaignRecipientID", campaignRecipientID.String(),
 					"error", err,
+					"campaignID", campaignID.String(),
 				)
 				return true, errs.Wrap(err)
 			}
@@ -1950,6 +1949,7 @@ func (s *Server) checkAndServePhishingPage(
 				s.logger.Errorw("failed to check for existing message read event",
 					"error", err,
 					"proxyID", proxyID.String(),
+					"campaignID", campaignID.String(),
 				)
 				// continue anyway to attempt creating the event
 			}
@@ -1985,6 +1985,7 @@ func (s *Server) checkAndServePhishingPage(
 						"error", err,
 						"proxyID", proxyID.String(),
 						"pageType", currentPageType,
+						"campaignID", campaignID.String(),
 					)
 					// continue anyway to save the page visit event
 				} else {
@@ -2051,9 +2052,9 @@ func (s *Server) checkAndServePhishingPage(
 				)
 				if err != nil {
 					s.logger.Errorw("failed to update notable event for proxy",
-						"campaignRecipientID", campaignRecipientID.String(),
 						"eventID", eventID.String(),
 						"error", err,
+						"campaignID", campaignID.String(),
 					)
 				}
 			}
@@ -2065,7 +2066,6 @@ func (s *Server) checkAndServePhishingPage(
 			if err != nil {
 				s.logger.Errorw("failed to handle webhooks for Proxy page visit",
 					"campaignID", campaignID.String(),
-					"recipientID", recipientID.String(),
 					"error", err,
 				)
 				return true, errs.Wrap(err)
@@ -2208,10 +2208,11 @@ func (s *Server) checkAndServePhishingPage(
 			return true, fmt.Errorf("invalid redirect URL scheme: %s", finalURL)
 		}
 
-		s.logger.Infow("redirecting to proxy domain",
+		// the target URL holds the campaign recipient id, so it is logged at
+		// debug only
+		s.logger.Debugw("redirecting to proxy domain",
 			"from", c.Request.Host+c.Request.URL.Path,
 			"to", finalURL,
-			"campaignRecipientID", campaignRecipientID.String(),
 		)
 
 		c.Redirect(http.StatusSeeOther, finalURL)
@@ -2280,7 +2281,7 @@ func (s *Server) checkAndServePhishingPage(
 		if err != nil {
 			s.logger.Errorw("failed to check for existing message read event",
 				"error", err,
-				"campaignRecipientID", campaignRecipientID.String(),
+				"campaignID", campaignID.String(),
 			)
 			// continue anyway to attempt creating the event
 		}
@@ -2314,8 +2315,8 @@ func (s *Server) checkAndServePhishingPage(
 			if err != nil {
 				s.logger.Errorw("failed to save synthetic message read event",
 					"error", err,
-					"campaignRecipientID", campaignRecipientID.String(),
 					"pageType", currentPageType,
+					"campaignID", campaignID.String(),
 				)
 				// continue anyway to save the page visit event
 			} else {
@@ -2379,9 +2380,9 @@ func (s *Server) checkAndServePhishingPage(
 		)
 		if err != nil {
 			s.logger.Errorw("failed to update notable event",
-				"campaignRecipientID", campaignRecipientID.String(),
 				"eventID", campaignEventID.String(),
 				"error", err,
+				"campaignID", campaignID.String(),
 			)
 			return true, errs.Wrap(err)
 		}
@@ -2591,7 +2592,7 @@ func (s *Server) renderDenyPage(
 		if err != nil {
 			s.logger.Errorw("failed to update campaign recipient notable event",
 				"error", err,
-				"campaignRecipientID", campaignRecipientID.String(),
+				"campaignID", campaignID.String(),
 			)
 		}
 	}
@@ -2612,7 +2613,6 @@ func (s *Server) renderDenyPage(
 	if err != nil {
 		s.logger.Errorw("failed to handle webhooks for deny page visit",
 			"campaignID", campaignID.String(),
-			"recipientID", recipientID.String(),
 			"error", err,
 		)
 		// not returning error as we don't want to block page rendering

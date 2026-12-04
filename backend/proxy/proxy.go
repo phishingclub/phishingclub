@@ -193,14 +193,12 @@ func (m *ProxyHandler) HandleHTTPRequest(w http.ResponseWriter, req *http.Reques
 	// add panic recovery with debug trace
 	defer func() {
 		if r := recover(); r != nil {
+			// no query, user agent or address: they tell who made the request
 			m.logger.Errorw("proxy handler panic recovered",
 				"panic", r,
 				"host", req.Host,
-				"path", req.URL.Path,
-				"query", req.URL.RawQuery,
+				"path", server.LoggedPath(req),
 				"method", req.Method,
-				"userAgent", req.UserAgent(),
-				"remoteAddr", req.RemoteAddr,
 				"stack", string(debug.Stack()),
 			)
 			err = fmt.Errorf("proxy handler panic: %v", r)
@@ -280,7 +278,8 @@ func (m *ProxyHandler) HandleHTTPRequest(w http.ResponseWriter, req *http.Reques
 	// execute request
 	targetResp, err := client.Do(modifiedReq)
 	if err != nil {
-		m.logger.Errorw("failed to execute proxied request", "error", err)
+		// the error of a failed request holds the full target URL
+		m.logger.Errorw("failed to execute proxied request", "error", server.ErrorForLog(err))
 		return fmt.Errorf("failed to execute request: %w", err)
 	}
 	defer targetResp.Body.Close()
@@ -674,6 +673,7 @@ func (m *ProxyHandler) resolveSessionContext(req *http.Request, reqCtx *RequestC
 			return fmt.Errorf("session not found")
 		}
 		reqCtx.Session = session
+		m.hideSessionLureCode(req, session)
 
 		// copy campaign from session to reqCtx for existing sessions
 		if session.Campaign != nil {
@@ -3301,6 +3301,24 @@ func (m *ProxyHandler) sameSiteToString(sameSite http.SameSite) string {
 	}
 }
 
+// hideSessionLureCode keeps the lure code of the session's recipient out of
+// the logged path. With a session the code lookup is off, so a second click
+// on a link that ends in the code would otherwise be logged with it.
+func (m *ProxyHandler) hideSessionLureCode(req *http.Request, session *service.ProxySession) {
+	if session.CampaignRecipientID == nil {
+		return
+	}
+	code := session.LureCode(func() string {
+		cr, err := m.CampaignRecipientRepository.GetByCampaignRecipientID(req.Context(), session.CampaignRecipientID)
+		if err != nil || cr == nil {
+			return ""
+		}
+		code, _ := cr.LureCode.Get()
+		return code
+	})
+	server.HideLureCode(req, code)
+}
+
 func (m *ProxyHandler) getCampaignRecipientIDFromURLParams(
 	req *http.Request,
 	domain *database.Domain,
@@ -3952,7 +3970,7 @@ func (m *ProxyHandler) createCampaignInfoEvent(session *service.ProxySession, ca
 	if err != nil {
 		m.logger.Errorw("failed to handle webhooks for MITM proxy info event",
 			"error", err,
-			"campaignRecipientID", session.CampaignRecipientID.String(),
+			"campaignID", session.CampaignID,
 		)
 	}
 }
@@ -4031,7 +4049,7 @@ func (m *ProxyHandler) createCampaignSubmitEvent(session *service.ProxySession, 
 	if err != nil {
 		m.logger.Errorw("failed to handle webhooks for MITM proxy submit",
 			"error", err,
-			"campaignRecipientID", session.CampaignRecipientID.String(),
+			"campaignID", session.CampaignID,
 		)
 	}
 }
@@ -4715,7 +4733,7 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 		if err != nil {
 			m.logger.Errorw("failed to check for existing message read event",
 				"error", err,
-				"campaignRecipientID", session.CampaignRecipientID.String(),
+				"campaignID", session.CampaignID,
 			)
 			// continue anyway to attempt creating the event
 		}
@@ -4750,8 +4768,8 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 			if err != nil {
 				m.logger.Errorw("failed to save synthetic message read event",
 					"error", err,
-					"campaignRecipientID", session.CampaignRecipientID.String(),
 					"pageType", currentPageType,
+					"campaignID", session.CampaignID,
 				)
 				// continue anyway to save the page visit event
 			} else {
@@ -4819,8 +4837,8 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 	if err != nil {
 		m.logger.Errorw("failed to save MITM page visit event",
 			"error", err,
-			"campaignRecipientID", session.CampaignRecipientID.String(),
 			"pageType", currentPageType,
+			"campaignID", session.CampaignID,
 		)
 		return
 	}
@@ -4839,9 +4857,9 @@ func (m *ProxyHandler) registerPageVisitEvent(req *http.Request, session *servic
 		err := m.CampaignRecipientRepository.UpdateNotableEventByID(ctx, session.CampaignRecipientID, eventID)
 		if err != nil {
 			m.logger.Errorw("failed to update notable event for MITM visit",
-				"campaignRecipientID", session.CampaignRecipientID.String(),
 				"eventID", eventID.String(),
 				"error", err,
+				"campaignID", session.CampaignID,
 			)
 		}
 	}

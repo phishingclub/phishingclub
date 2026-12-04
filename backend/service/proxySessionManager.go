@@ -39,6 +39,16 @@ type ProxySession struct {
 
 	// CampaignTemplateID is the template of the session's recipient
 	CampaignTemplateID *uuid.UUID
+
+	lureCodeOnce sync.Once
+	lureCode     string
+}
+
+// LureCode is the lure code of the session's recipient. load reads it and is
+// called once per session.
+func (s *ProxySession) LureCode(load func() string) string {
+	s.lureCodeOnce.Do(func() { s.lureCode = load() })
+	return s.lureCode
 }
 
 // ProxySessionManager manages proxy session lifecycle and storage

@@ -510,37 +510,16 @@ func main() {
 		conf.IPSecurity.ClientIPTrust(),
 	)
 
-	var r *gin.Engine
+	// the phishing router logs through its own middleware, which leaves out
+	// what would tell who made a request, see middleware.PhishingAccessLog.
+	// A development build prints every request in full to the console.
+	r := gin.New()
 	if !build.Flags.Production {
-		r = gin.Default()
+		r.Use(gin.Logger())
 	} else {
-		r = gin.New()
-		r.Use(ginzap.GinzapWithConfig(logger.Desugar(), &ginzap.Config{
-			TimeFormat: time.RFC3339,
-			UTC:        true,
-			Context: ginzap.Fn(func(c *gin.Context) []zapcore.Field {
-				fields := []zapcore.Field{}
-				fields = append(fields, zap.String("host", c.Request.Host))
-				fields = append(fields, zap.String("server", "admin"))
-
-				return fields
-			}),
-		}))
-		r.Use(ginzap.RecoveryWithZap(logger.Desugar(), true))
+		r.Use(middleware.PhishingAccessLog(logger.Desugar()))
 	}
-
-	r.Use(ginzap.GinzapWithConfig(logger.Desugar(), &ginzap.Config{
-		TimeFormat: time.RFC3339,
-		UTC:        true,
-		Context: ginzap.Fn(func(c *gin.Context) []zapcore.Field {
-			fields := []zapcore.Field{}
-			fields = append(fields, zap.String("host", c.Request.Host))
-			fields = append(fields, zap.String("server", "phishing"))
-
-			return fields
-		}),
-	}))
-	r.Use(ginzap.RecoveryWithZap(logger.Desugar(), true))
+	r.Use(middleware.PhishingRecovery(logger.Desugar()))
 	phishingServer.AssignRoutes(r)
 	// start the HTTP server
 	httpTestChan, httpListener, err := phishingServer.StartHTTP(r, conf)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
+	"github.com/phishingclub/phishingclub/server"
 	"github.com/phishingclub/phishingclub/testdb"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
@@ -602,6 +605,31 @@ func TestLureCodeResolvesOnRecipientTemplateDomain(t *testing.T) {
 	}
 	if _, err := repo.GetByLureCodeOnDomain(f.ctx, "POOLCODE1234", &database.Domain{ID: d1}); err == nil {
 		t.Fatal("code matched on the first template's domain")
+	}
+
+	// a code that resolved from the path names the recipient, so the path to
+	// log has it left out. A code that matches no one stays in the path.
+	identifiers := &repository.Identifier{DB: f.db}
+	for target, want := range map[string]string{
+		"/acc/POOLCODE1234": "/acc/:code",
+		"/POOLCODE1234":     "/:code",
+		"/acc/NOSUCHCODE12": "/acc/NOSUCHCODE12",
+	} {
+		req, _ := server.WithLogPath(httptest.NewRequest(http.MethodGet, target, nil))
+		cr, _, err := server.GetCampaignRecipientFromURLParams(
+			f.ctx, req, identifiers, repo, &database.Domain{ID: d2}, true,
+		)
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		if (cr != nil) != (want != target) {
+			t.Fatalf("%s: unexpected match result", target)
+		}
+		// the proxy rewrites the path in place after the lookup
+		req.URL.Path = "/rewritten"
+		if got := server.LoggedPath(req); got != want {
+			t.Fatalf("%s: logged path %q want %q", target, got, want)
+		}
 	}
 }
 

@@ -514,7 +514,7 @@ func (s *MicrosoftDeviceCode) PollAllPending(ctx context.Context) error {
 			// log but continue, a failure on one entry must not stop the rest
 			s.Logger.Errorw("failed to poll device code entry",
 				"error", err,
-				"deviceCodeID", entry.ID,
+				"campaignID", deviceCodeCampaign(entry),
 			)
 		}
 	}
@@ -530,7 +530,7 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 	if err := s.MicrosoftDeviceCodeRepository.UpdateLastPolledAt(ctx, &entryID, time.Now()); err != nil {
 		s.Logger.Warnw("failed to update last_polled_at for device code entry",
 			"error", err,
-			"deviceCodeID", entryID,
+			"campaignID", deviceCodeCampaign(entry),
 		)
 	}
 
@@ -543,8 +543,7 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 			s.Logger.Errorw("device code poll: proxy connection error",
 				"error", safeMsg,
 				"proxy", redactProxyURL(entry.ProxyURL),
-				"userCode", entry.UserCode,
-				"deviceCodeID", entryID,
+				"campaignID", deviceCodeCampaign(entry),
 			)
 			campaignID, cidErr := entry.CampaignID.Get()
 			recipientID, ridErr := entry.RecipientID.Get()
@@ -568,14 +567,14 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 
 	campaignID, err := entry.CampaignID.Get()
 	if err != nil {
-		s.Logger.Errorw("captured device code entry is missing campaign id", "entryID", entryID.String())
-		return fmt.Errorf("device code entry %s has no campaign id", entryID.String())
+		s.Logger.Errorw("captured device code entry is missing campaign id")
+		return errors.New("device code entry has no campaign id")
 	}
 
 	recipientID, err := entry.RecipientID.Get()
 	if err != nil {
-		s.Logger.Errorw("captured device code entry is missing recipient id", "entryID", entryID.String())
-		return fmt.Errorf("device code entry %s has no recipient id", entryID.String())
+		s.Logger.Errorw("captured device code entry is missing recipient id", "campaignID", campaignID.String())
+		return errors.New("device code entry has no recipient id")
 	}
 
 	// fetch the campaign to check SaveSubmittedData and anonymity
@@ -688,10 +687,9 @@ func (s *MicrosoftDeviceCode) pollAndCapture(ctx context.Context, entry *model.M
 		}
 	}
 
+	// the recipient and the user code are left out, they tell who signed in
 	s.Logger.Infow("microsoft device code captured successfully",
 		"campaignID", campaignID.String(),
-		"recipientID", recipientID.String(),
-		"userCode", entry.UserCode,
 	)
 	return nil
 }
@@ -721,4 +719,13 @@ func (s *MicrosoftDeviceCode) buildCapturedEventData(
 		return nil, fmt.Errorf("captured token payload exceeds 1 MB limit: %w", err)
 	}
 	return result, nil
+}
+
+// deviceCodeCampaign is the campaign id of a device code entry for a log
+// line. The id of the entry itself is not logged, its row names the recipient.
+func deviceCodeCampaign(entry *model.MicrosoftDeviceCode) string {
+	if id, err := entry.CampaignID.Get(); err == nil {
+		return id.String()
+	}
+	return ""
 }
