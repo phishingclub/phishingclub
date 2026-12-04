@@ -31,6 +31,7 @@ func newOwnershipFixture(t *testing.T, more ...testdb.Step) *ownershipFixture {
 	h := newRegFixture(t, append([]testdb.Step{
 		testdb.AutoMigrate(
 			&database.Domain{},
+			&database.Company{},
 			&database.Asset{},
 			&database.AssetHeader{},
 			&database.AssetAllowDeny{},
@@ -48,11 +49,12 @@ func newOwnershipFixture(t *testing.T, more ...testdb.Step) *ownershipFixture {
 	h.s.File = fileSvc
 	h.s.EmailRepository = emailRepo
 	h.s.Asset = &Asset{
-		Common:           common,
-		RootFolder:       assetRoot,
-		FileService:      fileSvc,
-		AssetRepository:  &repository.Asset{DB: h.db},
-		DomainRepository: &repository.Domain{DB: h.db},
+		Common:            common,
+		RootFolder:        assetRoot,
+		FileService:       fileSvc,
+		AssetRepository:   &repository.Asset{DB: h.db},
+		DomainRepository:  &repository.Domain{DB: h.db},
+		CompanyRepository: &repository.Company{DB: h.db},
 	}
 	h.s.Attachment = &Attachment{
 		Common:               common,

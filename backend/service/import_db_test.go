@@ -10,7 +10,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/data"
+	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/vo"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -122,5 +125,65 @@ func TestZipImportAssetOverwrite(t *testing.T) {
 	}
 	if a, _ := h.s.Asset.AssetRepository.GetGlobalByPath(h.ctx, "b/logo.png"); a == nil {
 		t.Fatalf("no row kept for the imported file")
+	}
+
+	// a path into the asset folder of a company is refused and the file of
+	// the company is kept. The row of a company asset holds the path without
+	// the folder, so no row is found for the path in the zip.
+	companyName := vo.NewString64Must("Import Co")
+	companyID, err := h.s.Asset.CompanyRepository.Insert(h.ctx, &model.Company{Name: nullable.NewNullableWithValue(*companyName)})
+	if err != nil {
+		t.Fatalf("insert company: %v", err)
+	}
+	company, err := h.s.Asset.CompanyRepository.GetByID(h.ctx, companyID)
+	if err != nil {
+		t.Fatalf("get company: %v", err)
+	}
+	key := company.AssetsKey.MustGet().String()
+	companyFile := filepath.Join(h.assetRoot, data.ASSET_GLOBAL_FOLDER, key, "logo.png")
+	if err := os.MkdirAll(filepath.Dir(companyFile), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(companyFile, []byte("company bytes"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	created, err = im.createAssetFromZipFile(g, h.session, zipWith(t, "assets/"+key+"/logo.png", "zip bytes"), key+"/logo.png")
+	if err == nil || created {
+		t.Fatalf("a path into the folder of a company was imported: created=%v err=%v", created, err)
+	}
+	if got := h.assetFile(key + "/logo.png"); got != "company bytes" {
+		t.Fatalf("the file of a company was overwritten: %q", got)
+	}
+	if a, _ := h.s.Asset.AssetRepository.GetGlobalByPath(h.ctx, key+"/logo.png"); a != nil {
+		t.Fatalf("a global row was made inside the folder of a company")
+	}
+	// a file named as the key of a company with no folder yet is refused
+	otherName := vo.NewString64Must("Import Co Two")
+	otherID, err := h.s.Asset.CompanyRepository.Insert(h.ctx, &model.Company{Name: nullable.NewNullableWithValue(*otherName)})
+	if err != nil {
+		t.Fatalf("insert company: %v", err)
+	}
+	other, err := h.s.Asset.CompanyRepository.GetByID(h.ctx, otherID)
+	if err != nil {
+		t.Fatalf("get company: %v", err)
+	}
+	otherKey := other.AssetsKey.MustGet().String()
+	if created, err = im.createAssetFromZipFile(g, h.session, zipWith(t, "assets/"+otherKey, "zip bytes"), otherKey); err == nil || created {
+		t.Fatalf("a file named as the key of a company was imported: created=%v err=%v", created, err)
+	}
+	// a file with no folder still imports
+	if created, err = im.createAssetFromZipFile(g, h.session, zipWith(t, "assets/top.png", "zip bytes"), "top.png"); err != nil || !created {
+		t.Fatalf("an asset with no folder was not imported: created=%v err=%v", created, err)
+	}
+	// other folders still import while a company exists
+	if created, err = im.createAssetFromZipFile(g, h.session, zipWith(t, "assets/img/icons/logo.png", "zip bytes"), "img/icons/logo.png"); err != nil || !created {
+		t.Fatalf("an asset in a folder of its own was not imported: created=%v err=%v", created, err)
+	}
+	if got := h.assetFile("img/icons/logo.png"); got != "zip bytes" {
+		t.Fatalf("the imported asset has the wrong content: %q", got)
+	}
+	// a new file in that folder is refused too
+	if created, err = im.createAssetFromZipFile(g, h.session, zipWith(t, "assets/"+key+"/new.png", "zip bytes"), key+"/new.png"); err == nil || created {
+		t.Fatalf("a new file in the folder of a company was imported: created=%v err=%v", created, err)
 	}
 }

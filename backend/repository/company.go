@@ -11,6 +11,7 @@ import (
 	"github.com/phishingclub/phishingclub/random"
 	"github.com/phishingclub/phishingclub/vo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var companyAllowedColumns = assignTableToColumns(database.COMPANY_TABLE, []string{
@@ -48,6 +49,21 @@ func (r *Company) Insert(
 		return nil, res.Error
 	}
 	return &id, nil
+}
+
+// ExistsByAssetsKey reports whether a company has the asset folder named key
+func (r *Company) ExistsByAssetsKey(ctx context.Context, key string) (bool, error) {
+	var found []int
+	res := r.DB.WithContext(ctx).
+		Model(&database.Company{}).
+		Select("1").
+		Where(clause.Eq{Column: clause.Column{Name: "assets_key"}, Value: key}).
+		Limit(1).
+		Scan(&found)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return len(found) > 0, nil
 }
 
 // GetByName gets a company by name

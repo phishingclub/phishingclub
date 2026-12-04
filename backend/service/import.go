@@ -817,6 +817,22 @@ func (im *Import) createAssetFromZipFile(
 		return false, fmt.Errorf("invalid asset path %q", relativePath)
 	}
 
+	// a company keeps its assets in a folder of the shared folder named by
+	// its key. An imported asset is global, so a path into such a folder
+	// would write over the file of a company and is refused. A file named as
+	// the key is refused too, it would take the place of the folder.
+	folder := relativePath
+	if first, _, ok := repository.SplitCompanyAssetPath(relativePath); ok {
+		folder = first
+	}
+	owned, err := im.Asset.CompanyRepository.ExistsByAssetsKey(g.Request.Context(), folder)
+	if err != nil {
+		return false, err
+	}
+	if owned {
+		return false, fmt.Errorf("asset path %q is inside the asset folder of a company", relativePath)
+	}
+
 	// check if asset already exists by path
 	existing, err := im.Asset.GetByPath(g.Request.Context(), session, relativePath)
 
