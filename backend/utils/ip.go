@@ -35,7 +35,9 @@ func ExtractClientIP(req *http.Request, trust IPTrust) string {
 	}
 
 	if trust.Header != "" {
-		if ip, ok := headerIP(req.Header.Get(trust.Header), trustedProxies); ok {
+		// every line of the header counts: a proxy may add its own line
+		// after the line the client sent
+		if ip, ok := headerIP(strings.Join(req.Header.Values(trust.Header), ","), trustedProxies); ok {
 			return ip
 		}
 		return clientIP

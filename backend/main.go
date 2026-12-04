@@ -430,23 +430,23 @@ func main() {
 			}),
 		}))
 		adminRouter.Use(ginzap.CustomRecoveryWithZap(logger.Desugar(), true, middleware.AbortRecovery))
-		// dont trust x-forwarded-by by default
-		if len(conf.IPSecurity.TrustedProxies) > 0 {
-			err := adminRouter.SetTrustedProxies(conf.IPSecurity.TrustedProxies)
-			if err != nil {
-				logger.Fatalw("failed to set trusted proxies", "error", err)
-			}
-		} else {
-			err := adminRouter.SetTrustedProxies(nil)
-			if err != nil {
-				logger.Fatalw("failed to set trusted proxies", "error", err)
-			}
-		}
-		// trust specific headers
-		adminRouter.TrustedPlatform = conf.IPSecurity.TrustedIPHeader
 		logger.Debugw("admin IP security",
 			"admin_allowed", strings.Join(conf.IPSecurity.AdminAllowed, ","),
 			"trusted_proxies", strings.Join(conf.IPSecurity.TrustedProxies, ","),
+			"trusted_ip_header", conf.IPSecurity.TrustedIPHeader,
+		)
+	}
+	// a forwarding header is read only from trusted_proxies, so a client
+	// that reaches the admin server directly can not pick its own IP. The same
+	// in a development build.
+	if err := middleware.UseClientIP(adminRouter, conf.IPSecurity.ClientIPTrust()); err != nil {
+		logger.Fatalw("failed to set trusted proxies", "error", err)
+	}
+	if conf.IPSecurity.TrustedIPHeader == "" && len(conf.IPSecurity.TrustedProxies) > 0 {
+		logger.Warnw("ip_security.trusted_proxies is set but ip_security.trusted_ip_header is empty, so common forwarding headers are read. A client can set its own IP with one of them when the proxy does not overwrite it. Set trusted_ip_header to the header the proxy sets")
+	}
+	if conf.IPSecurity.TrustedIPHeader != "" && len(conf.IPSecurity.TrustedProxies) == 0 {
+		logger.Warnw("ip_security.trusted_ip_header is set but ip_security.trusted_proxies is empty, so the header is not read and every request has the address of its connection. Set trusted_proxies to the addresses of the reverse proxy",
 			"trusted_ip_header", conf.IPSecurity.TrustedIPHeader,
 		)
 	}
@@ -519,6 +519,11 @@ func main() {
 		r.Use(gin.Logger())
 	} else {
 		r.Use(middleware.PhishingAccessLog(logger.Desugar()))
+	}
+	// the router reads a forwarding header by the same rule as the rest of the
+	// phishing server, only from trusted_proxies
+	if err := middleware.ConfigureClientIP(r, conf.IPSecurity.TrustedProxies, conf.IPSecurity.TrustedIPHeader); err != nil {
+		logger.Fatalw("failed to set trusted proxies", "error", err)
 	}
 	r.Use(middleware.PhishingRecovery(logger.Desugar()))
 	phishingServer.AssignRoutes(r)
