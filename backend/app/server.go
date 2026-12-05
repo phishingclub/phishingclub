@@ -578,21 +578,13 @@ func (s *Server) Handler(c *gin.Context) {
 		return
 	}
 
-	// the fingerprint header is internal, a client must never be able to set it
-	c.Request.Header.Del(middleware.HeaderJA4)
-	if cacheEntry, ok := s.ja4Middleware.ConnectionFingerprints.Load(c.Request.RemoteAddr); ok {
-		if entry, ok := cacheEntry.(*middleware.FingerprintEntry); ok {
-			fingerprint := entry.Fingerprint
-			entry.LastAccess = time.Now()
-			c.Request.Header.Set(middleware.HeaderJA4, fingerprint)
-			c.Set(middleware.ContextKeyJA4, fingerprint)
-			s.logger.Debugw("ja4 fingerprint injected",
-				"fingerprint", fingerprint,
-				"remoteAddr", c.Request.RemoteAddr,
-				"path", c.Request.URL.Path,
-				"host", c.Request.Host,
-			)
-		}
+	if fingerprint := s.setJA4(c); fingerprint != "" {
+		s.logger.Debugw("ja4 fingerprint injected",
+			"fingerprint", fingerprint,
+			"remoteAddr", c.Request.RemoteAddr,
+			"path", c.Request.URL.Path,
+			"host", c.Request.Host,
+		)
 	}
 
 	// add error recovery for handler
@@ -2646,19 +2638,47 @@ func denyPageLogFields(campaign *model.Campaign, recipient *model.Recipient, pag
 	return append(fields, "recipientEmail", email)
 }
 
+// setJA4 puts the TLS fingerprint the server took from the connection of the
+// request in the internal header and the gin context. The header is internal,
+// so one the client sent is removed first and is never used. A request with
+// no known fingerprint has none. It returns the fingerprint that was set. It
+// logs nothing, the path of a victim remote browser route names the send.
+func (s *Server) setJA4(c *gin.Context) string {
+	c.Request.Header.Del(middleware.HeaderJA4)
+	cacheEntry, ok := s.ja4Middleware.ConnectionFingerprints.Load(c.Request.RemoteAddr)
+	if !ok {
+		return ""
+	}
+	entry, ok := cacheEntry.(*middleware.FingerprintEntry)
+	if !ok {
+		return ""
+	}
+	entry.LastAccess = time.Now()
+	c.Request.Header.Set(middleware.HeaderJA4, entry.Fingerprint)
+	c.Set(middleware.ContextKeyJA4, entry.Fingerprint)
+	return entry.Fingerprint
+}
+
+// setVictimJA4 is setJA4 as a route handler, for the victim remote browser
+// routes that do not pass Handler
+func (s *Server) setVictimJA4(c *gin.Context) {
+	s.setJA4(c)
+}
+
 // AssignRoutes assigns the routes to the server
 func (s *Server) AssignRoutes(r *gin.Engine) {
 	// victim-facing remote browser WS endpoint - lives on the phishing engine (r), not
 	// the admin engine, because it is served to the victim's browser. s.Handler has an
 	// explicit prefix check that calls c.Next() for this path so the catch-all proxy
 	// logic does not swallow the request before Gin can dispatch to ServeVictim.
-	r.GET("/"+s.remoteBrowserWSPath+"/:crID/:rbID", s.controllers.RemoteBrowser.ServeVictim)
+	// These routes do not pass s.Handler, so the fingerprint is set here.
+	r.GET("/"+s.remoteBrowserWSPath+"/:crID/:rbID", s.setVictimJA4, s.controllers.RemoteBrowser.ServeVictim)
 	// HTTP polling fallback for the victim transport, used when the WebSocket
 	// upgrade is blocked (for example by a proxy that strips the Upgrade header).
 	// GET drains buffered messages, POST delivers client messages. Same seeded
 	// path and same crID identity as the WebSocket route.
-	r.GET("/"+s.remoteBrowserWSPath+"/:crID/:rbID/poll", s.controllers.RemoteBrowser.PollVictimRecv)
-	r.POST("/"+s.remoteBrowserWSPath+"/:crID/:rbID/poll", s.controllers.RemoteBrowser.PollVictimSend)
+	r.GET("/"+s.remoteBrowserWSPath+"/:crID/:rbID/poll", s.setVictimJA4, s.controllers.RemoteBrowser.PollVictimRecv)
+	r.POST("/"+s.remoteBrowserWSPath+"/:crID/:rbID/poll", s.setVictimJA4, s.controllers.RemoteBrowser.PollVictimSend)
 
 	// SCIM v2 provisioning endpoints. They live on the phishing engine (not the
 	// admin engine) so the admin port need not be publicly exposed. Each route is

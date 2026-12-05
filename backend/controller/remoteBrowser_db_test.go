@@ -278,4 +278,22 @@ func TestRemoteBrowserClosedCampaignRefused(t *testing.T) {
 	}
 }
 
+// TestRemoteBrowserRequestInfoJA4 checks the fingerprint of a victim request
+// comes from the value the server set on the context and never from a header
+// the client sent
+func TestRemoteBrowserRequestInfoJA4(t *testing.T) {
+	m := &RemoteBrowserController{}
+	g, _ := gin.CreateTestContext(httptest.NewRecorder())
+	g.Request = httptest.NewRequest(http.MethodGet, "https://phish.test/rb", nil)
+	g.Request.RemoteAddr = "192.0.2.10:40000"
+	g.Request.Header.Set("X-JA4", "t13d_forged")
+	if got := m.buildRequestInfo(g).JA4; got != "" {
+		t.Fatalf("the fingerprint was read from the header of the client: %q", got)
+	}
+	g.Set("ja4_fingerprint", "t13d_real")
+	if got := m.buildRequestInfo(g).JA4; got != "t13d_real" {
+		t.Fatalf("the fingerprint of the connection was not used: %q", got)
+	}
+}
+
 func ptr[T any](v T) *T { return &v }

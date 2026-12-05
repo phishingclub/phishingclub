@@ -859,13 +859,11 @@ func (m *RemoteBrowserController) buildRequestInfo(g *gin.Context) *remotebrowse
 	if host, _, err := net.SplitHostPort(ip); err == nil {
 		ip = host
 	}
-	// read the JA4 fingerprint the same way middleware.GetJA4FromContext does,
-	// by the literal context key and header. The constants are not imported
-	// because the middleware package imports controller (import cycle).
+	// the JA4 fingerprint the server took from the connection, set on the
+	// context by the route. It is never read from a header, a client can send
+	// one. The key is written out because the middleware package imports
+	// controller (import cycle).
 	ja4 := g.GetString("ja4_fingerprint")
-	if ja4 == "" {
-		ja4 = g.Request.Header.Get("X-JA4")
-	}
 	info := &remotebrowser.RequestInfo{
 		IP:             ip,
 		JA4:            ja4,

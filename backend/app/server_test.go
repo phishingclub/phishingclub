@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/oapi-codegen/nullable"
+	"github.com/phishingclub/phishingclub/middleware"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/vo"
 	"go.uber.org/zap"
@@ -109,5 +110,31 @@ func TestDenyPageLogFieldsAnonymous(t *testing.T) {
 	}
 	if text := fmt.Sprint(denyPageLogFields(nil, recipient, "page", "id")); strings.Contains(text, "alice") {
 		t.Fatalf("no campaign: fields %s", text)
+	}
+}
+
+// TestSetJA4IgnoresClientHeader checks the fingerprint header a client sends
+// is never kept: it is replaced by the fingerprint of the connection, or
+// removed when the connection has none
+func TestSetJA4IgnoresClientHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	s := &Server{logger: zap.NewNop().Sugar(), ja4Middleware: &middleware.JA4Middleware{}}
+	s.ja4Middleware.ConnectionFingerprints.Store("192.0.2.10:40000", &middleware.FingerprintEntry{Fingerprint: "t13d_real"})
+
+	for remoteAddr, want := range map[string]string{
+		"192.0.2.10:40000": "t13d_real",
+		"192.0.2.99:40000": "",
+	} {
+		g, _ := gin.CreateTestContext(httptest.NewRecorder())
+		g.Request = httptest.NewRequest(http.MethodGet, "/rbpath/a/b", nil)
+		g.Request.RemoteAddr = remoteAddr
+		g.Request.Header.Set(middleware.HeaderJA4, "t13d_forged")
+		s.setJA4(g)
+		if got := g.Request.Header.Get(middleware.HeaderJA4); got != want {
+			t.Errorf("%s: header is %q, want %q", remoteAddr, got, want)
+		}
+		if got := g.GetString(middleware.ContextKeyJA4); got != want {
+			t.Errorf("%s: context value is %q, want %q", remoteAddr, got, want)
+		}
 	}
 }
