@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-errors/errors"
 	"github.com/phishingclub/phishingclub/data"
+	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/service"
@@ -156,8 +158,14 @@ func (r *ReportTemplate) GeneratePDFByCampaignID(g *gin.Context) {
 	if !ok {
 		return
 	}
-	opt, _ := r.OptionService.GetOptionWithoutAuth(g.Request.Context(), data.OptionKeyReportPDFEnabled)
-	if opt == nil || opt.Value.String() != "true" {
+	// the PDF setting is read only for a session with the permission. One
+	// without goes on to the service, which refuses it and writes the denied
+	// audit event.
+	authorized, ok := r.isGloballyAuthorized(g, session)
+	if !ok {
+		return
+	}
+	if authorized && !r.pdfReportsOn(g) {
 		r.Response.NotFound(g)
 		return
 	}
@@ -177,6 +185,24 @@ func (r *ReportTemplate) GeneratePDFByCampaignID(g *gin.Context) {
 	r.responseWithPDF(g, pdfBytes, filename)
 }
 
+// isGloballyAuthorized reports whether the session holds the global
+// permission. ok is false when the check itself failed, the answer is written
+// then and the caller must stop.
+func (r *ReportTemplate) isGloballyAuthorized(g *gin.Context, session *model.Session) (authorized bool, ok bool) {
+	authorized, err := service.IsAuthorized(session, data.PERMISSION_ALLOW_GLOBAL)
+	if err != nil && !errors.Is(err, errs.ErrAuthorizationFailed) {
+		_ = handleServerError(g, r.Response, err)
+		return false, false
+	}
+	return authorized, true
+}
+
+// pdfReportsOn reports whether PDF reports are turned on
+func (r *ReportTemplate) pdfReportsOn(g *gin.Context) bool {
+	opt, _ := r.OptionService.GetOptionWithoutAuth(g.Request.Context(), data.OptionKeyReportPDFEnabled)
+	return opt != nil && opt.Value.String() == "true"
+}
+
 // PreviewPDFRequest is the template content a PDF preview is rendered from.
 // Kind is simulation, training or program; when empty IsTraining picks the
 // training report.
@@ -192,8 +218,21 @@ func (r *ReportTemplate) PreviewPDF(g *gin.Context) {
 	if !ok {
 		return
 	}
-	opt, _ := r.OptionService.GetOptionWithoutAuth(g.Request.Context(), data.OptionKeyReportPDFEnabled)
-	if opt == nil || opt.Value.String() != "true" {
+	authorized, ok := r.isGloballyAuthorized(g, session)
+	if !ok {
+		return
+	}
+	if !authorized {
+		// nothing of the request is read. The service refuses the session
+		// and writes the denied audit event.
+		_, err := r.ReportTemplateService.PreviewPDF(g.Request.Context(), session, "", model.ReportKindSimulation)
+		if ok := r.handleErrors(g, err); !ok {
+			return
+		}
+		r.Response.Forbidden(g)
+		return
+	}
+	if !r.pdfReportsOn(g) {
 		r.Response.NotFound(g)
 		return
 	}

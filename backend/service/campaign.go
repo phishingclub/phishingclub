@@ -6194,6 +6194,19 @@ func (c *Campaign) GetLandingPageURLByCampaignRecipientID(
 	session *model.Session,
 	campaignRecipientID *uuid.UUID,
 ) (string, error) {
+	// the permission is checked before the recipient is read, so the answer
+	// does not tell whether a recipient exists
+	isAuthorized, err := IsAuthorized(session, data.PERMISSION_ALLOW_GLOBAL)
+	if err != nil && !errors.Is(err, errs.ErrAuthorizationFailed) {
+		c.LogAuthError(err)
+		return "", errs.Wrap(err)
+	}
+	if !isAuthorized {
+		ae := NewAuditEvent("Campaign.GetLandingPageURLByCampaignRecipientID", session)
+		ae.Details["campaignRecipientId"] = campaignRecipientID.String()
+		c.AuditLogNotAuthorized(ae)
+		return "", errs.ErrAuthorizationFailed
+	}
 	// a program's hidden campaigns are read through the program
 	if err := c.rejectProgramCampaignRecipient(ctx, campaignRecipientID); err != nil {
 		return "", err

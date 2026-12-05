@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
+	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/embedded"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
@@ -781,5 +782,23 @@ func TestToReportGroupStatsRates(t *testing.T) {
 	}
 	if e := got[2]; e.ClickedRate != 0 || e.ReportedRate != 0 {
 		t.Errorf("an empty group must give 0 rates: %+v", e)
+	}
+}
+
+// TestLandingPageURLChecksPermissionFirst checks a session whose role holds
+// no permissions is refused before the recipient is read, so the answer is
+// the same for a recipient that exists and one that does not. The
+// repositories are nil, so a read would panic.
+func TestLandingPageURLChecksPermissionFirst(t *testing.T) {
+	logger, buf := bufferLogger(zapcore.InfoLevel)
+	c := &Campaign{Common: Common{Logger: logger}}
+	id := uuid.New()
+	_, err := c.GetLandingPageURLByCampaignRecipientID(context.Background(), adminSession(uuid.New(), data.RoleCompanyUser), &id)
+	if !errors.Is(err, errs.ErrAuthorizationFailed) {
+		t.Fatalf("a role with no permissions got: %v", err)
+	}
+	ev := auditEventsNamed(t, buf.String(), "Campaign.GetLandingPageURLByCampaignRecipientID")
+	if len(ev) != 1 || ev[0]["result"] != "denied" {
+		t.Fatalf("the refused read was not audited once as denied: %v", ev)
 	}
 }

@@ -24,8 +24,11 @@ type QRGenerator struct {
 // QRGenerator creates a HTML QR code
 // It is returned in an JSON response
 func (q *QRGenerator) ToHTML(g *gin.Context) {
-	_, _, ok := q.handleSession(g)
+	session, _, ok := q.handleSession(g)
 	if !ok {
+		return
+	}
+	if !q.handleGlobalAuthorization(g, session) {
 		return
 	}
 	// parse request
@@ -47,8 +50,11 @@ func (q *QRGenerator) ToHTML(g *gin.Context) {
 
 // ToTOTPURL generates a QR code from a TOTP URL
 func (q *QRGenerator) ToTOTPURL(g *gin.Context) {
-	_, _, ok := q.handleSession(g)
+	session, _, ok := q.handleSession(g)
 	if !ok {
+		return
+	}
+	if !q.handleGlobalAuthorization(g, session) {
 		return
 	}
 	// parse request
