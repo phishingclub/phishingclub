@@ -83,6 +83,51 @@ func TestScimCreateUserConcurrent(t *testing.T) {
 	}
 }
 
+// TestScimTokenPrefixSkipsHash checks a token that starts with other
+// characters than the stored prefix is refused without the hash compare, and
+// that a token is still checked by the hash when it has the stored prefix or
+// when no whole prefix is stored. The stored hash is broken on purpose, so a
+// hash compare shows as an error.
+func TestScimTokenPrefixSkipsHash(t *testing.T) {
+	f := newLoginAuditFixture(t)
+	verify := f.scim.CompanyScimConfigService.VerifyToken
+	setRow := func(column string, value string) {
+		t.Helper()
+		if err := f.db.Model(&database.CompanyScimConfig{}).Where("company_id = ?", f.company).Update(column, value).Error; err != nil {
+			t.Fatalf("update %s: %v", column, err)
+		}
+	}
+	// the right token passes with the real hash
+	if ok, _, err := verify(f.ctx, &f.company, loginTestScimToken); err != nil || !ok {
+		t.Fatalf("the right token was refused: ok=%v err=%v", ok, err)
+	}
+	// a wrong token with the right prefix is refused by the hash
+	if ok, _, err := verify(f.ctx, &f.company, loginTestScimToken+"x"); err != nil || ok {
+		t.Fatalf("a wrong token with the right prefix: ok=%v err=%v", ok, err)
+	}
+
+	setRow("token_hash", "not a hash")
+	for name, token := range map[string]string{
+		"other prefix":          "zzzzzzzz" + loginTestScimToken[8:],
+		"shorter than a prefix": "abc",
+	} {
+		if ok, _, err := verify(f.ctx, &f.company, token); err != nil || ok {
+			t.Fatalf("%s: the hash was compared or the token passed: ok=%v err=%v", name, ok, err)
+		}
+	}
+	// the stored prefix sends the token on to the hash
+	if ok, _, err := verify(f.ctx, &f.company, loginTestScimToken); err == nil || ok {
+		t.Fatalf("a token with the stored prefix skipped the hash: ok=%v err=%v", ok, err)
+	}
+	// with no whole stored prefix every token goes to the hash
+	for _, prefix := range []string{"", "abc"} {
+		setRow("token_prefix", prefix)
+		if ok, _, err := verify(f.ctx, &f.company, "zzzzzzzz-other"); err == nil || ok {
+			t.Fatalf("stored prefix %q: the token skipped the hash: ok=%v err=%v", prefix, ok, err)
+		}
+	}
+}
+
 func TestScimAuthFailedAudit(t *testing.T) {
 	f := newLoginAuditFixture(t)
 	ip := "203.0.113.12"

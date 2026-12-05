@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 
@@ -33,8 +34,28 @@ func generateScimToken() (plain string, prefix string, err error) {
 		return "", "", fmt.Errorf("failed to generate random token: %w", err)
 	}
 	plain = hex.EncodeToString(buf)
-	prefix = plain[:8]
+	prefix = plain[:scimTokenPrefixLen]
 	return plain, prefix, nil
+}
+
+// scimTokenPrefixLen is how many characters of a token are stored in plain
+const scimTokenPrefixLen = 8
+
+// scimTokenPrefixDiffers reports whether the token starts with other
+// characters than the stored prefix of the config. A config without a whole
+// stored prefix reports false, its token is checked by the hash alone.
+func scimTokenPrefixDiffers(config *model.CompanyScimConfig, plainToken string) bool {
+	if config == nil {
+		return false
+	}
+	prefix, err := config.TokenPrefix.Get()
+	if err != nil || len(prefix) != scimTokenPrefixLen {
+		return false
+	}
+	if len(plainToken) < scimTokenPrefixLen {
+		return true
+	}
+	return subtle.ConstantTimeCompare([]byte(plainToken[:scimTokenPrefixLen]), []byte(prefix)) != 1
 }
 
 // hashScimToken bcrypt-hashes the plain token with cost 12
@@ -264,6 +285,13 @@ func (s *CompanyScimConfig) VerifyToken(
 	if err != nil {
 		s.Logger.Errorw("failed to get scim config for token verification", "error", err)
 		return false, nil, errs.Wrap(err)
+	}
+	// the first characters of the token are stored in plain next to the hash.
+	// A token that starts with other characters can not be the right one, so
+	// it is refused without the slow hash compare. A caller that does not
+	// know the token can then not make the server do that work.
+	if scimTokenPrefixDiffers(config, plainToken) {
+		return false, config, nil
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(tokenHash), []byte(plainToken)); err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
