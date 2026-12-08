@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -23,6 +24,38 @@ func NewIPRateLimiterMiddleware(limit float64, burst int) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// NewSubnetRateLimiterMiddleware limits requests like
+// NewIPRateLimiterMiddleware, but an IPv6 client is keyed on its /64, as
+// one client usually holds a whole /64
+func NewSubnetRateLimiterMiddleware(limit float64, burst int) gin.HandlerFunc {
+	subnetLimiter := ratelimit.NewKeyRateLimiter(rate.Limit(limit), burst, 10*time.Minute)
+	return func(c *gin.Context) {
+		limiter := subnetLimiter.GetLimiter(subnetKey(c.ClientIP()))
+		if !limiter.Allow() {
+			c.AbortWithStatus(http.StatusTooManyRequests)
+			return
+		}
+		c.Next()
+	}
+}
+
+// subnetKey is the IPv4 address, or the /64 of an IPv6 address
+func subnetKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap().WithZone("")
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return prefix.String()
 }
 
 // NewScimRateLimiterMiddleware limits SCIM requests per company rather than per

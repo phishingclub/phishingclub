@@ -527,6 +527,18 @@ func main() {
 	}
 	r.Use(middleware.PhishingRecovery(logger.Desugar()))
 	phishingServer.AssignRoutes(r)
+	// the company portal is its own engine. The host dispatch in front of r
+	// sends portal login hosts to it before any phishing route runs
+	portalEngine, err := app.NewPortalEngine(conf, services, logger, build.Flags.Production)
+	if err != nil {
+		logger.Fatalw("failed to set up the portal", "error", err)
+	}
+	portalDispatch := app.NewPortalDispatch(portalEngine, services.PortalAuth.LoadHosts, logger)
+	if err := portalDispatch.Reload(context.Background()); err != nil {
+		logger.Errorw("failed to load the portal hosts, no portal is served until a load succeeds", "error", err)
+	}
+	services.PortalHooks.OnChange(portalDispatch.OnChange)
+	phishingServer.SetPortalDispatch(portalDispatch)
 	// start the HTTP server
 	httpTestChan, httpListener, err := phishingServer.StartHTTP(r, conf)
 	if err != nil {
@@ -566,6 +578,7 @@ func main() {
 		RecipientService:      services.Recipient,
 		ScimService:           services.Scim,
 		ReportInboxService:    services.ReportInbox,
+		PortalAuthService:     services.PortalAuth,
 		Logger:                logger,
 	}
 
@@ -587,6 +600,7 @@ func main() {
 		systemSession,
 	)
 	go daemon.RunReportInboxes(daemonCtx)
+	go portalDispatch.Run(daemonCtx)
 
 	// handle aborts and abort signals
 

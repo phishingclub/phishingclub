@@ -82,6 +82,10 @@
 	};
 	const PHISHING_OUTCOMES = ['read', 'clicked', 'submitted', 'reported'];
 	const TRAINING_OUTCOMES = ['trainingStarted', 'trainingCompleted'];
+	const COUNT_TEXT = 'fill-gray-700 dark:fill-gray-300 text-[10px] tabular-nums';
+	const COUNT_BOX = 'fill-white dark:fill-gray-900';
+	// the width of the box behind a count, about 6 px a digit
+	const countW = (label) => label.length * 6 + 4;
 	// the outcome rows shown, on one shared scale
 	$: outcomes = [
 		...(hasPhishing ? PHISHING_OUTCOMES : []),
@@ -639,15 +643,6 @@
 										class={held ? HELD_BAR : PLANNED_BAR}
 									/>
 								{/if}
-								{#if labelCounts && sentH + planH > 0}
-									<text
-										x={c.cx}
-										y={base - sentH - planH - 3}
-										text-anchor="middle"
-										class="fill-gray-700 dark:fill-gray-300 text-[10px] tabular-nums"
-										>{(c.sent + c.planned).toLocaleString()}</text
-									>
-								{/if}
 								{#each outcomes as k, li}
 									{@const row = rows[li + 1]}
 									{@const h = barH(c[k], outcomeMax, outcomeRoom)}
@@ -660,15 +655,6 @@
 											stroke-width="1"
 											class={KINDS[k].bar}
 										/>
-										{#if labelCounts}
-											<text
-												x={c.cx}
-												y={row.y + row.h - h - 3}
-												text-anchor="middle"
-												class="fill-gray-700 dark:fill-gray-300 text-[10px] tabular-nums"
-												>{c[k].toLocaleString()}</text
-											>
-										{/if}
 									{/if}
 								{/each}
 							</g>
@@ -702,6 +688,31 @@
 								opacity="0.8"
 								class="stroke-cta-blue dark:stroke-highlight-blue"
 							/>
+						{/if}
+
+						<!-- the counts over the bars come after the lines, on a box in the
+						     card color, so a mark or now line never runs through them -->
+						{#if labelCounts}
+							{#each cells as c}
+								{@const base = rows[0].y + rows[0].h}
+								{@const sendsH = barH(c.sent, sendMax, sendRoom) + barH(c.planned, sendMax, sendRoom)}
+								<g opacity={c.partial ? 0.55 : 1}>
+									{#if sendsH > 0}
+										{@const label = (c.sent + c.planned).toLocaleString()}
+										<rect x={c.cx - countW(label) / 2} y={base - sendsH - 13} width={countW(label)} height="12" class={COUNT_BOX} />
+										<text x={c.cx} y={base - sendsH - 3} text-anchor="middle" class={COUNT_TEXT}>{label}</text>
+									{/if}
+									{#each outcomes as k, li}
+										{@const row = rows[li + 1]}
+										{@const h = barH(c[k], outcomeMax, outcomeRoom)}
+										{#if h > 0}
+											{@const label = c[k].toLocaleString()}
+											<rect x={c.cx - countW(label) / 2} y={row.y + row.h - h - 13} width={countW(label)} height="12" class={COUNT_BOX} />
+											<text x={c.cx} y={row.y + row.h - h - 3} text-anchor="middle" class={COUNT_TEXT}>{label}</text>
+										{/if}
+									{/each}
+								</g>
+							{/each}
 						{/if}
 
 						<!-- axis -->

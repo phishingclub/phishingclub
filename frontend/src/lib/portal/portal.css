@@ -1,0 +1,52 @@
+/* the accent of the portal; color.js sets the real values on the root */
+:root {
+	--portal-accent: #445ecc;
+	--portal-on-accent: #ffffff;
+	--portal-on-accent-icon: none;
+	--portal-link-light: #445ecc;
+	--portal-link-dark: #6887ea;
+	--portal-link: var(--portal-link-light);
+}
+.dark {
+	--portal-link: var(--portal-link-dark);
+}
+
+.portal-link {
+	color: var(--portal-link);
+	text-underline-offset: 2px;
+}
+.portal-link:hover {
+	text-decoration: underline;
+}
+
+/* focus rings follow the accent where it reads on the page background */
+.pc-focus:focus-visible,
+.portal-theme-toggle button:focus-visible {
+	--tw-ring-color: var(--portal-link) !important;
+}
+
+/* the shared pagination and sort arrows use the accent in place of the admin blue */
+nav[aria-label='Pagination'] button:not(:disabled) {
+	background-color: var(--portal-accent);
+	color: var(--portal-on-accent);
+}
+nav[aria-label='Pagination'] button:not(:disabled):hover {
+	background-color: var(--portal-accent);
+	opacity: 0.9;
+}
+/* the active tab of the shared tab bar */
+nav [data-active='true'],
+.dark nav [data-active='true'] {
+	color: var(--portal-link);
+	border-color: var(--portal-link);
+}
+th[aria-sort] span.bg-cta-blue {
+	background-color: var(--portal-accent);
+}
+th[aria-sort] span.bg-cta-blue img {
+	filter: var(--portal-on-accent-icon);
+}
+
+body {
+	font-family: 'Titillium Web', sans-serif;
+}

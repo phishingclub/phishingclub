@@ -20,10 +20,15 @@ var cspMetaRe = regexp.MustCompile(`(?is)<meta[^>]+http-equiv=["']content-securi
 // attribute is double quoted and its value runs to the next double quote.
 var cspContentRe = regexp.MustCompile(`(?is)content="([^"]*)"`)
 
-// ExtractCSPFromIndex returns the original bytes and false when no csp meta tag
-// is found, so the caller can serve the document unchanged.
-func ExtractCSPFromIndex(embedFS embed.FS) (policy string, indexHTML []byte, ok bool) {
-	data, err := embedFS.ReadFile("build/index.html")
+// ExtractCSPFromIndex reads the html document at path in fsys and returns
+// its csp meta policy and the document without the meta tag. It returns the
+// original bytes and false when no csp meta tag is found, so the caller can
+// serve the document unchanged.
+func ExtractCSPFromIndex(fsys fs.FS, path string) (policy string, indexHTML []byte, ok bool) {
+	if fsys == nil {
+		return "", nil, false
+	}
+	data, err := fs.ReadFile(fsys, path)
 	if err != nil {
 		return "", nil, false
 	}

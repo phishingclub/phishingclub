@@ -116,6 +116,9 @@ type ProgramResultRow struct {
 	Suppressed bool `json:"suppressed"`
 	// OutcomesHidden is set on every row of an anonymous program
 	OutcomesHidden bool `json:"outcomesHidden,omitempty"`
+	// people is how many people the sends of a group row went to, set on
+	// the rows by department, position and language of a named program
+	people int
 }
 
 // ProgramSummary counts recipients, each once, over the whole program or the

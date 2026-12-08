@@ -107,6 +107,17 @@ func (s *Program) GetRecipientSchedule(
 	if err != nil {
 		return nil, err
 	}
+	return s.recipientSchedule(ctx, program, programID, recipientID)
+}
+
+// recipientSchedule returns the plan of a recipient in a loaded program the
+// caller may read
+func (s *Program) recipientSchedule(
+	ctx context.Context,
+	program *model.Program,
+	programID *uuid.UUID,
+	recipientID *uuid.UUID,
+) (*ProgramRecipientSchedule, error) {
 	// no per recipient plan for an anonymous or anonymized program
 	if program.IsAnonymousOn() || program.AnonymizeBegun() {
 		return nil, errs.Wrap(gorm.ErrRecordNotFound)

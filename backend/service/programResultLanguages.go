@@ -127,6 +127,7 @@ func (st *programFactsStore) languageRows(
 	hasPhishing, hasTraining bool,
 ) []*ProgramResultRow {
 	counts := map[string]*programRowSends{}
+	people := map[string]map[int32]struct{}{}
 	for i := range st.sends {
 		sd := &st.sends[i]
 		code := st.sendLanguage(sd, templateLanguages)
@@ -134,8 +135,10 @@ func (st *programFactsStore) languageRows(
 		if !ok {
 			c = &programRowSends{}
 			counts[code] = c
+			people[code] = map[int32]struct{}{}
 		}
 		c.add(sd)
+		people[code][sd.person] = struct{}{}
 	}
 	type languageRow struct {
 		row  *ProgramResultRow
@@ -144,7 +147,7 @@ func (st *programFactsStore) languageRows(
 	list := make([]languageRow, 0, len(counts))
 	for code, c := range counts {
 		key, name := languageRowKey(code)
-		r := &ProgramResultRow{Key: key, Name: name}
+		r := &ProgramResultRow{Key: key, Name: name, people: len(people[code])}
 		if hasPhishing {
 			r.Sent, r.Clicked, r.Submitted, r.Reported = intPtr(c.sent), intPtr(c.clicked), intPtr(c.submitted), intPtr(c.reported)
 		}

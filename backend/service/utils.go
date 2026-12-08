@@ -212,6 +212,8 @@ func auditErrorClass(err error) string {
 	switch {
 	case isCampaignStateError(err):
 		return "state"
+	case isHashBusy(err):
+		return "busy"
 	case errors.As(err, &ve):
 		return "validation"
 	case errors.As(err, &se):

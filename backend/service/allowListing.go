@@ -81,7 +81,7 @@ func (a *AllowListing) GetByTemplateID(
 	if !inCompany(companyID, tmpl.CompanyID) {
 		return nil, errs.Wrap(gorm.ErrRecordNotFound)
 	}
-	return a.combine(ctx, ids, templates)
+	return a.combine(ctx, ids, templates, nil)
 }
 
 // GetByCampaignID returns the allow listing information of every template in
@@ -103,7 +103,20 @@ func (a *AllowListing) GetByCampaignID(
 	if campaign.IsProgramManaged() || !inCompany(companyID, campaign.CompanyID) {
 		return nil, errs.Wrap(gorm.ErrRecordNotFound)
 	}
-	ids, err := a.CampaignRepository.GetTemplatePoolIDs(ctx, id)
+	ids, err := a.campaignTemplateIDs(ctx, campaign)
+	if err != nil {
+		return nil, err
+	}
+	return a.build(ctx, ids, nil)
+}
+
+// campaignTemplateIDs returns the template pool of a campaign
+func (a *AllowListing) campaignTemplateIDs(ctx context.Context, campaign *model.Campaign) ([]uuid.UUID, error) {
+	id, err := campaign.ID.Get()
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	ids, err := a.CampaignRepository.GetTemplatePoolIDs(ctx, &id)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -113,7 +126,7 @@ func (a *AllowListing) GetByCampaignID(
 			ids = []uuid.UUID{tid}
 		}
 	}
-	return a.build(ctx, ids)
+	return ids, nil
 }
 
 // GetByProgramID returns the allow listing information of every template the
@@ -134,6 +147,11 @@ func (a *AllowListing) GetByProgramID(
 	if !inCompany(companyID, program.CompanyID) {
 		return nil, errs.Wrap(gorm.ErrRecordNotFound)
 	}
+	return a.build(ctx, programTemplateIDs(program), nil)
+}
+
+// programTemplateIDs returns the templates the steps of a program use
+func programTemplateIDs(program *model.Program) []uuid.UUID {
 	ids := make([]uuid.UUID, 0, len(program.Steps))
 	for _, step := range program.Steps {
 		if step == nil {
@@ -143,12 +161,115 @@ func (a *AllowListing) GetByProgramID(
 			ids = append(ids, tid)
 		}
 	}
-	return a.build(ctx, ids)
+	return ids
+}
+
+// ForPortalCampaign returns the lists of the allow listing of a campaign
+// for the portal of a company. The caller has checked the company may see
+// the campaign. Templates, emails, senders and domains of another company
+// are left out.
+func (a *AllowListing) ForPortalCampaign(ctx context.Context, companyID uuid.UUID, campaign *model.Campaign) (*model.PortalAllowListing, error) {
+	ids, err := a.campaignTemplateIDs(ctx, campaign)
+	if err != nil {
+		return nil, err
+	}
+	return a.forPortal(ctx, companyID, ids)
+}
+
+// ForPortalProgram is ForPortalCampaign for a program read with its steps
+func (a *AllowListing) ForPortalProgram(ctx context.Context, companyID uuid.UUID, program *model.Program) (*model.PortalAllowListing, error) {
+	return a.forPortal(ctx, companyID, programTemplateIDs(program))
+}
+
+func (a *AllowListing) forPortal(ctx context.Context, companyID uuid.UUID, ids []uuid.UUID) (*model.PortalAllowListing, error) {
+	names, err := a.DomainRepository.GetAllNames(ctx)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	scope := &allowListingScope{companyID: companyID, hosts: map[string]bool{}}
+	for _, d := range names {
+		if d.CompanyID == nil || *d.CompanyID == companyID {
+			scope.hosts[strings.ToLower(d.Name)] = true
+		}
+	}
+	full, err := a.build(ctx, ids, scope)
+	if err != nil {
+		return nil, err
+	}
+	return model.ToPortalAllowListing(full), nil
+}
+
+// allowListingScope limits an allow listing to one company: templates,
+// emails, senders and domains of another company are left out. A nil
+// scope keeps everything.
+type allowListingScope struct {
+	companyID uuid.UUID
+	// lower case names of the global domains and of the company's own
+	hosts map[string]bool
+}
+
+// owns reports whether a row of owner is global or of the company
+func (sc *allowListingScope) owns(owner nullable.Nullable[uuid.UUID]) bool {
+	return sc == nil || portalOwned(owner, sc.companyID)
+}
+
+// keep drops the templates of another company and clears the domain, email
+// and sender of another company from the rest
+func (sc *allowListingScope) keep(templates []*model.CampaignTemplate) []*model.CampaignTemplate {
+	if sc == nil {
+		return templates
+	}
+	out := make([]*model.CampaignTemplate, 0, len(templates))
+	for _, t := range templates {
+		if !sc.owns(t.CompanyID) {
+			continue
+		}
+		if t.Domain != nil && !sc.owns(t.Domain.CompanyID) {
+			t.Domain = nil
+		}
+		if t.Email != nil && !sc.owns(t.Email.CompanyID) {
+			t.Email = nil
+		}
+		if t.SMTPConfiguration != nil && !sc.owns(t.SMTPConfiguration.CompanyID) {
+			t.SMTPConfiguration = nil
+		}
+		if t.APISender != nil && !sc.owns(t.APISender.CompanyID) {
+			t.APISender = nil
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// keepHosts drops the proxy domains that are not global or of the company
+func (sc *allowListingScope) keepHosts(byProxy map[uuid.UUID][]string) {
+	if sc == nil {
+		return
+	}
+	for id, names := range byProxy {
+		kept := []string{}
+		for _, n := range names {
+			if sc.hosts[strings.ToLower(n)] {
+				kept = append(kept, n)
+			}
+		}
+		byProxy[id] = kept
+	}
+}
+
+// emailCompany is the company whose emails the language rows may use, nil
+// for every email
+func (sc *allowListingScope) emailCompany() *uuid.UUID {
+	if sc == nil {
+		return nil
+	}
+	return &sc.companyID
 }
 
 // build reads the templates and combines their values. Templates are listed
-// in the order of ids, each once.
-func (a *AllowListing) build(ctx context.Context, ids []uuid.UUID) (*model.AllowListing, error) {
+// in the order of ids, each once. scope limits it to one company, nil for
+// the admin.
+func (a *AllowListing) build(ctx context.Context, ids []uuid.UUID, scope *allowListingScope) (*model.AllowListing, error) {
 	unique := make([]uuid.UUID, 0, len(ids))
 	seen := map[uuid.UUID]bool{}
 	for _, id := range ids {
@@ -161,7 +282,7 @@ func (a *AllowListing) build(ctx context.Context, ids []uuid.UUID) (*model.Allow
 	if err != nil {
 		return nil, err
 	}
-	return a.combine(ctx, unique, templates)
+	return a.combine(ctx, unique, scope.keep(templates), scope)
 }
 
 // readTemplates reads the templates with their domain, email and sender in
@@ -186,6 +307,7 @@ func (a *AllowListing) combine(
 	ctx context.Context,
 	unique []uuid.UUID,
 	templates []*model.CampaignTemplate,
+	scope *allowListingScope,
 ) (*model.AllowListing, error) {
 	result := &model.AllowListing{
 		MailFromDomains:      []string{},
@@ -210,7 +332,8 @@ func (a *AllowListing) combine(
 		a.Logger.Errorw("failed to get proxy domains for allow listing", "error", err)
 		return nil, errs.Wrap(err)
 	}
-	languages, err := a.readLanguages(ctx, unique)
+	scope.keepHosts(proxyDomains)
+	languages, err := a.readLanguages(ctx, unique, scope.emailCompany())
 	if err != nil {
 		return nil, err
 	}
@@ -262,8 +385,9 @@ type allowListingLanguages struct {
 }
 
 // readLanguages reads the language rows of the templates in one query and
-// the envelope senders of their emails in one more
-func (a *AllowListing) readLanguages(ctx context.Context, ids []uuid.UUID) (*allowListingLanguages, error) {
+// the envelope senders of their emails in one more. With a company only
+// global emails and emails of that company are read.
+func (a *AllowListing) readLanguages(ctx context.Context, ids []uuid.UUID, companyID *uuid.UUID) (*allowListingLanguages, error) {
 	rows, err := a.CampaignTemplateRepository.GetLanguageRowsByTemplateIDs(ctx, ids)
 	if err != nil {
 		a.Logger.Errorw("failed to get template languages for allow listing", "error", err)
@@ -277,7 +401,7 @@ func (a *AllowListing) readLanguages(ctx context.Context, ids []uuid.UUID) (*all
 			}
 		}
 	}
-	mailFrom, err := a.CampaignTemplateRepository.GetMailFromByEmailIDs(ctx, emailIDs)
+	mailFrom, err := a.CampaignTemplateRepository.GetMailFromByEmailIDs(ctx, emailIDs, companyID)
 	if err != nil {
 		a.Logger.Errorw("failed to get language emails for allow listing", "error", err)
 		return nil, errs.Wrap(err)

@@ -2,6 +2,7 @@ package sso
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -43,11 +44,35 @@ func NewOIDCClient(ctx context.Context, sso *model.SSOOption) (*OIDCClient, erro
 	if !sso.Enabled {
 		return nil, errs.Wrap(errs.ErrSSODisabled)
 	}
-	issuer := strings.TrimSpace(sso.IssuerURL.String())
+	return NewOIDCClientFromConfig(ctx, OIDCConfig{
+		IssuerURL:    sso.IssuerURL.String(),
+		ClientID:     sso.ClientID.String(),
+		ClientSecret: sso.ClientSecret.String(),
+		RedirectURL:  sso.RedirectURL.String(),
+		Scopes:       sso.ScopesOrDefault(),
+		ACRValues:    sso.ACRValues.String(),
+	})
+}
+
+// OIDCConfig is what a relying party is built from. Scopes is space
+// separated and must not be empty.
+type OIDCConfig struct {
+	IssuerURL    string
+	ClientID     string
+	ClientSecret string
+	RedirectURL  string
+	Scopes       string
+	ACRValues    string
+}
+
+// NewOIDCClientFromConfig discovers the provider and builds the relying
+// party. The caller checks the lengths of the values.
+func NewOIDCClientFromConfig(ctx context.Context, cfg OIDCConfig) (*OIDCClient, error) {
+	issuer := strings.TrimSpace(cfg.IssuerURL)
 	if issuer == "" {
 		return nil, errs.Wrap(errors.New("missing OIDC issuer URL"))
 	}
-	clientID := sso.ClientID.String()
+	clientID := cfg.ClientID
 	ctx, cancel := context.WithTimeout(ctx, oidcNetworkTimeout)
 	defer cancel()
 	provider, err := oidc.NewProvider(ctx, issuer)
@@ -56,10 +81,10 @@ func NewOIDCClient(ctx context.Context, sso *model.SSOOption) (*OIDCClient, erro
 	}
 	oauth2Config := &oauth2.Config{
 		ClientID:     clientID,
-		ClientSecret: sso.ClientSecret.String(),
+		ClientSecret: cfg.ClientSecret,
 		Endpoint:     provider.Endpoint(),
-		RedirectURL:  sso.RedirectURL.String(),
-		Scopes:       strings.Fields(sso.ScopesOrDefault()),
+		RedirectURL:  cfg.RedirectURL,
+		Scopes:       strings.Fields(cfg.Scopes),
 	}
 	verifier := provider.Verifier(&oidc.Config{
 		ClientID: clientID,
@@ -68,7 +93,7 @@ func NewOIDCClient(ctx context.Context, sso *model.SSOOption) (*OIDCClient, erro
 		Provider:  provider,
 		OAuth2:    oauth2Config,
 		Verifier:  verifier,
-		ACRValues: strings.TrimSpace(sso.ACRValues.String()),
+		ACRValues: strings.TrimSpace(cfg.ACRValues),
 	}, nil
 }
 
@@ -86,6 +111,18 @@ func (c *OIDCClient) AuthCodeURL(state string, nonce string, verifier string) st
 	return c.OAuth2.AuthCodeURL(state, opts...)
 }
 
+// Issuer is the issuer of the discovered provider, empty when it can not
+// be read
+func (c *OIDCClient) Issuer() string {
+	var v struct {
+		Issuer string `json:"issuer"`
+	}
+	if c.Provider == nil || c.Provider.Claims(&v) != nil {
+		return ""
+	}
+	return v.Issuer
+}
+
 // Exchange swaps the authorization code for tokens, verifies the ID token and
 // returns the identity claims. It enforces the nonce, that the email is verified
 // and, when configured, that the returned authentication context matches.
@@ -97,20 +134,9 @@ func (c *OIDCClient) Exchange(
 ) (*OIDCUserInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, oidcNetworkTimeout)
 	defer cancel()
-	token, err := c.OAuth2.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	idToken, err := c.exchangeIDToken(ctx, code, nonce, verifier)
 	if err != nil {
-		return nil, errs.Wrap(err)
-	}
-	rawIDToken, ok := token.Extra("id_token").(string)
-	if !ok || rawIDToken == "" {
-		return nil, errs.Wrap(errors.New("no id_token in token response"))
-	}
-	idToken, err := c.Verifier.Verify(ctx, rawIDToken)
-	if err != nil {
-		return nil, errs.Wrap(err)
-	}
-	if idToken.Nonce != nonce {
-		return nil, errs.Wrap(errors.New("OIDC nonce mismatch"))
+		return nil, err
 	}
 	var claims struct {
 		Subject       string   `json:"sub"`
@@ -142,6 +168,105 @@ func (c *OIDCClient) Exchange(
 		EmailVerified: bool(claims.EmailVerified),
 		Name:          claims.Name,
 	}, nil
+}
+
+var (
+	// ErrOIDCTokenRequest is a failed call to the token endpoint
+	ErrOIDCTokenRequest = errors.New("OIDC token request failed")
+	// ErrOIDCIDToken is a missing ID token or one that failed verification
+	ErrOIDCIDToken = errors.New("OIDC ID token refused")
+)
+
+// exchangeIDToken swaps the code for tokens and verifies the ID token:
+// signature, issuer, audience, expiry and nonce
+func (c *OIDCClient) exchangeIDToken(
+	ctx context.Context,
+	code string,
+	nonce string,
+	verifier string,
+) (*oidc.IDToken, error) {
+	token, err := c.OAuth2.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	if err != nil {
+		return nil, errs.Wrap(fmt.Errorf("%w: %s", ErrOIDCTokenRequest, err))
+	}
+	rawIDToken, ok := token.Extra("id_token").(string)
+	if !ok || rawIDToken == "" {
+		return nil, errs.Wrap(fmt.Errorf("%w: no id_token in token response", ErrOIDCIDToken))
+	}
+	idToken, err := c.Verifier.Verify(ctx, rawIDToken)
+	if err != nil {
+		return nil, errs.Wrap(fmt.Errorf("%w: %s", ErrOIDCIDToken, err))
+	}
+	if idToken.Nonce == "" || idToken.Nonce != nonce {
+		return nil, errs.Wrap(fmt.Errorf("%w: nonce mismatch", ErrOIDCIDToken))
+	}
+	return idToken, nil
+}
+
+// OIDCClaims are the claims of a verified ID token. EmailVerified and
+// EmailDomainOwnerVerified are false unless the token says true.
+type OIDCClaims struct {
+	Subject       string
+	Email         string
+	EmailVerified bool
+	// EmailDomainOwnerVerified is the Entra ID optional claim xms_edov
+	EmailDomainOwnerVerified bool
+	Name                     string
+}
+
+// ExchangeClaims swaps the code for tokens, verifies the ID token like
+// Exchange and the authentication context when acr values are set, and
+// returns the claims without any email rule. The caller decides what the
+// email may be used for.
+func (c *OIDCClient) ExchangeClaims(
+	ctx context.Context,
+	code string,
+	nonce string,
+	verifier string,
+) (*OIDCClaims, error) {
+	ctx, cancel := context.WithTimeout(ctx, oidcNetworkTimeout)
+	defer cancel()
+	idToken, err := c.exchangeIDToken(ctx, code, nonce, verifier)
+	if err != nil {
+		return nil, err
+	}
+	var claims struct {
+		Subject       string          `json:"sub"`
+		Email         string          `json:"email"`
+		EmailVerified json.RawMessage `json:"email_verified"`
+		EDOV          json.RawMessage `json:"xms_edov"`
+		Name          string          `json:"name"`
+		ACR           string          `json:"acr"`
+	}
+	if err := idToken.Claims(&claims); err != nil {
+		return nil, errs.Wrap(fmt.Errorf("%w: %s", ErrOIDCIDToken, err))
+	}
+	if strings.TrimSpace(claims.Subject) == "" {
+		return nil, errs.Wrap(fmt.Errorf("%w: no subject", ErrOIDCIDToken))
+	}
+	if c.ACRValues != "" && !acrSatisfied(claims.ACR, c.ACRValues) {
+		return nil, errs.Wrap(fmt.Errorf(
+			"%w (provider returned acr %q, required one of %q)",
+			errs.ErrSSOMFARequired, claims.ACR, c.ACRValues,
+		))
+	}
+	return &OIDCClaims{
+		Subject:                  claims.Subject,
+		Email:                    strings.TrimSpace(claims.Email),
+		EmailVerified:            claimTrue(claims.EmailVerified),
+		EmailDomainOwnerVerified: claimTrue(claims.EDOV),
+		Name:                     claims.Name,
+	}, nil
+}
+
+// claimTrue reports whether a claim is the boolean true or the string
+// "true". Anything else, a missing claim included, is false.
+func claimTrue(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "true", `"true"`:
+		return true
+	}
+	return false
 }
 
 // NewPKCEVerifier returns a fresh high entropy PKCE code verifier (RFC 7636).

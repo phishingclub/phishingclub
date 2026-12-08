@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/errs"
 	"gorm.io/gorm"
@@ -69,9 +70,9 @@ type companyBlocker struct {
 }
 
 // companyBlockers are the tables whose rows keep a company from being
-// deleted. They hold settings and accounts an admin moves or removes first.
+// deleted. They hold settings an admin moves or removes first. Company
+// admins do not block, the delete removes them.
 var companyBlockers = []companyBlocker{
-	{&database.User{}, "users"},
 	{&database.SMTPConfiguration{}, "SMTP configurations"},
 	{&database.Proxy{}, "proxies"},
 	{&database.OAuthProvider{}, "OAuth providers"},
@@ -92,9 +93,29 @@ func (r *Company) GetDeleteBlockers(ctx context.Context, id *uuid.UUID) ([]strin
 			out = append(out, b.label)
 		}
 	}
+	// a user of another role that points at the company is not removed by
+	// the delete and would keep the company row
+	var others int64
+	companyUserRole := r.DB.
+		Model(&database.Role{}).
+		Select("?", col(database.ROLE_TABLE, "id")).
+		Where(clause.Eq{Column: col(database.ROLE_TABLE, "name"), Value: data.RoleCompanyUser})
+	err := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: col(database.USER_TABLE, "company_id"), Value: id}).
+		Where(clause.Expr{SQL: "(? IS NULL OR ? NOT IN (?))", Vars: []any{
+			col(database.USER_TABLE, "role_id"), col(database.USER_TABLE, "role_id"), companyUserRole,
+		}}).
+		Count(&others).Error
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	if others > 0 {
+		out = append(out, "users")
+	}
 	// a proxy domain is only removed with its proxy configuration
 	var proxyDomains int64
-	err := r.DB.WithContext(ctx).
+	err = r.DB.WithContext(ctx).
 		Model(&database.Domain{}).
 		Where(clause.Eq{Column: clause.Column{Name: "company_id"}, Value: id}).
 		Where(clause.Eq{Column: clause.Column{Name: "type"}, Value: "proxy"}).

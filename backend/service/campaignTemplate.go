@@ -132,6 +132,9 @@ func (c *CampaignTemplate) Create(
 	); err != nil {
 		return nil, err
 	}
+	if err := c.refusePortalDomain(ctx, campaignTemplate.DomainID); err != nil {
+		return nil, err
+	}
 	languages := languagesOf(campaignTemplate)
 	if err := c.validateLanguageEmails(ctx, companyID, languages); err != nil {
 		return nil, err
@@ -823,6 +826,9 @@ func (c *CampaignTemplate) UpdateByID(
 		}
 		incoming.Name.Set(v)
 	}
+	if err := c.refusePortalDomain(ctx, campaignTemplate.DomainID); err != nil {
+		return err
+	}
 	if campaignTemplate.DomainID.IsSpecified() {
 		if v, err := campaignTemplate.DomainID.Get(); err == nil {
 			incoming.DomainID.Set(v)
@@ -1251,5 +1257,27 @@ func (c *CampaignTemplate) RemoveProxiesByProxyID(
 		return err
 	}
 	c.AuditLogAuthorized(ae)
+	return nil
+}
+
+// refusePortalDomain refuses a company portal login host as the domain of a
+// template, it never serves lures
+func (c *CampaignTemplate) refusePortalDomain(ctx context.Context, domainID nullable.Nullable[uuid.UUID]) error {
+	id, err := domainID.Get()
+	if err != nil {
+		return nil
+	}
+	domains := &repository.Domain{DB: c.CampaignTemplateRepository.DB}
+	domain, err := domains.GetByID(ctx, &id, &repository.DomainOption{})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// a missing domain is refused by the company reference check
+		return nil
+	}
+	if err != nil {
+		return errs.Wrap(err)
+	}
+	if domain.IsPortal() {
+		return validate.WrapErrorWithField(errors.New("is a company portal domain"), "domainID")
+	}
 	return nil
 }

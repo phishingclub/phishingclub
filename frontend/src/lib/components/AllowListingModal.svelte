@@ -8,9 +8,10 @@
 	import { addToast } from '$lib/store/toast';
 	import Modal from '$lib/components/Modal.svelte';
 	import Button from '$lib/components/Button.svelte';
-	import CopyCell from '$lib/components/table/CopyCell.svelte';
-	import CheckboxField from '$lib/components/CheckboxField.svelte';
+	import AllowListingSections from '$lib/components/AllowListingSections.svelte';
+	import AllowListingSteps from '$lib/components/AllowListingSteps.svelte';
 	import { languageName } from '$lib/utils/languages.js';
+	import { allowListingSections, allowListingCopyText } from '$lib/utils/allowListing.js';
 
 	/** @type {'template'|'campaign'|'program'} */
 	export let kind = 'template';
@@ -19,28 +20,12 @@
 	/** @type {((id: string) => void)|null} */
 	export let onEditTemplate = null;
 
-	const DEFENDER_URL = 'https://security.microsoft.com/advanceddelivery';
-	const DOCS_URL =
-		'https://learn.microsoft.com/en-us/defender-office-365/advanced-delivery-policy-configure?view=o365-worldwide';
-	const STEPS = [
-		'Go to Microsoft Defender Advanced Delivery',
-		'Select the Phishing simulation tab',
-		'Click Add or Edit to configure a third party phishing simulation',
-		'Enter the values above in the Domain, Sending IP and Simulation URLs to allow fields'
-	];
-
 	const loaders = {
 		template: (id, companyID) => api.campaignTemplate.getAllowListing(id, companyID),
 		campaign: (id, companyID) => api.campaign.getAllowListing(id, companyID),
 		program: (id, companyID) => api.program.getAllowListing(id, companyID)
 	};
 	const nouns = { template: 'template', campaign: 'campaign', program: 'program' };
-	// Microsoft limits on one phishing simulation policy
-	const LIMITS = { domains: 20, sendingIPs: 10, simulationURLs: 30, urlLength: 250 };
-	const URL_WHY =
-		'Listed so Microsoft does not open the links itself, which would show up as clicks.';
-	const WHOLE_DOMAIN_RISK =
-		'These entries allow links to every address on these domains, so dedicated simulation domains are best.';
 
 	let visible = false;
 	let isLoading = false;
@@ -160,65 +145,8 @@
 		return notes;
 	};
 
-	const overLimit = (count, limit, what) =>
-		`${count} ${what} is more than the ${limit} Microsoft allows in one policy. Split the templates over more policies.`;
-
-	const buildSections = (d, exact) => {
-		if (!d) return [];
-		const urls = exact ? d.simulationURLs : d.simulationDomainURLs || [];
-		const domainNotes = [];
-		if (d.overLimit?.mailFromDomains) {
-			domainNotes.push(overLimit(d.mailFromDomains.length, LIMITS.domains, 'domains'));
-		}
-		const ipNotes = [];
-		if (d.overLimit?.sendingIPs) {
-			ipNotes.push(overLimit(d.sendingIPs.length, LIMITS.sendingIPs, 'sending IPs'));
-		}
-		if (d.hasIPv6SendingIP) {
-			ipNotes.push('IPv6 addresses can be added only with PowerShell, not in the portal.');
-		}
-		const urlNotes = [];
-		const urlOver = exact ? d.overLimit?.simulationURLs : d.overLimit?.simulationDomainURLs;
-		if (urlOver) {
-			urlNotes.push(
-				overLimit(urls.length, LIMITS.simulationURLs, 'entries') +
-					(exact ? '' : ' Each domain needs two entries.')
-			);
-		}
-		if (d.tooLongURLs?.length) {
-			urlNotes.push(
-				`Left out as longer than ${LIMITS.urlLength} characters, the most Microsoft allows: ${d.tooLongURLs.join(', ')}`
-			);
-		}
-		return [
-			{
-				label: 'Domain (MAIL FROM / 5321.MailFrom)',
-				copyLabel: 'Domain (MAIL FROM / 5321.MailFrom)',
-				values: d.mailFromDomains,
-				empty: 'No envelope sender domain found. See the notes below.',
-				notes: domainNotes
-			},
-			{
-				label: 'Sending IP',
-				copyLabel: 'Sending IP',
-				values: d.sendingIPs,
-				empty: 'No sending IP set. See the notes below.',
-				notes: ipNotes
-			},
-			{
-				label: 'Simulation URLs to allow',
-				copyLabel: `Simulation URLs to allow (${exact ? 'exact entries' : 'whole domain entries'})`,
-				values: urls,
-				empty: 'No domain found. See the notes below.',
-				hints: exact ? [URL_WHY] : [URL_WHY, WHOLE_DOMAIN_RISK],
-				notes: urlNotes,
-				isURLs: true
-			}
-		];
-	};
-
 	$: notes = buildNotes(data);
-	$: sections = buildSections(data, showExact);
+	$: sections = allowListingSections(data, showExact, ' See the notes below.');
 
 	const breakdownRows = (t) => [
 		{ label: 'Domain', value: [t.domain, ...t.proxyDomains].filter(Boolean).join(', ') },
@@ -269,32 +197,8 @@
 
 	const copyAll = async () => {
 		if (!data) return;
-		const lines = ['Microsoft Defender Advanced Delivery, phishing simulation'];
-		if (name) lines.push(name);
-		lines.push('');
-		for (const s of sections) {
-			lines.push(`${s.copyLabel}:`);
-			if (s.values.length) {
-				lines.push(...s.values);
-			} else {
-				lines.push(`Note: ${s.empty}`);
-			}
-			for (const n of [...(s.hints || []), ...s.notes]) lines.push(`Note: ${n}`);
-			lines.push('');
-		}
-		if (notes.length) {
-			lines.push('Notes:');
-			for (const n of notes) lines.push(`- ${n.text}`);
-			lines.push('');
-		}
-		lines.push('Where to add these:');
-		STEPS.forEach((step, i) => {
-			lines.push(`${i + 1}. ${step}${i === 0 ? `: ${DEFENDER_URL}` : ''}`);
-		});
-		lines.push('');
-		lines.push(`Microsoft documentation: ${DOCS_URL}`);
 		try {
-			await navigator.clipboard.writeText(lines.join('\n'));
+			await navigator.clipboard.writeText(allowListingCopyText(name, sections, notes));
 			addToast(
 				`Copied allow listing with ${showExact ? 'exact' : 'whole domain'} simulation URL entries`,
 				'Info'
@@ -333,33 +237,7 @@
 				{/if}
 			</p>
 
-			{#each sections as section}
-				<div>
-					<p class={labelCls}>{section.label}</p>
-					{#if section.isURLs}
-						{#each section.hints as hint}
-							<p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{hint}</p>
-						{/each}
-						<CheckboxField inline plain bind:value={showExact}>Show exact entries</CheckboxField>
-					{/if}
-					{#if section.values.length}
-						<ul class="mt-1">
-							{#each section.values as value}
-								<li><CopyCell text={value} /></li>
-							{/each}
-						</ul>
-					{:else}
-						<Note boxed class="mt-1">{section.empty}</Note>
-					{/if}
-					{#if section.notes.length}
-						<ul class="mt-2 space-y-2">
-							{#each section.notes as note}
-								<li><Note boxed>{note}</Note></li>
-							{/each}
-						</ul>
-					{/if}
-				</div>
-			{/each}
+			<AllowListingSections {sections} bind:showExact />
 
 			{#if notes.length}
 				<div>
@@ -443,27 +321,7 @@
 				</div>
 			{/if}
 
-			<div class="text-sm">
-				<p class={labelCls}>Where to add these</p>
-				<ol class="mt-1 list-decimal ml-6 space-y-1">
-					<li>
-						Go to <a href={DEFENDER_URL} target="_blank" rel="noopener noreferrer" class={linkCls}
-							>Microsoft Defender Advanced Delivery</a
-						>
-					</li>
-					<li>Select the <b>Phishing simulation</b> tab</li>
-					<li>Click <b>Add</b> or <b>Edit</b> to configure a third party phishing simulation</li>
-					<li>
-						Enter the values above in the <b>Domain</b>, <b>Sending IP</b> and
-						<b>Simulation URLs to allow</b> fields
-					</li>
-				</ol>
-				<p class="mt-2">
-					See the <a href={DOCS_URL} target="_blank" rel="noopener noreferrer" class={linkCls}
-						>Microsoft documentation</a
-					> for details.
-				</p>
-			</div>
+			<AllowListingSteps linkClass={linkCls} />
 		{/if}
 	</div>
 	<div

@@ -382,6 +382,51 @@ func (t *Template) CreatePageMockForReport(
 	return t.pageMock(ctx, content.String(), email, reportExampleRecipient(), domainName, urlPath, nil, reportMockRandomRecipient())
 }
 
+// portalPreviewLink is what every recipient link renders as in a portal
+// render, so no lure, recipient id or flow link is ever shown
+const portalPreviewLink = "#"
+
+// portalTemplateData is the template data of a company portal render. It
+// uses reportExampleRecipient and reportMockRandomRecipient, so it never
+// reads a real recipient, and it has no recipient id. {{.URL}}, the page flow
+// URLs, the report URL and the deny URL are "#", the tracker and its URL are
+// empty and there are no API sender values. {{.BaseURL}} is the root of the
+// phishing domain, a host name the campaign details list anyway, so asset
+// images and styles load; it never has a path or a recipient value. email
+// supplies the sender values and may be nil, then an example email stands in
+// for it.
+func (t *Template) portalTemplateData(email *model.Email, domainName string) *map[string]any {
+	if email == nil {
+		email = model.NewEmailExample()
+	}
+	baseURL := ""
+	if domainName != "" {
+		baseURL = "https://" + domainName
+	}
+	data := t.newTemplateDataMap("", baseURL, portalPreviewLink, reportExampleRecipient(), "", "", email, nil)
+	(*data)["RandomRecipient"] = reportMockRandomRecipient()
+	(*data)["DenyURL"] = portalPreviewLink
+	(*data)["ReportURL"] = portalPreviewLink
+	setFlowPageURLs(data, portalPreviewLink, portalPreviewLink, portalPreviewLink)
+	return data
+}
+
+// RenderForPortal renders an email subject, an email body or a page for the
+// company portal with portalTemplateData. The template functions are the
+// plain TemplateFuncs: the device code and remote browser functions are
+// their stubs, so a render starts no session and reads nothing.
+func (t *Template) RenderForPortal(text string, email *model.Email, domainName string) (string, error) {
+	tmpl, err := template.New("portalPreview").Funcs(TemplateFuncs()).Parse(text)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse template: %w", err)
+	}
+	var buf bytes.Buffer
+	if err := tmpl.Execute(&buf, t.portalTemplateData(email, domainName)); err != nil {
+		return "", fmt.Errorf("failed to execute template: %s", utils.RedactCredentialsFromString(err.Error()))
+	}
+	return buf.String(), nil
+}
+
 // CreateMailBody returns a rendered mail body to string
 func (t *Template) CreateMailBody(
 	ctx context.Context,

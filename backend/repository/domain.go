@@ -27,6 +27,9 @@ type DomainOption struct {
 	*vo.QueryArgs
 	WithCompany         bool
 	ExcludeProxyDomains bool
+	// ExcludePortalDomains leaves out company portal login hosts, for the
+	// pickers of everything a portal domain must not serve
+	ExcludePortalDomains bool
 }
 
 // Domain is a Domain repository
@@ -152,9 +155,19 @@ func (r *Domain) GetAllSubset(
 	if options.ExcludeProxyDomains {
 		db = db.Where("proxy_id IS NULL")
 	}
+	if options.ExcludePortalDomains {
+		db = db.Where(clause.Neq{Column: col(database.DOMAIN_TABLE, "type"), Value: model.DomainTypePortal})
+	}
 	db, err := useQuery(db, database.DOMAIN_TABLE, options.QueryArgs, domainAllowedColumns...)
 	if err != nil {
 		return result, errs.Wrap(err)
+	}
+	if options.QueryArgs != nil && options.QueryArgs.OrderBy != "" {
+		// rows with the same sort value keep one order, so pages do not
+		// repeat or skip a domain
+		db = db.
+			Order(clause.OrderByColumn{Column: col(database.DOMAIN_TABLE, "name")}).
+			Order(clause.OrderByColumn{Column: idCol(database.DOMAIN_TABLE)})
 	}
 
 	var dbDomains []database.Domain
@@ -389,4 +402,40 @@ func ToDomainSubset(dbDomain *database.Domain) *model.DomainOverview {
 		CompanyID:         dbDomain.CompanyID,
 		ProxyID:           dbDomain.ProxyID,
 	}
+}
+
+// DomainNameTypeCompany is the name, type and company of a domain
+type DomainNameTypeCompany struct {
+	ID        uuid.UUID
+	Name      string
+	Type      string
+	CompanyID *uuid.UUID
+}
+
+// GetAllNamesWithType gets the id, name, type and company of every domain
+func (r *Domain) GetAllNamesWithType(ctx context.Context) ([]DomainNameTypeCompany, error) {
+	var rows []DomainNameTypeCompany
+	res := r.DB.WithContext(ctx).
+		Model(&database.Domain{}).
+		Select("id", "name", "type", "company_id").
+		Find(&rows)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	return rows, nil
+}
+
+// GetPortalDomains gets the id, name, type and company of every portal
+// domain
+func (r *Domain) GetPortalDomains(ctx context.Context) ([]DomainNameTypeCompany, error) {
+	var rows []DomainNameTypeCompany
+	res := r.DB.WithContext(ctx).
+		Model(&database.Domain{}).
+		Select("id", "name", "type", "company_id").
+		Where(clause.Eq{Column: col(database.DOMAIN_TABLE, "type"), Value: model.DomainTypePortal}).
+		Find(&rows)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	return rows, nil
 }

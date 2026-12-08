@@ -4005,16 +4005,17 @@ func (r *Campaign) DeleteCampaignStatsByID(ctx context.Context, statsID *uuid.UU
 
 // reportRecipientRow is the scan target for GetReportRecipients
 type reportRecipientRow struct {
-	FirstName         string `gorm:"column:first_name"`
-	LastName          string `gorm:"column:last_name"`
-	Email             string `gorm:"column:email"`
-	Department        string `gorm:"column:department"`
-	Position          string `gorm:"column:position"`
-	ClickedLink       bool   `gorm:"column:clicked_link"`
-	SubmittedData     bool   `gorm:"column:submitted_data"`
-	Reported          bool   `gorm:"column:reported"`
-	TrainingStarted   bool   `gorm:"column:training_started"`
-	TrainingCompleted bool   `gorm:"column:training_completed"`
+	FirstName         string     `gorm:"column:first_name"`
+	LastName          string     `gorm:"column:last_name"`
+	Email             string     `gorm:"column:email"`
+	Department        string     `gorm:"column:department"`
+	Position          string     `gorm:"column:position"`
+	ClickedLink       bool       `gorm:"column:clicked_link"`
+	SubmittedData     bool       `gorm:"column:submitted_data"`
+	Reported          bool       `gorm:"column:reported"`
+	TrainingStarted   bool       `gorm:"column:training_started"`
+	TrainingCompleted bool       `gorm:"column:training_completed"`
+	CompanyID         *uuid.UUID `gorm:"column:company_id"`
 }
 
 // GetReportRecipients returns per recipient click/submit/reported results for a campaign.
@@ -4022,6 +4023,26 @@ type reportRecipientRow struct {
 func (r *Campaign) GetReportRecipients(
 	ctx context.Context,
 	campaignID *uuid.UUID,
+) ([]model.ReportRecipient, error) {
+	return r.reportRecipients(ctx, campaignID, nil)
+}
+
+// GetReportRecipientsOfCompany is GetReportRecipients with only the
+// recipients of the company, a recipient of another company or a global one
+// is left out
+func (r *Campaign) GetReportRecipientsOfCompany(
+	ctx context.Context,
+	campaignID *uuid.UUID,
+	companyID uuid.UUID,
+) ([]model.ReportRecipient, error) {
+	return r.reportRecipients(ctx, campaignID, &companyID)
+}
+
+// reportRecipients reads the report rows, of one company when companyID is set
+func (r *Campaign) reportRecipients(
+	ctx context.Context,
+	campaignID *uuid.UUID,
+	companyID *uuid.UUID,
 ) ([]model.ReportRecipient, error) {
 	var rows []reportRecipientRow
 
@@ -4032,6 +4053,7 @@ func (r *Campaign) GetReportRecipients(
 			rec.email,
 			rec.department,
 			rec.position,
+			rec.company_id,
 			CASE WHEN clicked.recipient_id IS NOT NULL THEN 1 ELSE 0 END AS clicked_link,
 			CASE WHEN submitted.recipient_id IS NOT NULL THEN 1 ELSE 0 END AS submitted_data,
 			CASE WHEN reported.recipient_id IS NOT NULL THEN 1 ELSE 0 END AS reported,
@@ -4093,6 +4115,9 @@ func (r *Campaign) GetReportRecipients(
 
 	result := make([]model.ReportRecipient, 0, len(rows))
 	for _, row := range rows {
+		if companyID != nil && (row.CompanyID == nil || *row.CompanyID != *companyID) {
+			continue
+		}
 		result = append(result, model.ReportRecipient{
 			FirstName:         row.FirstName,
 			LastName:          row.LastName,

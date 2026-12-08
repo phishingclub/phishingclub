@@ -40,7 +40,9 @@ type Runner struct {
 	RecipientService      *service.Recipient
 	ScimService           *service.Scim
 	ReportInboxService    *service.ReportInbox
-	Logger                *zap.SugaredLogger
+	// PortalAuthService removes the portal sessions that ran out
+	PortalAuthService *service.PortalAuth
+	Logger            *zap.SugaredLogger
 }
 
 // Run starts the task runner
@@ -269,6 +271,13 @@ func (d *Runner) ProcessSystemTasks(
 	})
 	d.runTask("system - prune scim disabled recipients", func() error {
 		_, err := d.ScimService.PruneExpiredSoftDeleted(ctx, session)
+		return err
+	})
+	d.runTask("system - remove expired portal sessions", func() error {
+		if d.PortalAuthService == nil {
+			return nil
+		}
+		_, err := d.PortalAuthService.CleanupExpired(ctx)
 		return err
 	})
 	d.runTask("system - late schedule campaigns", func() error {

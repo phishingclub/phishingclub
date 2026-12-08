@@ -73,6 +73,7 @@ export const programReportSampleData = {
 	HiddenText: 'Hidden',
 	MinGroup: 5,
 	RepeatOffenderMonths: 12,
+	HasRepeatOffenders: true,
 	Details: [
 		line('Status', 'Active'),
 		line('Anonymous', 'No'),
@@ -178,6 +179,7 @@ export const programReportCategories = {
 		},
 		{ label: 'Program details (loop)', text: linesLoop('Details') },
 		{ label: 'Repeat offender months', text: '{{.RepeatOffenderMonths}}' },
+		{ label: 'Has repeat offenders (if)', text: '{{if .HasRepeatOffenders}}{{end}}' },
 		{ label: 'Has phishing (if)', text: '{{if .HasPhishing}}{{end}}' },
 		{ label: 'Has training (if)', text: '{{if .HasTraining}}{{end}}' },
 		{ label: 'Has sends in period (if)', text: '{{if .HasSends}}{{end}}' }

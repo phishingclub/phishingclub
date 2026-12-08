@@ -118,6 +118,10 @@ func RunSeedDevelopmentData(
 		}
 		logger.Info("Finished creating development data")
 	}
+	// the development portal is added to databases seeded before it existed
+	if err := SeedDevelopmentPortal(repositories); err != nil {
+		return errors.Errorf("seed development portal: %w", err)
+	}
 	return nil
 }
 

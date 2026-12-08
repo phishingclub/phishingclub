@@ -106,8 +106,12 @@ func (u *User) Create(
 		Email:    nullable.NewNullableWithValue(newUser.Email),
 		Name:     nullable.NewNullableWithValue(newUser.Fullname),
 		RoleID:   nullable.NewNullableWithValue(adminRole.ID),
+		Role:     adminRole,
 	}
 	passwdHash, err := u.PasswordHasher.Hash(newUser.Password.String())
+	if isHashBusy(err) {
+		return nil, password.ErrBusy
+	}
 	if err != nil {
 		u.Logger.Errorw("failed to create user - failed to hash password", "error", err)
 		return nil, errs.Wrap(err)
@@ -132,6 +136,22 @@ func (u *User) Create(
 	u.AuditLogAuthorized(ae)
 
 	return id, nil
+}
+
+// getOperatorUser loads a user of the administration server by id. A company
+// admin is gorm.ErrRecordNotFound, so the operator user API never reads,
+// changes or deletes one; company admins have their own service.
+func (u *User) getOperatorUser(ctx context.Context, userID *uuid.UUID, options *repository.UserOption) (*model.User, error) {
+	withRole := *options
+	withRole.WithRole = true
+	user, err := u.UserRepository.GetByID(ctx, userID, &withRole)
+	if err != nil {
+		return nil, err
+	}
+	if !model.IsAdminServerUser(user) {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return user, nil
 }
 
 // CreateFromSSO resolves an existing user for an SSO login.
@@ -164,7 +184,7 @@ func (u *User) CreateFromSSO(
 	existingUser, err := u.UserRepository.GetByEmail(
 		ctx,
 		emailVO,
-		&repository.UserOption{},
+		&repository.UserOption{WithRole: true},
 	)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		u.Logger.Debugw("failed SSO login: DB error", "error", err)
@@ -174,6 +194,14 @@ func (u *User) CreateFromSSO(
 	if existingUser == nil {
 		u.Logger.Infow("rejected SSO login for unprovisioned user", "email", email)
 		ae.Details["reason"] = "notProvisioned"
+		u.AuditLogNotAuthorized(ae)
+		return nil, errs.Wrap(errs.ErrSSOUserNotProvisioned)
+	}
+	// a company admin never logs in to the administration server. The answer
+	// is the same as for an unknown user and its SSO link is left untouched
+	if !model.IsAdminServerUser(existingUser) {
+		u.Logger.Infow("rejected SSO login for a user without an administration role")
+		ae.Details["reason"] = "notAdminRole"
 		u.AuditLogNotAuthorized(ae)
 		return nil, errs.Wrap(errs.ErrSSOUserNotProvisioned)
 	}
@@ -339,7 +367,7 @@ func (u *User) Update(
 		return errs.ErrAuthorizationFailed
 	}
 	// get user to be updated
-	current, err := u.UserRepository.GetByID(ctx, userID, &repository.UserOption{})
+	current, err := u.getOperatorUser(ctx, userID, &repository.UserOption{})
 	if err != nil {
 		u.Logger.Errorw("failed to update user - failed to get user by id", "error", err)
 		return err
@@ -452,7 +480,7 @@ func (s *User) GetByID(
 		s.AuditLogNotAuthorized(ae)
 		return nil, errs.ErrAuthorizationFailed
 	}
-	user, err := s.UserRepository.GetByID(
+	user, err := s.getOperatorUser(
 		ctx,
 		userID,
 		&repository.UserOption{
@@ -461,7 +489,7 @@ func (s *User) GetByID(
 		},
 	)
 	if err != nil {
-		s.Logger.Errorw("failed to get user by id - failed to get user by id", "error", err)
+		s.Logger.Debugw("failed to get user by id - failed to get user by id", "error", err)
 		return nil, errs.Wrap(err)
 	}
 	// no audit on read
@@ -516,6 +544,9 @@ func (u *User) Delete(
 			errors.New("Can not delete own user"),
 		)
 	}
+	if _, err := u.getOperatorUser(ctx, userID, &repository.UserOption{}); err != nil {
+		return errs.Wrap(err)
+	}
 	// delete the user
 	err = u.UserRepository.DeleteByID(
 		ctx,
@@ -567,6 +598,9 @@ func (u *User) SetupTOTP(
 		return nil, errs.ErrAuthenticationFailed
 	}
 	hasValidPassword, err := u.PasswordVerifier.Verify(password.String(), passwordHash)
+	if isHashBusy(err) {
+		return nil, err
+	}
 	if err != nil || !hasValidPassword {
 		return nil, errs.ErrAuthenticationFailed
 	}
@@ -876,6 +910,12 @@ func (u *User) CheckTOTP(
 	return nil
 }
 
+// isHashBusy reports a hash or verify that was not done because every hash
+// slot was taken
+func isHashBusy(err error) bool {
+	return errors.Is(err, password.ErrBusy)
+}
+
 // AuthenticateUsernameWithPassword tests a username and password is correct
 func (u *User) AuthenticateUsernameWithPassword(
 	ctx context.Context,
@@ -920,6 +960,11 @@ func (u *User) AuthenticateUsernameWithPassword(
 	// or if the user is a SSO user
 	if errIsRecordNotFound || len(passwordHash) == 0 {
 		_, err = u.PasswordVerifier.Verify(passwd, password.DummyHash)
+		// busy gives the same answer as for a known user, so a busy server
+		// does not tell which usernames exist
+		if isHashBusy(err) {
+			return nil, password.ErrBusy
+		}
 		if err != nil {
 			u.Logger.Debugw("failed to verify dummy hash", "error", err)
 		}
@@ -933,6 +978,9 @@ func (u *User) AuthenticateUsernameWithPassword(
 	}
 	// veriy the hash in a constant time manner
 	verified, err := u.PasswordVerifier.Verify(passwordEntity.String(), passwordHash)
+	if isHashBusy(err) {
+		return nil, password.ErrBusy
+	}
 	if err != nil {
 		u.Logger.Errorw("failed to verify password hash", "error", err)
 		return nil, errs.Wrap(err)
@@ -958,6 +1006,13 @@ func (u *User) AuthenticateUsernameWithPassword(
 	}
 	if id, err := user.ID.Get(); err == nil {
 		ae.UserID = id.String()
+	}
+	// only administrators log in here. A company admin gets the same answer
+	// as a wrong password, after the same password check
+	if !model.IsAdminServerUser(user) {
+		ae.Details["reason"] = "notAdminRole"
+		u.AuditLogNotAuthorized(ae)
+		return nil, errs.ErrUserWrongPasword
 	}
 	u.AuditLogAuthorized(ae)
 
@@ -994,6 +1049,9 @@ func (u *User) ChangePassword(
 		return err
 	}
 	verified, err := u.PasswordVerifier.Verify(currentPassword.String(), passwordHash)
+	if isHashBusy(err) {
+		return password.ErrBusy
+	}
 	if err != nil {
 		u.Logger.Errorw("failed to change password - failed to verify hash", "error", err)
 		return err
@@ -1004,6 +1062,9 @@ func (u *User) ChangePassword(
 	}
 	// change the password
 	passwordHash, err = u.PasswordHasher.Hash(newPassword.String())
+	if isHashBusy(err) {
+		return password.ErrBusy
+	}
 	if err != nil {
 		u.Logger.Errorw("failed to change password - failed to hash new password", "error", err)
 		return err
@@ -1058,8 +1119,8 @@ func (u *User) ChangeFullname(
 		return nil, errs.ErrAuthorizationFailed
 	}
 	// change full name
-	_, err = u.UserRepository.GetByID(ctx, userID, &repository.UserOption{})
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	_, err = u.getOperatorUser(ctx, userID, &repository.UserOption{})
+	if err != nil {
 		u.Logger.Debugw("failed to change fullname - user not found", "error", err)
 		return nil, errs.Wrap(err)
 	}
@@ -1098,7 +1159,7 @@ func (u *User) ChangeEmailAsAdministrator(
 		u.AuditLogNotAuthorized(ae)
 		return nil, errs.ErrAuthorizationFailed
 	}
-	current, err := u.UserRepository.GetByID(ctx, userID, &repository.UserOption{})
+	current, err := u.getOperatorUser(ctx, userID, &repository.UserOption{})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		u.Logger.Debug("failed to change email - user not found")
 		return nil, errs.Wrap(err)
@@ -1143,7 +1204,7 @@ func (u *User) ChangeUsername(
 		u.AuditLogNotAuthorized(ae)
 		return errs.ErrAuthorizationFailed
 	}
-	current, err := u.UserRepository.GetByID(ctx, userID, &repository.UserOption{})
+	current, err := u.getOperatorUser(ctx, userID, &repository.UserOption{})
 	if err != nil {
 		u.Logger.Debugw("failed to change username - failed to get user by id", "error", err)
 		return err

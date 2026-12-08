@@ -18,6 +18,7 @@ import (
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/password"
 	"github.com/phishingclub/phishingclub/service"
 	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
@@ -183,6 +184,9 @@ func (c *Common) handleErrors(
 	if err != nil {
 		if errors.Is(err, errs.ErrUserMFATooManyAttempts) {
 			c.Response.TooManyRequests(g, "Too many wrong codes, try again in a few minutes")
+			return false
+		}
+		if ok := handleBusyError(g, c.Response, err); !ok {
 			return false
 		}
 		if ok := handleAuthorizationError(g, c.Response, err); !ok {
@@ -397,14 +401,30 @@ func handleOperationalError(
 // handleServerError checks if the error is a server error
 // if it is, a 500 response is sent
 // if it is not, true is returned
+// handleBusyError answers 429 when a password hash or verify was not done
+// because every hash slot was taken
+func handleBusyError(
+	g *gin.Context,
+	responseHandler api.JSONResponseHandler,
+	err error,
+) bool {
+	if errors.Is(err, password.ErrBusy) {
+		responseHandler.TooManyRequests(g, "Busy, try again in a moment")
+		return false
+	}
+	return true
+}
+
 func handleServerError(
 	g *gin.Context,
 	responseHandler api.JSONResponseHandler,
 	err error,
 ) bool {
 	if err != nil {
+		if ok := handleBusyError(g, responseHandler, err); !ok {
+			return false
+		}
 		// error is logged in service
-		_ = err
 		responseHandler.ServerError(g)
 		return false
 	}

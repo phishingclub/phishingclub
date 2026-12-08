@@ -30,3 +30,20 @@ func TestScimRateLimiterCanonicalKey(t *testing.T) {
 		}
 	}
 }
+
+// an IPv6 client is limited on its /64, IPv4 on the address
+func TestSubnetRateLimiterKey(t *testing.T) {
+	for ip, want := range map[string]string{
+		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64",
+		"2001:db8:1:2:ffff::9": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":      "2001:db8:1:3::/64",
+		"203.0.113.7":          "203.0.113.7",
+		"::ffff:203.0.113.7":   "203.0.113.7",
+		"fe80::1%eth0":         "fe80::/64",
+		"not an ip":            "not an ip",
+	} {
+		if got := subnetKey(ip); got != want {
+			t.Errorf("%s: got %s, want %s", ip, got, want)
+		}
+	}
+}

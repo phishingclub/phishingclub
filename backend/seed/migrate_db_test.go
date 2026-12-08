@@ -12,7 +12,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/app"
+	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
+	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/testdb"
 	"go.uber.org/zap"
@@ -962,3 +964,110 @@ var widenColumn = regexp.MustCompile(`ALTER COLUMN "([^"]+)" TYPE text`)
 
 // otherColumnChange matches a statement that changes nullability or a default
 var otherColumnChange = regexp.MustCompile(`(?i)\b(SET|DROP) (NOT NULL|DEFAULT)\b`)
+
+// TestPortalPolicyColumnsMigration checks a start adds the show test
+// campaigns, campaign details and allow listing columns to a policy table
+// without them, nullable, so a stored row keeps inheriting: test campaigns
+// stay hidden, campaign details take the built in Always and allow listing
+// the built in Yes
+func TestPortalPolicyColumnsMigration(t *testing.T) {
+	db, err := testdb.Open(t, filepath.Join(t.TempDir(), "policycolumns.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := initialInstallAndSeed(db, app.NewRepositories(db), zap.NewNop().Sugar(), false); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	now := time.Now().UTC()
+	id := uuid.New()
+	if err := db.Create(&database.CompanyPortalPolicy{ID: &id, CreatedAt: &now, UpdatedAt: &now}).Error; err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	columns := []string{"show_test_campaigns", "campaign_details", "allow_listing"}
+	for _, c := range columns {
+		if err := db.Migrator().DropColumn(&database.CompanyPortalPolicy{}, c); err != nil {
+			t.Fatalf("drop column %s: %v", c, err)
+		}
+	}
+	// postgres connections keep prepared statements of the old columns, so
+	// the start below runs on new ones
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxIdleConns(0)
+	sqlDB.SetMaxIdleConns(2)
+	if err := initialInstallAndSeed(db, app.NewRepositories(db), zap.NewNop().Sugar(), false); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	for _, c := range columns {
+		if !db.Migrator().HasColumn(&database.CompanyPortalPolicy{}, c) {
+			t.Fatalf("the start must add %s", c)
+		}
+	}
+	var row database.CompanyPortalPolicy
+	if err := db.Where("id = ?", id.String()).First(&row).Error; err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if row.ShowTestCampaigns != nil || row.CampaignDetails != nil || row.AllowListing != nil {
+		t.Fatalf("a stored row must not set the new columns, got %v %v %v", row.ShowTestCampaigns, row.CampaignDetails, row.AllowListing)
+	}
+	resolved := model.ResolvePortalPolicy(nil, repository.ToCompanyPortalPolicy(&row))
+	if resolved.ShowTestCampaigns {
+		t.Fatal("test campaigns must stay hidden after the upgrade")
+	}
+	if resolved.CampaignDetails != model.PortalCampaignDetailsAlways {
+		t.Fatalf("campaign details must be the built in Always after the upgrade, got %s", resolved.CampaignDetails)
+	}
+	if !resolved.AllowListing {
+		t.Fatal("allow listing must be the built in Yes after the upgrade")
+	}
+}
+
+// TestPortalRecoveryCodeMigration checks the start migration empties the
+// TOTP recovery code of every company admin, keeps the one of an
+// administrator, and changes nothing on a second run
+func TestPortalRecoveryCodeMigration(t *testing.T) {
+	db, err := testdb.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := initialInstallAndSeed(db, app.NewRepositories(db), zap.NewNop().Sugar(), false); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	now := time.Now().UTC()
+	user := func(name string, role string) uuid.UUID {
+		var r database.Role
+		if err := db.Where("name = ?", role).First(&r).Error; err != nil {
+			t.Fatalf("role %s: %v", role, err)
+		}
+		id := uuid.New()
+		if err := db.Create(&database.User{
+			ID: &id, CreatedAt: &now, UpdatedAt: &now, Name: name, Username: name, Email: name + "@example.test",
+			RoleID: r.ID, TOTPEnabled: true, TOTPSecret: "JBSWY3DPEHPK3PXP", TOTPRecoveryCode: "code-" + name,
+		}).Error; err != nil {
+			t.Fatalf("insert %s: %v", name, err)
+		}
+		return id
+	}
+	portal := user("portaluser", data.RoleCompanyUser)
+	admin := user("adminuser", data.RoleSuperAdministrator)
+	codeOf := func(id uuid.UUID) string {
+		var u database.User
+		if err := db.Where("id = ?", id.String()).First(&u).Error; err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		return u.TOTPRecoveryCode
+	}
+	for _, run := range []string{"first run", "second run"} {
+		if err := migrate(db); err != nil {
+			t.Fatalf("%s: %v", run, err)
+		}
+		if c := codeOf(portal); c != "" {
+			t.Fatalf("%s: a company admin must keep no recovery code, got %q", run, c)
+		}
+		if c := codeOf(admin); c != "code-adminuser" {
+			t.Fatalf("%s: an administrator must keep the recovery code, got %q", run, c)
+		}
+	}
+}

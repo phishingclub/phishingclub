@@ -3,11 +3,15 @@ package service
 import (
 	"context"
 	"errors"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/data"
@@ -16,6 +20,7 @@ import (
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/testdb"
+	"github.com/phishingclub/phishingclub/vo"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -639,5 +644,35 @@ func TestValidateAllowDenySameType(t *testing.T) {
 	untyped := &model.AllowDeny{}
 	if err := model.ValidateAllowDenySameType([]*model.AllowDeny{allow, untyped}); err == nil {
 		t.Fatalf("untyped accepted")
+	}
+}
+
+// TestAssetCreateRefusesPortalDomain checks no asset can be put on a portal
+// domain, by name or by id
+func TestAssetCreateRefusesPortalDomain(t *testing.T) {
+	f := newAssetDeleteFixture(t)
+	now := time.Now()
+	domainID := uuid.New()
+	if err := f.db.Create(&database.Domain{ID: domainID, CreatedAt: &now, UpdatedAt: &now, Name: "portal.test", Type: model.DomainTypePortal}).Error; err != nil {
+		t.Fatal(err)
+	}
+	g, _ := gin.CreateTestContext(httptest.NewRecorder())
+	g.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	for name, asset := range map[string]*model.Asset{
+		"by name": {DomainName: nullable.NewNullableWithValue(*vo.NewString255Must("portal.test"))},
+		"by id": {
+			DomainID: nullable.NewNullableWithValue(domainID),
+			Path:     nullable.NewNullableWithValue(*vo.NewRelativeFilePathMust("x")),
+		},
+	} {
+		asset.File = multipart.FileHeader{Filename: "a.txt"}
+		if _, err := f.svc.Create(g, f.session, []*model.Asset{asset}); !errors.Is(err, errPortalDomainAsset) {
+			t.Errorf("%s: want refused, got %v", name, err)
+		}
+	}
+	var n int64
+	f.db.Model(&database.Asset{}).Count(&n)
+	if n != 0 {
+		t.Fatal("no asset may be stored")
 	}
 }

@@ -47,6 +47,147 @@ type Domain struct {
 	// domain may not use one of these names. It is read on each call so a
 	// changed config is picked up.
 	AdminHosts func() []string
+	// PortalPolicyRepository finds the company that uses a portal domain as
+	// its login host
+	PortalPolicyRepository *repository.CompanyPortalPolicy
+	// PortalHooks is told when a portal domain changes
+	PortalHooks *PortalHooks
+}
+
+// portalUsageLimit is how many users of a domain an error names
+const portalUsageLimit = 10
+
+// portalUsageError refuses making a domain a portal domain while a campaign
+// template, a proxy or SCIM provisioning uses it, and names the users.
+// Campaigns and programs reach a domain only through their templates.
+func (d *Domain) portalUsageError(ctx context.Context, current *model.Domain) error {
+	id, err := current.ID.Get()
+	if err != nil {
+		return errs.Wrap(err)
+	}
+	if d.CampaignTemplateService == nil || d.CampaignTemplateService.CampaignTemplateRepository == nil || d.OptionRepository == nil {
+		return errs.Wrap(errors.New("domain usage can not be checked"))
+	}
+	users := []string{}
+	names, count, err := d.CampaignTemplateService.CampaignTemplateRepository.GetNamesByDomainID(ctx, &id, portalUsageLimit)
+	if err != nil {
+		return errs.Wrap(err)
+	}
+	for _, n := range names {
+		users = append(users, fmt.Sprintf("template %q", n))
+	}
+	if more := count - int64(len(names)); more > 0 {
+		users = append(users, fmt.Sprintf("%d more templates", more))
+	}
+	if proxyID, err := current.ProxyID.Get(); err == nil && proxyID != uuid.Nil {
+		users = append(users, "a proxy")
+	}
+	scimOpt, err := d.OptionRepository.GetByKey(ctx, data.OptionKeyScimDomain)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return errs.Wrap(err)
+	}
+	if err == nil {
+		if name, nameErr := current.Name.Get(); nameErr == nil && scimOpt.Value.String() != "" &&
+			strings.EqualFold(name.String(), scimOpt.Value.String()) {
+			users = append(users, "SCIM provisioning")
+		}
+	}
+	// stored website content would be wiped by the retype, so it must be
+	// removed by the operator first
+	if v, err := current.HostWebsite.Get(); err == nil && v {
+		users = append(users, "a hosted website")
+	}
+	if v, err := current.PageContent.Get(); err == nil && v.String() != "" {
+		users = append(users, "page content")
+	}
+	if v, err := current.PageNotFoundContent.Get(); err == nil && v.String() != "" {
+		users = append(users, "not found page content")
+	}
+	if v, err := current.RedirectURL.Get(); err == nil && v.String() != "" {
+		users = append(users, "a redirect")
+	}
+	if len(users) == 0 {
+		return nil
+	}
+	return validate.WrapErrorWithField(
+		fmt.Errorf("can not be portal while it is used by %s", strings.Join(users, ", ")),
+		"type",
+	)
+}
+
+// portalAssignmentError refuses retyping or deleting a portal domain that a
+// company uses as its portal login host, and names the company, or that is
+// the shared login host. A read error fails closed.
+func (d *Domain) portalAssignmentError(ctx context.Context, domainID *uuid.UUID, field string) error {
+	if d.PortalPolicyRepository == nil {
+		return errs.Wrap(errors.New("portal domain use can not be checked"))
+	}
+	global, err := d.PortalPolicyRepository.GetByCompanyID(ctx, nil)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return errs.Wrap(err)
+	}
+	if err == nil && global.SharedDomainID != nil && *global.SharedDomainID == *domainID {
+		return validate.WrapErrorWithField(
+			errors.New("is the shared portal login host, remove it from the portal settings first"),
+			field,
+		)
+	}
+	policy, err := d.PortalPolicyRepository.GetByDomainID(ctx, domainID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return errs.Wrap(err)
+	}
+	companyName := "a company"
+	if policy.CompanyID != nil && d.CompanyRepository != nil {
+		if c, err := d.CompanyRepository.GetByID(ctx, policy.CompanyID); err == nil {
+			if n, err := c.Name.Get(); err == nil {
+				companyName = fmt.Sprintf("company %q", n.String())
+			}
+		}
+	}
+	return validate.WrapErrorWithField(
+		fmt.Errorf("is the portal login host of %s, remove it from that company portal first", companyName),
+		field,
+	)
+}
+
+// RegistrableDomainCheck returns the registrable domain of a domain name and
+// the other domains, not portal domains, that share it. A portal host on a
+// registrable domain shared with lures or proxies can have its session
+// planted by those, so the admin UI warns about it. No auth, the callers
+// check it.
+func (d *Domain) RegistrableDomainCheck(ctx context.Context, domainID *uuid.UUID) (*model.PortalDomainCheck, error) {
+	domain, err := d.DomainRepository.GetByID(ctx, domainID, &repository.DomainOption{})
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	name := domain.Name.MustGet().String()
+	registrable := model.RegistrableDomain(name)
+	out := &model.PortalDomainCheck{
+		DomainID:          domainID,
+		Domain:            name,
+		RegistrableDomain: registrable,
+		SharedWith:        []string{},
+	}
+	all, err := d.DomainRepository.GetAllNamesWithType(ctx)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	for _, other := range all {
+		if other.ID == *domainID || other.Type == model.DomainTypePortal {
+			continue
+		}
+		if model.RegistrableDomain(other.Name) != registrable {
+			continue
+		}
+		out.SharedCount++
+		if len(out.SharedWith) < portalUsageLimit {
+			out.SharedWith = append(out.SharedWith, other.Name)
+		}
+	}
+	return out, nil
 }
 
 // reservedHosts returns the admin hosts a domain may not use
@@ -160,6 +301,10 @@ func (d *Domain) createDomain(
 		return nil, err
 	}
 	defer unlockCompany()
+	// a portal domain serves no website, redirect or proxy
+	if domain.IsPortal() {
+		domain.ClearPortalFields()
+	}
 	// prevent direct creation of proxy domains unless explicitly allowed
 	if !allowProxyCreation {
 		if domainType, err := domain.Type.Get(); err == nil && domainType.String() == "proxy" {
@@ -247,6 +392,9 @@ func (d *Domain) createDomain(
 	}
 	ae.Details["id"] = createdDomainID.String()
 	d.AuditLogAuthorized(ae)
+	if domain.IsPortal() {
+		d.PortalHooks.Changed(ctx, PortalChange{Kind: PortalChangeDomain, DomainID: createdDomainID})
+	}
 	if domain.ManagedTLS.MustGet() && build.Flags.Production {
 		d.Logger.Debugw("triggering certificate retrieval", "domain", name.String())
 		d.triggerCertificateRetrieval(name.String())
@@ -419,8 +567,54 @@ func (d *Domain) GetAllOverview(
 		d.Logger.Errorw("failed to get domains subset", "error", err)
 		return result, errs.Wrap(err)
 	}
+	if err := d.fillPortalCompanies(ctx, result.Rows); err != nil {
+		d.Logger.Errorw("failed to get portal login host companies", "error", err)
+		return result, errs.Wrap(err)
+	}
 	// no audit on read
 	return result, nil
+}
+
+// fillPortalCompanies names, on each portal domain of the rows, the company
+// that uses it as its login host, read in one query, and marks the shared
+// login host
+func (d *Domain) fillPortalCompanies(ctx context.Context, rows []*model.DomainOverview) error {
+	ids := []*uuid.UUID{}
+	for _, row := range rows {
+		if row.Type == model.DomainTypePortal {
+			id := row.ID
+			ids = append(ids, &id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if d.PortalPolicyRepository == nil {
+		return errors.New("portal domain use can not be checked")
+	}
+	users, err := d.PortalPolicyRepository.GetLoginHostCompanies(ctx, ids)
+	if err != nil {
+		return err
+	}
+	global, err := d.PortalPolicyRepository.GetByCompanyID(ctx, nil)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	var shared *uuid.UUID
+	if err == nil {
+		shared = global.SharedDomainID
+	}
+	for _, row := range rows {
+		if shared != nil && row.ID == *shared && row.Type == model.DomainTypePortal {
+			row.PortalShared = true
+		}
+		if u, ok := users[row.ID]; ok && row.Type == model.DomainTypePortal {
+			companyID := u.CompanyID
+			row.PortalCompanyID = &companyID
+			row.PortalCompanyName = u.CompanyName
+		}
+	}
+	return nil
 }
 
 // GetAllOverviewWithoutProxies gets domains with limited data, excluding proxy domains for asset management
@@ -447,8 +641,9 @@ func (d *Domain) GetAllOverviewWithoutProxies(
 		ctx,
 		companyID,
 		&repository.DomainOption{
-			QueryArgs:           queryArgs,
-			ExcludeProxyDomains: true,
+			QueryArgs:            queryArgs,
+			ExcludeProxyDomains:  true,
+			ExcludePortalDomains: true,
 		},
 	)
 	if err != nil {
@@ -597,8 +792,21 @@ func (d *Domain) updateDomain(
 			if incomingType.String() == "proxy" {
 				return validate.WrapErrorWithField(errors.New("cannot change domain to proxy type - proxy domains can only be created through proxy configuration"), "type")
 			}
+			// a domain in use can not become a portal domain, and a portal
+			// domain a company uses can not become another type
+			if incomingType.String() == model.DomainTypePortal && !current.IsPortal() {
+				if err := d.portalUsageError(ctx, current); err != nil {
+					return err
+				}
+			}
+			if incomingType.String() != model.DomainTypePortal && current.IsPortal() {
+				if err := d.portalAssignmentError(ctx, id, "type"); err != nil {
+					return err
+				}
+			}
 		}
 	}
+	wasPortal := current.IsPortal()
 
 	// set the supplied field on the existing domain
 	if isProxyDomain && !allowProxyUpdate {
@@ -684,6 +892,10 @@ func (d *Domain) updateDomain(
 		ownManagedTLSPemIsSet = len(v) > 0
 	}
 
+	// a portal domain serves no website, redirect or proxy
+	if current.IsPortal() {
+		current.ClearPortalFields()
+	}
 	// validate. The name can not change on update, so only the reserved host
 	// check runs on it, which keeps older names editable.
 	if err := current.ValidateExisting(); err != nil {
@@ -776,6 +988,9 @@ func (d *Domain) updateDomain(
 		return err
 	}
 	d.AuditLogAuthorized(ae)
+	if wasPortal || current.IsPortal() {
+		d.PortalHooks.Changed(ctx, PortalChange{Kind: PortalChangeDomain, DomainID: id})
+	}
 	return nil
 }
 
@@ -825,6 +1040,12 @@ func (d *Domain) deleteDomain(
 	if !allowProxyDeletion {
 		if domainType, err := current.Type.Get(); err == nil && domainType.String() == "proxy" {
 			return validate.WrapErrorWithField(errors.New("proxy domains can only be deleted by deleting the associated proxy configuration"), "domain")
+		}
+	}
+	// a portal domain a company uses as its login host stays
+	if current.IsPortal() {
+		if err := d.portalAssignmentError(ctx, id, "domain"); err != nil {
+			return err
 		}
 	}
 
@@ -900,6 +1121,9 @@ func (d *Domain) deleteDomain(
 		}
 	}
 	d.AuditLogAuthorized(ae)
+	if domain.IsPortal() {
+		d.PortalHooks.Changed(ctx, PortalChange{Kind: PortalChangeDomain, DomainID: id})
+	}
 	return nil
 }
 

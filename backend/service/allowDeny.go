@@ -21,6 +21,9 @@ type AllowDeny struct {
 	CampaignRepository  *repository.Campaign
 	ProgramRepository   *repository.Program
 	AssetRepository     *repository.Asset
+	// PortalPolicyService refuses to delete a list a portal policy uses as a
+	// network filter
+	PortalPolicyService *PortalPolicy
 	// CompanyRepository refuses new data in a company that is being deleted
 	CompanyRepository *repository.Company
 }
@@ -314,6 +317,19 @@ func (s *AllowDeny) DeleteByID(
 				list,
 			))
 		}
+	}
+	// a portal policy keeps filtering with its lists, so a list it uses is
+	// not deleted. The check holds the lock of the policy saves until the
+	// list is gone, so no save links it meanwhile.
+	if s.PortalPolicyService != nil {
+		unlock, inUse, err := s.PortalPolicyService.lockAllowDenyUnused(ctx, id)
+		if err != nil {
+			if inUse {
+				ae.Details["refused"] = "used by portal policies"
+			}
+			return err
+		}
+		defer unlock()
 	}
 	// remove the list from campaigns and closed programs using it. one left
 	// with no list and no evasion page also loses its deny page, the same rule

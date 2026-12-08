@@ -76,6 +76,13 @@ if [ -n "$PC_TEST_SQL_LOG" ]; then
 	SQL_LOG_ARGS="-v $PC_TEST_SQL_LOG:/sqllog -e PC_TEST_SQL_LOG=/sqllog"
 fi
 
+# PC_PERF=1 runs the timed tests that are skipped by default, such as
+# TestPortalReadPerformance
+PERF_ARGS=""
+if [ "$PC_PERF" = "1" ]; then
+	PERF_ARGS="-e PC_PERF=1"
+fi
+
 # the build cache volume is created owned by root, hand it to the user once
 docker volume create "$CACHE_VOLUME" >/dev/null
 docker run --rm -v "$CACHE_VOLUME":/gocache "$GO_IMAGE" chown "$USER_ID:$GROUP_ID" /gocache
@@ -91,6 +98,7 @@ docker run --rm \
 	-e PC_TEST_DB="$PC_TEST_DB" \
 	-e PC_TEST_PG_DSN="$PC_TEST_PG_DSN" \
 	$SQL_LOG_ARGS \
+	$PERF_ARGS \
 	-v "$CACHE_VOLUME":/gocache \
 	-v "$BACKEND_DIR":/src \
 	-w /src \

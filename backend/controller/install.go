@@ -278,6 +278,9 @@ func (in *Install) prepareInstall(g *gin.Context, denied *bool) (*installInput, 
 		return nil, false
 	}
 	hash, err := in.PasswordHasher.Hash(newPassword.String())
+	if ok := handleBusyError(g, in.Response, err); !ok {
+		return nil, false
+	}
 	if err != nil {
 		in.Logger.Errorw("failed to install - could not hash password",
 			"error", err,

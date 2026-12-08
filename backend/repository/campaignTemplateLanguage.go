@@ -683,10 +683,12 @@ func (r *CampaignTemplate) GetLanguageRowsByTemplateIDs(
 }
 
 // GetMailFromByEmailIDs returns the envelope sender (MAIL FROM) of each email
-// that exists, keyed by email id, in one query
+// that exists, keyed by email id, in one query. With a company only global
+// emails and emails of that company are read.
 func (r *CampaignTemplate) GetMailFromByEmailIDs(
 	ctx context.Context,
 	ids []uuid.UUID,
+	companyID *uuid.UUID,
 ) (map[uuid.UUID]string, error) {
 	out := map[uuid.UUID]string{}
 	if len(ids) == 0 {
@@ -701,11 +703,17 @@ func (r *CampaignTemplate) GetMailFromByEmailIDs(
 		MailFrom string
 	}
 	var rows []emailRow
-	if err := r.DB.WithContext(ctx).
+	db := r.DB.WithContext(ctx).
 		Model(&database.Email{}).
 		Select("id", "mail_from").
-		Where(clause.IN{Column: clause.Column{Table: database.EMAIL_TABLE, Name: "id"}, Values: values}).
-		Scan(&rows).Error; err != nil {
+		Where(clause.IN{Column: clause.Column{Table: database.EMAIL_TABLE, Name: "id"}, Values: values})
+	if companyID != nil {
+		db = db.Where(clause.Or(
+			clause.Eq{Column: col(database.EMAIL_TABLE, "company_id"), Value: nil},
+			clause.Eq{Column: col(database.EMAIL_TABLE, "company_id"), Value: companyID.String()},
+		))
+	}
+	if err := db.Scan(&rows).Error; err != nil {
 		return nil, errs.Wrap(err)
 	}
 	for _, row := range rows {

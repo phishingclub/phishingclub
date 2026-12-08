@@ -192,3 +192,50 @@ func TestDomainNameErrorNamesUnsupportedChars(t *testing.T) {
 		}
 	}
 }
+
+// TestPortalDomainValidateAndClear checks the portal type is accepted, its
+// website, redirect and proxy fields are cleared, and the registrable domain
+// follows the public suffix list
+func TestPortalDomainValidateAndClear(t *testing.T) {
+	d := &Domain{
+		Name:                nullable.NewNullableWithValue(*vo.NewString255Must("portal.example.test")),
+		Type:                nullable.NewNullableWithValue(*vo.NewString32Must(DomainTypePortal)),
+		HostWebsite:         nullable.NewNullableWithValue(true),
+		ManagedTLS:          nullable.NewNullableWithValue(true),
+		OwnManagedTLS:       nullable.NewNullableWithValue(false),
+		SelfSignedTLS:       nullable.NewNullableWithValue(false),
+		PageContent:         nullable.NewNullableWithValue(*vo.NewOptionalString1MBMust("<p>x</p>")),
+		PageNotFoundContent: nullable.NewNullableWithValue(*vo.NewOptionalString1MBMust("<p>x</p>")),
+		RedirectURL:         nullable.NewNullableWithValue(*vo.NewOptionalString1024Must("https://example.com")),
+		ProxyTargetDomain:   nullable.NewNullableWithValue(*vo.NewOptionalString255Must("login.example.com")),
+	}
+	if !d.IsPortal() {
+		t.Fatal("want portal")
+	}
+	d.ClearPortalFields()
+	if err := d.Validate(); err != nil {
+		t.Fatalf("portal domain should validate: %v", err)
+	}
+	if v, _ := d.HostWebsite.Get(); v {
+		t.Fatal("host website must be cleared")
+	}
+	if v, _ := d.RedirectURL.Get(); v.String() != "" {
+		t.Fatal("redirect must be cleared")
+	}
+	if v, _ := d.ProxyTargetDomain.Get(); v.String() != "" {
+		t.Fatal("proxy target must be cleared")
+	}
+	d.Type = nullable.NewNullableWithValue(*vo.NewString32Must("portals"))
+	if err := d.Validate(); err == nil {
+		t.Fatal("unknown type must be refused")
+	}
+	for in, want := range map[string]string{
+		"portal.example.co.uk": "example.co.uk",
+		"a.b.example.com":      "example.com",
+		"localhost":            "localhost",
+	} {
+		if got := RegistrableDomain(in); got != want {
+			t.Errorf("RegistrableDomain(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

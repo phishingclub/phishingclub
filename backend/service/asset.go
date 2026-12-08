@@ -63,6 +63,10 @@ type Asset struct {
 	AllowDenyRepository *repository.AllowDeny
 }
 
+// errPortalDomainAsset refuses an asset on a portal domain, which never
+// serves phishing content
+var errPortalDomainAsset = errs.NewCustomError(errors.New("a portal domain can not hold assets"))
+
 // Create creates and stores a new assets
 func (a *Asset) Create(
 	g *gin.Context,
@@ -115,6 +119,9 @@ func (a *Asset) Create(
 				return ids, errs.Wrap(err)
 			}
 			if domain, err := a.DomainRepository.GetByName(g, name, &repository.DomainOption{}); err == nil {
+				if domain.IsPortal() {
+					return ids, errPortalDomainAsset
+				}
 				unlockCompany, err := refuseDeletingCompany(g, a.CompanyRepository, companyIDPtr(domain.CompanyID))
 				if err != nil {
 					return ids, err
@@ -203,6 +210,9 @@ func (a *Asset) Create(
 			if err != nil {
 				a.Logger.Debugw("failed to get domain by asset", "error", err)
 				return ids, errs.Wrap(err)
+			}
+			if domain.IsPortal() {
+				return ids, errPortalDomainAsset
 			}
 			// a company domain can not have a global asset ( asset without company id )
 			domainHasCompanyRelation := domain.CompanyID.IsSpecified() && !domain.CompanyID.IsNull()

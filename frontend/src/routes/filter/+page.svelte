@@ -746,7 +746,8 @@
 			showPrograms
 				? 'It is removed from the campaigns, programs and assets that use it'
 				: 'It is removed from the campaigns and assets that use it',
-			'Assets with no lists left are no longer filtered'
+			'Assets with no lists left are no longer filtered',
+			'A filter a portal policy uses is not deleted'
 		]}
 		name={deleteValues.name}
 		onClick={() => onClickDelete(deleteValues.id)}
@@ -758,7 +759,8 @@
 			showPrograms
 				? 'They are removed from the campaigns, programs and assets that use them'
 				: 'They are removed from the campaigns and assets that use them',
-			'Assets with no lists left are no longer filtered'
+			'Assets with no lists left are no longer filtered',
+			'Filters a portal policy uses are not deleted'
 		]}
 		name={`${$selection.size} filter${$selection.size === 1 ? '' : 's'}`}
 		onClick={onClickBulkDelete}

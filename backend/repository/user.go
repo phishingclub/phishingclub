@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
+	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/utils"
 	"github.com/phishingclub/phishingclub/vo"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -369,7 +372,25 @@ func (r *User) DeleteByID(
 	return nil
 }
 
-// GetAll gets all users
+// whereRoleIn keeps the users whose role has one of the names
+func (r *User) whereRoleIn(db *gorm.DB, names ...string) *gorm.DB {
+	roleIDs := r.DB.
+		Model(&database.Role{}).
+		Select("?", col(database.ROLE_TABLE, "id")).
+		Where(clause.IN{Column: col(database.ROLE_TABLE, "name"), Values: toAnySlice(names)})
+	return db.Where(clause.Expr{SQL: "? IN (?)", Vars: []any{col(database.USER_TABLE, "role_id"), roleIDs}})
+}
+
+func toAnySlice(names []string) []any {
+	out := make([]any, 0, len(names))
+	for _, n := range names {
+		out = append(out, n)
+	}
+	return out
+}
+
+// GetAll gets the users of the administration server. Company admins are
+// never in this list, they have their own methods below.
 func (r *User) GetAll(
 	ctx context.Context,
 	options *UserOption,
@@ -377,7 +398,12 @@ func (r *User) GetAll(
 	result := model.NewEmptyResult[model.User]()
 	dbUsers := []database.User{}
 
-	db, err := useQuery(r.DB, database.USER_TABLE, options.QueryArgs, userAllowedColumns...)
+	db, err := useQuery(
+		r.whereRoleIn(r.DB.WithContext(ctx), data.RoleSuperAdministrator, data.RoleSystem),
+		database.USER_TABLE,
+		options.QueryArgs,
+		userAllowedColumns...,
+	)
 	if err != nil {
 		return result, errs.Wrap(err)
 	}
@@ -517,6 +543,30 @@ func (r *User) ChangePasswordHashByID(
 	result := r.DB.WithContext(ctx).
 		Model(&database.User{}).
 		Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: id.String()}).
+		Updates(row)
+	if result.Error != nil {
+		return false, errs.Wrap(result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// RenewPasswordHashByID sets the password hash of a user who must renew
+// the password and clears the renew flag. It reports false when the user
+// does not need a renew (anymore), so of two renews only one wins.
+func (r *User) RenewPasswordHashByID(
+	ctx context.Context,
+	id *uuid.UUID,
+	passwordHash string,
+) (bool, error) {
+	row := map[string]any{
+		"password_hash":          passwordHash,
+		"require_password_renew": false,
+	}
+	AddUpdatedAt(row)
+	result := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: clause.Column{Name: "id"}, Value: id.String()}).
+		Where(clause.Eq{Column: clause.Column{Name: "require_password_renew"}, Value: true}).
 		Updates(row)
 	if result.Error != nil {
 		return false, errs.Wrap(result.Error)
@@ -813,6 +863,8 @@ func ToUser(row *database.User) (*model.User, error) {
 
 	return &model.User{
 		ID:                   id,
+		CreatedAt:            row.CreatedAt,
+		UpdatedAt:            row.UpdatedAt,
 		Name:                 userFullname,
 		Username:             username,
 		Email:                email,
@@ -823,5 +875,353 @@ func ToUser(row *database.User) (*model.User, error) {
 		Company:              company,
 		SSOID:                ssoID,
 		HasPassword:          len(row.PasswordHash) > 0,
+		FailedLogins:         row.FailedLogins,
+		LockedUntil:          row.LockedUntil,
+		LastLoginAt:          row.LastLoginAt,
+		TOTPEnabled:          row.TOTPEnabled,
 	}, nil
+}
+
+// GetCompanyAdmins gets the company admins of a company, paged
+func (r *User) GetCompanyAdmins(
+	ctx context.Context,
+	companyID *uuid.UUID,
+	queryArgs *vo.QueryArgs,
+) (*model.Result[model.User], error) {
+	result := model.NewEmptyResult[model.User]()
+	if companyID == nil {
+		return result, errs.Wrap(errors.New("company id is nil"))
+	}
+	db := r.whereRoleIn(r.DB.WithContext(ctx), data.RoleCompanyUser)
+	db = db.Where(clause.Eq{Column: col(database.USER_TABLE, "company_id"), Value: companyID.String()})
+	db, err := useQuery(db, database.USER_TABLE, queryArgs, userAllowedColumns...)
+	if err != nil {
+		return result, errs.Wrap(err)
+	}
+	dbUsers := []database.User{}
+	if res := withPeek(db, queryArgs).Find(&dbUsers); res.Error != nil {
+		return result, errs.Wrap(res.Error)
+	}
+	result.HasNextPage = trimPeek(&dbUsers, queryArgs)
+	for i := range dbUsers {
+		usr, err := ToUser(&dbUsers[i])
+		if err != nil {
+			return result, errs.Wrap(err)
+		}
+		result.Rows = append(result.Rows, usr)
+	}
+	return result, nil
+}
+
+// GetCompanyAdminByID gets a company admin of the company. A user of another
+// company or with another role is gorm.ErrRecordNotFound, the same as a
+// missing user.
+func (r *User) GetCompanyAdminByID(
+	ctx context.Context,
+	companyID *uuid.UUID,
+	id *uuid.UUID,
+) (*model.User, error) {
+	if companyID == nil || id == nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+	dbUser := &database.User{}
+	db := r.whereRoleIn(r.DB.WithContext(ctx).Preload("Role"), data.RoleCompanyUser)
+	res := db.
+		Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+		Where(clause.Eq{Column: col(database.USER_TABLE, "company_id"), Value: companyID.String()}).
+		First(dbUser)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	usr, err := ToUser(dbUser)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	return usr, nil
+}
+
+// GetCompanyUsersWithoutCompany returns the usernames of company admins that
+// belong to no company
+func (r *User) GetCompanyUsersWithoutCompany(ctx context.Context) ([]string, error) {
+	var names []string
+	res := r.whereRoleIn(selectColumns(r.DB.WithContext(ctx).Model(&database.User{}), selectCol(database.USER_TABLE, "username")), data.RoleCompanyUser).
+		Where(clause.Eq{Column: col(database.USER_TABLE, "company_id"), Value: nil}).
+		Scan(&names)
+	if res.Error != nil {
+		return nil, errs.Wrap(res.Error)
+	}
+	return names, nil
+}
+
+// ClearCompanyUserRecoveryCodes empties the TOTP recovery code of every
+// company admin. The portal has no recovery code, so a stored one must never
+// be usable. Users of other roles keep theirs.
+func (r *User) ClearCompanyUserRecoveryCodes(ctx context.Context) error {
+	res := r.whereRoleIn(r.DB.WithContext(ctx).Model(&database.User{}), data.RoleCompanyUser).
+		Where(clause.Neq{Column: col(database.USER_TABLE, "totp_recovery_code"), Value: ""}).
+		Update("totp_recovery_code", "")
+	return errs.Wrap(res.Error)
+}
+
+// ResetPasswordByID sets a temporary password that must be renewed at the
+// next login, and clears the lockout
+func (r *User) ResetPasswordByID(
+	ctx context.Context,
+	id *uuid.UUID,
+	passwordHash string,
+) error {
+	row := map[string]any{
+		"password_hash":          passwordHash,
+		"require_password_renew": true,
+		"failed_logins":          0,
+		"failed_logins_since":    nil,
+		"locked_until":           nil,
+	}
+	AddUpdatedAt(row)
+	res := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+		Updates(row)
+	return errs.Wrap(res.Error)
+}
+
+// UnlockByID clears the failed login count and the lockout of a user
+func (r *User) UnlockByID(
+	ctx context.Context,
+	id *uuid.UUID,
+) error {
+	row := map[string]any{
+		"failed_logins":       0,
+		"failed_logins_since": nil,
+		"locked_until":        nil,
+	}
+	AddUpdatedAt(row)
+	res := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+		Updates(row)
+	return errs.Wrap(res.Error)
+}
+
+// DeleteCompanyUserByID removes a company admin: the row is anonymized,
+// detached from its company, so the company can be deleted later, and soft
+// deleted. Running it on a row that is already deleted does the same again.
+func (r *User) DeleteCompanyUserByID(
+	ctx context.Context,
+	id *uuid.UUID,
+) error {
+	newName := fmt.Sprintf("deleted-%s", uuid.New().String())
+	now := time.Now().UTC()
+	res := r.DB.WithContext(ctx).
+		Unscoped().
+		Table(database.USER_TABLE).
+		Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+		Updates(map[string]any{
+			"name":                newName,
+			"username":            newName,
+			"email":               fmt.Sprintf("%s@deleted.deleteduser", newName),
+			"password_hash":       "",
+			"totp_enabled":        false,
+			"totp_secret":         nil,
+			"totp_auth_url":       nil,
+			"totp_recovery_code":  nil,
+			"sso_id":              "",
+			"api_key":             "",
+			"company_id":          nil,
+			"failed_logins":       0,
+			"failed_logins_since": nil,
+			"locked_until":        nil,
+			"deleted_at":          now,
+			"updated_at":          now,
+		})
+	return errs.Wrap(res.Error)
+}
+
+// GetCompanyUserIDsByCompanyID returns the ids of every company admin row of
+// a company, deleted rows included
+func (r *User) GetCompanyUserIDsByCompanyID(
+	ctx context.Context,
+	companyID *uuid.UUID,
+) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	res := r.whereRoleIn(selectColumns(r.DB.WithContext(ctx).Unscoped().Model(&database.User{}), selectCol(database.USER_TABLE, "id")), data.RoleCompanyUser).
+		Where(clause.Eq{Column: col(database.USER_TABLE, "company_id"), Value: companyID.String()}).
+		Scan(&ids)
+	if res.Error != nil {
+		return nil, errs.Wrap(res.Error)
+	}
+	return ids, nil
+}
+
+// PortalLoginUser is what a portal login reads of a user in one query
+type PortalLoginUser struct {
+	User         *model.User
+	PasswordHash string
+	RoleName     string
+	CompanyID    *uuid.UUID
+	LockedUntil  *time.Time
+}
+
+// GetPortalLoginByUsername reads the user with the username for a portal
+// login, gorm.ErrRecordNotFound when there is none
+func (r *User) GetPortalLoginByUsername(ctx context.Context, username string) (*PortalLoginUser, error) {
+	dbUser := &database.User{}
+	res := r.DB.WithContext(ctx).
+		Preload("Role").
+		Where(clause.Eq{Column: col(database.USER_TABLE, "username"), Value: username}).
+		First(dbUser)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	return toPortalLoginUser(dbUser)
+}
+
+// GetPortalLoginByID reads a user by id like GetPortalLoginByUsername
+func (r *User) GetPortalLoginByID(ctx context.Context, id *uuid.UUID) (*PortalLoginUser, error) {
+	if id == nil {
+		return nil, gorm.ErrRecordNotFound
+	}
+	dbUser := &database.User{}
+	res := r.DB.WithContext(ctx).
+		Preload("Role").
+		Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+		First(dbUser)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	return toPortalLoginUser(dbUser)
+}
+
+func toPortalLoginUser(dbUser *database.User) (*PortalLoginUser, error) {
+	usr, err := ToUser(dbUser)
+	if err != nil {
+		return nil, errs.Wrap(err)
+	}
+	out := &PortalLoginUser{
+		User:         usr,
+		PasswordHash: dbUser.PasswordHash,
+		CompanyID:    dbUser.CompanyID,
+		LockedUntil:  dbUser.LockedUntil,
+	}
+	if dbUser.Role != nil {
+		out.RoleName = dbUser.Role.Name
+	}
+	return out, nil
+}
+
+// ReservePortalLoginAttempt counts a portal password attempt before the
+// password is checked, so attempts that run at the same time cannot pass
+// the limit. It counts only while the user is not locked and the count is
+// under limit, and reports whether it counted. The count starts over when
+// its first attempt is older than window. A right password gives the
+// attempt back with ReleasePortalLoginAttempt, a wrong one keeps it and
+// calls LockPortalLoginAtLimit.
+func (r *User) ReservePortalLoginAttempt(
+	ctx context.Context,
+	id *uuid.UUID,
+	now time.Time,
+	window time.Duration,
+	limit int,
+) (bool, error) {
+	if id == nil {
+		return false, errs.Wrap(errors.New("user id is nil"))
+	}
+	byID := clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}
+	locked := col(database.USER_TABLE, "locked_until")
+	notLocked := clause.Or(
+		clause.Eq{Column: locked, Value: nil},
+		clause.Lte{Column: locked, Value: utils.RFC3339UTC(now)},
+	)
+	since := col(database.USER_TABLE, "failed_logins_since")
+	failed := col(database.USER_TABLE, "failed_logins")
+	// a first attempt, or the first after the window ran out
+	res := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(byID).
+		Where(notLocked).
+		Where(clause.Or(
+			clause.Eq{Column: since, Value: nil},
+			clause.Lte{Column: since, Value: utils.RFC3339UTC(now.Add(-window))},
+		)).
+		Updates(map[string]any{
+			"failed_logins":       1,
+			"failed_logins_since": utils.RFC3339UTC(now),
+			"locked_until":        nil,
+		})
+	if res.Error != nil {
+		return false, errs.Wrap(res.Error)
+	}
+	if res.RowsAffected == 1 {
+		return true, nil
+	}
+	res = r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(byID).
+		Where(notLocked).
+		Where(clause.Lt{Column: failed, Value: limit}).
+		UpdateColumn("failed_logins", clause.Expr{SQL: "? + 1", Vars: []any{failed}})
+	if res.Error != nil {
+		return false, errs.Wrap(res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// ReleasePortalLoginAttempt gives back an attempt counted by
+// ReservePortalLoginAttempt
+func (r *User) ReleasePortalLoginAttempt(ctx context.Context, id *uuid.UUID) error {
+	if id == nil {
+		return errs.Wrap(errors.New("user id is nil"))
+	}
+	failed := col(database.USER_TABLE, "failed_logins")
+	res := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+		Where(clause.Gt{Column: failed, Value: 0}).
+		UpdateColumn("failed_logins", clause.Expr{SQL: "? - 1", Vars: []any{failed}})
+	return errs.Wrap(res.Error)
+}
+
+// LockPortalLoginAtLimit locks the user until now plus lockFor when the
+// count has reached limit and clears the count. locked is true for the
+// one call that locked it.
+func (r *User) LockPortalLoginAtLimit(
+	ctx context.Context,
+	id *uuid.UUID,
+	now time.Time,
+	limit int,
+	lockFor time.Duration,
+) (bool, error) {
+	if id == nil {
+		return false, errs.Wrap(errors.New("user id is nil"))
+	}
+	res := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+		Where(clause.Gte{Column: col(database.USER_TABLE, "failed_logins"), Value: limit}).
+		Updates(map[string]any{
+			"failed_logins":       0,
+			"failed_logins_since": nil,
+			"locked_until":        utils.RFC3339UTC(now.Add(lockFor)),
+		})
+	if res.Error != nil {
+		return false, errs.Wrap(res.Error)
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// RecordPortalLogin clears the failed login count of a user and sets the
+// last login time
+func (r *User) RecordPortalLogin(ctx context.Context, id *uuid.UUID, now time.Time) error {
+	if id == nil {
+		return errs.Wrap(errors.New("user id is nil"))
+	}
+	res := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+		UpdateColumns(map[string]any{
+			"failed_logins":       0,
+			"failed_logins_since": nil,
+			"last_login_at":       utils.RFC3339UTC(now),
+		})
+	return errs.Wrap(res.Error)
 }

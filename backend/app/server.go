@@ -67,6 +67,55 @@ type Server struct {
 	remoteBrowserWSPath   string
 	reportPath            string
 	ipTrust               utils.IPTrust
+	// portalDispatch sends portal login hosts to the portal engine before
+	// the phishing engine sees them, nil serves no portal
+	portalDispatch *PortalDispatch
+}
+
+// SetPortalDispatch puts the portal host dispatch in front of the phishing
+// engine of both servers, with the portal network filters checked on the
+// visitor portalFilterVisitor reads. Call it before StartHTTP and StartHTTPS.
+func (s *Server) SetPortalDispatch(d *PortalDispatch) {
+	if s.services != nil && s.services.PortalAuth != nil {
+		d.SetNetworkCheck(s.portalFilterVisitor, s.services.PortalAuth)
+	}
+	s.portalDispatch = d
+}
+
+// portalFilterVisitor collects what the portal network filters match a
+// request on: the client IP by utils.StrictClientIP, which the portal
+// session binding also uses, its country and ASNs, the JA4 fingerprint of
+// the connection and the headers, without the internal fingerprint header
+func (s *Server) portalFilterVisitor(r *http.Request) model.FilterVisitor {
+	ip := utils.StrictClientIP(r, s.ipTrust)
+	store := ipdata.Get()
+	countryCode, _ := store.LookupCountry(ip)
+	ja4 := ""
+	if s.ja4Middleware != nil {
+		if entry, ok := s.ja4Middleware.ConnectionFingerprints.Load(r.RemoteAddr); ok {
+			if fp, ok := entry.(*middleware.FingerprintEntry); ok {
+				ja4 = fp.Fingerprint
+			}
+		}
+	}
+	headers := r.Header.Clone()
+	headers.Del(middleware.HeaderJA4)
+	return model.FilterVisitor{
+		IP:      ip,
+		JA4:     ja4,
+		Country: countryCode,
+		ASNs:    store.LookupASNs(ip),
+		Headers: headers,
+	}
+}
+
+// handlerFor is the handler of a phishing server: the engine behind the
+// portal host dispatch when there is one
+func (s *Server) handlerFor(r *gin.Engine, isHTTPS bool) http.Handler {
+	if s.portalDispatch == nil {
+		return r
+	}
+	return s.portalDispatch.Handler(r, isHTTPS)
 }
 
 // NewServer returns a new server
@@ -171,15 +220,7 @@ func (s *Server) defaultServer(handler http.Handler, skipFirstTLS bool) *http.Se
 // names are stored lowercase and hostnames are case insensitive, so a client
 // that keeps the case of a link (mIcrosoft.com) still matches its domain.
 func (s *Server) getHostOnly(host string) (string, error) {
-	host = strings.ToLower(host)
-	if strings.Contains(host, ":") {
-		hostOnly, _, err := net.SplitHostPort(host)
-		if err != nil {
-			return "", errs.Wrap(err)
-		}
-		return hostOnly, nil
-	}
-	return host, nil
+	return hostOnly(host)
 }
 
 // testConnection tests the connection to the server
@@ -625,6 +666,14 @@ func (s *Server) Handler(c *gin.Context) {
 
 	if res.RowsAffected == 0 {
 		s.logger.Debug("domain not found")
+		c.Status(http.StatusNotFound)
+		c.Abort()
+		return
+	}
+
+	// a company portal login host serves nothing on the phishing engine, it
+	// answers as an unknown host
+	if domain.Type == model.DomainTypePortal {
 		c.Status(http.StatusNotFound)
 		c.Abort()
 		return
@@ -2754,7 +2803,7 @@ func (s *Server) StartHTTP(
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to listen on %s due to: %s", addr, err)
 	}
-	s.HTTPServer = s.defaultServer(r, false)
+	s.HTTPServer = s.defaultServer(s.handlerFor(r, false), false)
 
 	go func() {
 		s.logger.Debugw("starting phishing HTTP server",
@@ -2855,7 +2904,7 @@ func (s *Server) StartHTTPS(
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to listen on %s due to: %s", ln.Addr().String(), err)
 	}
-	s.HTTPSServer = s.defaultServer(r, true)
+	s.HTTPSServer = s.defaultServer(s.handlerFor(r, true), true)
 
 	// register ja4 connection state callback for cleanup
 	if s.ja4Middleware != nil {

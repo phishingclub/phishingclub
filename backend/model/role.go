@@ -56,6 +56,28 @@ func (r *Role) IsSuperAdministrator() bool {
 	return r.Name == data.RoleSuperAdministrator
 }
 
+// IsCompanyUser checks if the role is the company admin role, the role of
+// administrators at a customer who only use the company portal
+func (r *Role) IsCompanyUser() bool {
+	return r != nil && r.Name == data.RoleCompanyUser
+}
+
+// IsAdminServerRole reports whether a user with this role may use the
+// administration server. Only the super administrator and the system role
+// may; a nil role may not.
+func IsAdminServerRole(r *Role) bool {
+	if r == nil {
+		return false
+	}
+	return r.Name == data.RoleSuperAdministrator || r.Name == data.RoleSystem
+}
+
+// IsAdminServerUser reports whether the user, with its role loaded, may use
+// the administration server
+func IsAdminServerUser(u *User) bool {
+	return u != nil && IsAdminServerRole(u.Role)
+}
+
 func validateRoleName(name string) error {
 	// ensure only valid role names are used
 	switch name {

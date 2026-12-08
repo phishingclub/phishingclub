@@ -4,6 +4,7 @@ import (
 	"net"
 
 	"github.com/gin-gonic/gin"
+	"github.com/phishingclub/phishingclub/service"
 	"github.com/phishingclub/phishingclub/utils"
 )
 
@@ -23,6 +24,31 @@ func UseClientIP(router *gin.Engine, trust utils.IPTrust) error {
 	router.TrustedPlatform = ""
 	router.Use(func(c *gin.Context) {
 		ip := utils.ExtractClientIP(c.Request, trust)
+		_, port, err := net.SplitHostPort(c.Request.RemoteAddr)
+		if err != nil {
+			port = "0"
+		}
+		c.Request.RemoteAddr = net.JoinHostPort(ip, port)
+		c.Next()
+	})
+	return nil
+}
+
+// UsePortalClientIP makes ClientIP of the portal router return the IP the
+// host dispatch matched the network filters on, so the filters, the session
+// binding, the rate limits and the logs all use one address. A request
+// without it gets utils.StrictClientIP, the rule the dispatch reads it by.
+// The router itself reads no header.
+func UsePortalClientIP(router *gin.Engine, trust utils.IPTrust) error {
+	if err := router.SetTrustedProxies(nil); err != nil {
+		return err
+	}
+	router.TrustedPlatform = ""
+	router.Use(func(c *gin.Context) {
+		ip, ok := service.PortalVisitorIP(c.Request.Context())
+		if !ok || ip == "" {
+			ip = utils.StrictClientIP(c.Request, trust)
+		}
 		_, port, err := net.SplitHostPort(c.Request.RemoteAddr)
 		if err != nil {
 			port = "0"

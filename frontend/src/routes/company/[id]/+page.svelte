@@ -2,8 +2,8 @@
 	import { displayMode, showsSimulation } from '$lib/store/displayMode';
 	import { page } from '$app/stores';
 	import Note from '$lib/components/Note.svelte';
-	import { goto } from '$app/navigation';
-	import { onMount, onDestroy } from 'svelte';
+	import { goto, afterNavigate, replaceState } from '$app/navigation';
+	import { onDestroy } from 'svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { addToast } from '$lib/store/toast';
 	import { showIsLoading, hideIsLoading } from '$lib/store/loading.js';
@@ -34,6 +34,9 @@
 	import ReportInboxStatus from '$lib/components/company/ReportInboxStatus.svelte';
 	import CompanyReportDeliveryLog from '$lib/components/company/CompanyReportDeliveryLog.svelte';
 	import CompanyCustomStats from '$lib/components/company/CompanyCustomStats.svelte';
+	import CompanyPortalTab from '$lib/components/company/CompanyPortalTab.svelte';
+	import PortalAdmins from '$lib/components/company/PortalAdmins.svelte';
+	import PortalBranding from '$lib/components/company/PortalBranding.svelte';
 
 	$: companyId = $page.params.id;
 
@@ -103,26 +106,68 @@
 		{ id: 'integrations', label: 'Integrations' },
 		{ id: 'reporting', label: 'Reporting' },
 		{ id: 'reports', label: 'Reports' },
+		{ id: 'portal', label: 'Portal' },
+		{ id: 'portal-users', label: 'Portal Users' },
+		{ id: 'portal-branding', label: 'Portal Branding' },
 		{ id: 'data', label: 'Data' },
 		{ id: 'danger', label: 'Danger Zone' }
 	];
 	let active = 'general';
 
-	onMount(async () => {
-		const hash = window.location.hash.replace('#', '');
-		if (tabs.some((t) => t.id === hash)) {
-			active = hash;
+	// the page is kept when going from one company straight to another (back,
+	// forward, a link), so everything is read again for the new id. Nothing of
+	// the last company is shown meanwhile: loaded hides the tabs until then
+	let openedID = null;
+	const openCompany = async (id) => {
+		if (openedID && loaded) {
+			// drop an unsaved banner colour preview of the company left
+			companyColorOverride.set({ companyID: openedID, color: savedColor });
 		}
+		openedID = id;
+		loaded = false;
+		company = null;
+		generalError = '';
+		autoPruneEnabled = false;
+		scimStatus = 'none';
+		reportInbox = null;
+		reportDelivery = null;
+		reportDeliveryOnClose = false;
+		const hash = window.location.hash.replace('#', '');
+		active = tabs.some((t) => t.id === hash) ? hash : 'general';
 		await load();
+		if (id !== companyId) return;
 		loaded = true;
-	});
+	};
+	$: if (companyId && companyId !== openedID) openCompany(companyId);
+
+	// a table of a tab writes its paging into the URL and drops the hash, so
+	// the hash is put back and a reload opens the same tab
+	$: if (loaded && $page.url && !window.location.hash && active !== 'general') {
+		setHash(active);
+	}
+
+	// writes the tab into the hash of the current history entry through the
+	// router, keeping the page state
+	const setHash = (id) => {
+		const url = new URL(window.location.href);
+		url.hash = id;
+		replaceState(url, $page.state);
+	};
+
+	// a link or back and forward to this company with a tab in the hash opens
+	// that tab. A hash that names no tab, or none, keeps the tab shown
+	const openHashTab = () => {
+		const hash = window.location.hash.replace('#', '');
+		if (tabs.some((t) => t.id === hash)) active = hash;
+	};
+	afterNavigate(openHashTab);
 
 	const selectTab = (id) => {
 		active = id;
 		// replace the current history entry instead of pushing a new one, so
 		// switching tabs does not stack up history and the back button leaves
 		// the page rather than walking back through each visited tab
-		history.replaceState(history.state, '', `#${id}`);
+		setHash(id);
 	};
 
 	const load = async () => {
@@ -144,7 +189,9 @@
 	let pageGone = false;
 	let pollFailing = false;
 	const pollDeleting = async () => {
-		const res = await api.company.getByID(companyId);
+		const id = companyId;
+		const res = await api.company.getByID(id);
+		if (id !== companyId) return;
 		if (res.success) {
 			company = { ...company, deletingAt: res.data.deletingAt, deleteFailure: res.data.deleteFailure };
 			pollFailing = false;
@@ -190,7 +237,9 @@
 
 	const loadCompany = async () => {
 		try {
-			const res = await api.company.getByID(companyId);
+			const id = companyId;
+			const res = await api.company.getByID(id);
+			if (id !== companyId) return;
 			if (!res.success) {
 				throw res.error;
 			}
@@ -207,7 +256,9 @@
 
 	const loadAutoPrune = async () => {
 		try {
-			const res = await api.company.getAutoPrune(companyId);
+			const id = companyId;
+			const res = await api.company.getAutoPrune(id);
+			if (id !== companyId) return;
 			autoPruneEnabled = res.success && res.data?.enabled === true;
 		} catch (_) {
 			autoPruneEnabled = false;
@@ -216,7 +267,9 @@
 
 	const loadReportInbox = async () => {
 		try {
-			const res = await api.company.reportInbox.getByCompanyID(companyId);
+			const id = companyId;
+			const res = await api.company.reportInbox.getByCompanyID(id);
+			if (id !== companyId) return;
 			if (res && res.success && res.data) {
 				reportInbox = res.data;
 			} else if (res && res.statusCode === 404) {
@@ -229,7 +282,9 @@
 
 	const loadReportDelivery = async () => {
 		try {
-			const res = await api.company.reportConfig.getByCompanyID(companyId);
+			const id = companyId;
+			const res = await api.company.reportConfig.getByCompanyID(id);
+			if (id !== companyId) return;
 			if (res && res.success && res.data) {
 				reportDelivery = res.data.enabled ? 'enabled' : 'disabled';
 				reportDeliveryOnClose = !!res.data.sendOnFinish;
@@ -253,7 +308,9 @@
 
 	const loadScimStatus = async () => {
 		try {
-			const res = await api.company.scim.getByCompanyID(companyId);
+			const id = companyId;
+			const res = await api.company.scim.getByCompanyID(id);
+			if (id !== companyId) return;
 			if (res.success && res.data) {
 				scimStatus = res.data.enabled ? 'enabled' : 'disabled';
 			} else {
@@ -337,6 +394,7 @@
 	$: showPrograms = showsSimulation($displayMode);
 </script>
 
+<svelte:window on:hashchange={openHashTab} />
 <HeadTitle title={company ? company.name : 'Company'} />
 <main>
 	{#if !loaded}
@@ -571,6 +629,14 @@
 						<CompanyReportDeliveryLog {companyId} />
 					</div>
 				{/if}
+			{:else if active === 'portal'}
+				{#if company}
+					<CompanyPortalTab {company} />
+				{/if}
+			{:else if active === 'portal-users'}
+				<PortalAdmins {companyId} />
+			{:else if active === 'portal-branding'}
+				<PortalBranding {companyId} />
 			{:else if active === 'data'}
 				<div class="flex flex-wrap gap-6">
 					<SettingsCard

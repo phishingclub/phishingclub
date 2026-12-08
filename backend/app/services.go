@@ -6,6 +6,8 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"github.com/phishingclub/phishingclub/ipdata"
+	"github.com/phishingclub/phishingclub/password"
+	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/script"
 	"github.com/phishingclub/phishingclub/service"
 	"github.com/phishingclub/phishingclub/utils"
@@ -54,12 +56,22 @@ type Services struct {
 	CompanyScimConfig   *service.CompanyScimConfig
 	CompanyReportConfig *service.CompanyReportConfig
 	CampaignDefaults    *service.CampaignDefaults
-	ReportInbox         *service.ReportInbox
-	Scim                *service.Scim
-	RemoteBrowser       *service.RemoteBrowser
-	ReportTemplate      *service.ReportTemplate
-	Branding            *service.Branding
-	Script              *service.Script
+	// PortalHooks connects the admin services to the company portal
+	PortalHooks  *service.PortalHooks
+	PortalPolicy *service.PortalPolicy
+	CompanyAdmin *service.CompanyAdmin
+	// PortalAuth is the portal login and the store of portal sessions
+	PortalAuth *service.PortalAuth
+	// PortalSSO is the per company SSO of the portal
+	PortalSSO *service.PortalSSO
+	// Portal is the read API of the portal
+	Portal         *service.Portal
+	ReportInbox    *service.ReportInbox
+	Scim           *service.Scim
+	RemoteBrowser  *service.RemoteBrowser
+	ReportTemplate *service.ReportTemplate
+	Branding       *service.Branding
+	Script         *service.Script
 	// ScriptDispatcher is the worker pool for event triggered scripts, exposed so
 	// graceful shutdown can drain in flight jobs. Nil when the feature is disabled.
 	ScriptDispatcher *script.Dispatcher
@@ -158,6 +170,7 @@ func NewServices(
 		RoleRepository:    repositories.Role,
 		CompanyRepository: repositories.Company,
 		PasswordHasher:    utilities.PasswordHasher,
+		PasswordVerifier:  password.NewArgon2Verifier(),
 		TOTPReplayCache:   service.NewTOTPReplayCache(),
 		SessionRepository: repositories.Session,
 	}
@@ -240,7 +253,10 @@ func NewServices(
 		ProgramRepository:       repositories.Program,
 		CompanyRepository:       repositories.Company,
 	}
+	portalHooks := service.NewPortalHooks()
 	domain := &service.Domain{
+		PortalPolicyRepository:    repositories.PortalPolicy,
+		PortalHooks:               portalHooks,
 		Common:                    common,
 		OwnManagedCertificatePath: ownManagedCertificatePath,
 		CertMagicConfig:           certMagicConfig,
@@ -391,6 +407,11 @@ func NewServices(
 		ReportInboxRepository:         repositories.ReportInbox,
 		CompanyReportConfigRepository: repositories.CompanyReportConfig,
 		CampaignDefaultsRepository:    repositories.CampaignDefaults,
+		PortalPolicyRepository:        repositories.PortalPolicy,
+		PortalSessionRepository:       repositories.PortalSession,
+		PortalSSORepository:           repositories.PortalSSO,
+		UserRepository:                repositories.User,
+		PortalHooks:                   portalHooks,
 		ReportSendLogRepository:       repositories.ReportSendLog,
 		CompanyScimConfigRepository:   repositories.CompanyScimConfig,
 		AttachmentService:             attachment,
@@ -509,6 +530,52 @@ func NewServices(
 		CompanyRepository:          repositories.Company,
 	}
 
+	portalPolicy := &service.PortalPolicy{
+		Common:                 common,
+		PortalPolicyRepository: repositories.PortalPolicy,
+		CompanyRepository:      repositories.Company,
+		DomainRepository:       repositories.Domain,
+		DomainService:          domain,
+		SSORepository:          repositories.PortalSSO,
+		PortalHooks:            portalHooks,
+		AllowDenyRepository:    repositories.AllowDeny,
+	}
+	allowDeny.PortalPolicyService = portalPolicy
+	companyAdmin := &service.CompanyAdmin{
+		Common:            common,
+		UserRepository:    repositories.User,
+		RoleRepository:    repositories.Role,
+		CompanyRepository: repositories.Company,
+		PasswordHasher:    utilities.PasswordHasher,
+		PortalHooks:       portalHooks,
+	}
+	portalAuth := &service.PortalAuth{
+		Common:                 common,
+		SessionRepository:      repositories.PortalSession,
+		UserRepository:         repositories.User,
+		CompanyRepository:      repositories.Company,
+		DomainRepository:       repositories.Domain,
+		PortalPolicyRepository: repositories.PortalPolicy,
+		PolicyService:          portalPolicy,
+		UserService:            userService,
+		PasswordVerifier:       password.NewArgon2VerifierWithPool(password.PortalPool),
+		PasswordHasher:         utilities.PasswordHasher.WithPool(password.PortalPool),
+		SSORepository:          repositories.PortalSSO,
+		ProgramService:         program,
+	}
+	portalHooks.SetSessionStore(portalAuth)
+	portalSSO := &service.PortalSSO{
+		Common:            common,
+		SSORepository:     repositories.PortalSSO,
+		UserRepository:    repositories.User,
+		CompanyRepository: repositories.Company,
+		DomainRepository:  repositories.Domain,
+		SessionRepository: repositories.PortalSession,
+		PolicyService:     portalPolicy,
+		Auth:              portalAuth,
+	}
+	portalHooks.OnChange(portalSSO.OnPortalChange)
+
 	reportInbox := &service.ReportInbox{
 		Common:                      common,
 		ReportInboxRepository:       repositories.ReportInbox,
@@ -520,11 +587,14 @@ func NewServices(
 	companyService.CancelReportInboxPoll = reportInbox.CancelPoll
 
 	brandingService := &service.Branding{
-		Common:           common,
-		RootFolder:       brandingPath,
-		OptionRepository: repositories.Option,
-		FileService:      file,
+		Common:                   common,
+		RootFolder:               brandingPath,
+		OptionRepository:         repositories.Option,
+		FileService:              file,
+		PortalBrandingRepository: repositories.PortalBranding,
+		CompanyRepository:        repositories.Company,
 	}
+	companyService.BrandingService = brandingService
 
 	return &Services{
 		ContentRegistry:     contentRegistry,
@@ -532,6 +602,26 @@ func NewServices(
 		CompanyScimConfig:   companyScimConfig,
 		CompanyReportConfig: companyReportConfig,
 		CampaignDefaults:    campaignDefaults,
+		PortalHooks:         portalHooks,
+		PortalPolicy:        portalPolicy,
+		CompanyAdmin:        companyAdmin,
+		PortalAuth:          portalAuth,
+		PortalSSO:           portalSSO,
+		Portal: &service.Portal{
+			Common:                     common,
+			PortalRepository:           &repository.Portal{DB: db},
+			CampaignRepository:         repositories.Campaign,
+			RecipientGroupRepository:   repositories.RecipientGroup,
+			CampaignService:            campaign,
+			ProgramService:             program,
+			CampaignTemplateRepository: repositories.CampaignTemplate,
+			EmailRepository:            repositories.Email,
+			DomainRepository:           repositories.Domain,
+			TemplateService:            templateService,
+			PageRepository:             repositories.Page,
+			MailService:                email,
+			AllowListingService:        allowListing,
+		},
 		ReportInbox:         reportInbox,
 		Scim:                scim,
 		Asset:               asset,

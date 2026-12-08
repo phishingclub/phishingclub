@@ -37,6 +37,10 @@ type Repositories struct {
 	CompanyScimConfig   *repository.CompanyScimConfig
 	CompanyReportConfig *repository.CompanyReportConfig
 	CampaignDefaults    *repository.CampaignDefaults
+	PortalPolicy        *repository.CompanyPortalPolicy
+	PortalSession       *repository.PortalSession
+	PortalSSO           *repository.CompanyPortalSSO
+	PortalBranding      *repository.PortalBranding
 	ReportInbox         *repository.ReportInbox
 	ReportSendLog       *repository.ReportSendLog
 	RemoteBrowser       *repository.RemoteBrowser
@@ -80,6 +84,10 @@ func NewRepositories(
 		CompanyScimConfig:   &repository.CompanyScimConfig{DB: db},
 		CompanyReportConfig: &repository.CompanyReportConfig{DB: db},
 		CampaignDefaults:    &repository.CampaignDefaults{DB: db},
+		PortalPolicy:        &repository.CompanyPortalPolicy{DB: db},
+		PortalSession:       &repository.PortalSession{DB: db},
+		PortalSSO:           &repository.CompanyPortalSSO{DB: db},
+		PortalBranding:      &repository.PortalBranding{DB: db},
 		ReportInbox:         &repository.ReportInbox{DB: db},
 		ReportSendLog:       &repository.ReportSendLog{DB: db},
 		RemoteBrowser:       &repository.RemoteBrowser{DB: db},

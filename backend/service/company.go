@@ -49,6 +49,20 @@ type Company struct {
 	// CancelReportInboxPoll stops a running poll of a reporting inbox that is
 	// deleted with its company
 	CancelReportInboxPoll func(uuid.UUID)
+	// PortalPolicyRepository removes the portal policy of a deleted company
+	PortalPolicyRepository *repository.CompanyPortalPolicy
+	// PortalSessionRepository removes the portal sessions of a deleted
+	// company
+	PortalSessionRepository *repository.PortalSession
+	// PortalSSORepository removes the portal SSO config of a deleted company
+	PortalSSORepository *repository.CompanyPortalSSO
+	// BrandingService removes the portal branding of a deleted company
+	BrandingService *Branding
+	// UserRepository removes the company admins of a deleted company
+	UserRepository *repository.User
+	// PortalHooks ends the portal sessions of a company marked as being
+	// deleted and tells the portal it is gone
+	PortalHooks *PortalHooks
 	// deletes finishes the deletes of the companies marked as being deleted
 	deletes deletePass
 }
@@ -150,7 +164,49 @@ func (s *Company) GetAll(
 	for _, c := range result.Rows {
 		s.applyDeleteFailure(c)
 	}
+	if err := s.fillPortalStates(ctx, result.Rows); err != nil {
+		s.Logger.Errorw("failed to get company portal states", "error", err)
+		return nil, errs.Wrap(err)
+	}
 	return result, nil
+}
+
+// fillPortalStates sets the resolved portal state of each company, from its
+// policy row and the global row read in one query
+func (s *Company) fillPortalStates(ctx context.Context, companies []*model.Company) error {
+	if len(companies) == 0 {
+		return nil
+	}
+	if s.PortalPolicyRepository == nil {
+		return errors.New("portal policy can not be read")
+	}
+	ids := make([]*uuid.UUID, 0, len(companies))
+	for _, c := range companies {
+		if id, err := c.ID.Get(); err == nil {
+			ids = append(ids, &id)
+		}
+	}
+	rows, err := s.PortalPolicyRepository.GetByCompanyIDsWithGlobal(ctx, ids)
+	if err != nil {
+		return err
+	}
+	var global *model.CompanyPortalPolicy
+	byCompany := map[uuid.UUID]*model.CompanyPortalPolicy{}
+	for _, row := range rows {
+		if row.CompanyID == nil {
+			global = row
+			continue
+		}
+		byCompany[*row.CompanyID] = row
+	}
+	for _, c := range companies {
+		id, err := c.ID.Get()
+		if err != nil {
+			continue
+		}
+		c.PortalState = model.ResolvePortalPolicy(byCompany[id], global).PortalState()
+	}
+	return nil
 }
 
 // applyDeleteFailure fills why the last delete of a company stopped
@@ -334,6 +390,11 @@ func (s *Company) DeleteByID(
 		return 0, errs.Wrap(err)
 	}
 	unlock()
+	// the portal of a company being deleted stops at once
+	if _, err := s.PortalHooks.ExpireCompanySessions(ctx, companyID); err != nil {
+		s.Logger.Errorw("failed to end the portal sessions of a deleted company", "error", err)
+	}
+	s.PortalHooks.Changed(ctx, PortalChange{Kind: PortalChangeCompany, CompanyID: companyID})
 	s.deletes.clearFailure(*companyID)
 	s.deletes.request(*companyID, requesterID(session))
 	ae.Details["reason"] = "delete started"
@@ -500,6 +561,46 @@ func (s *Company) deleteCompanyNow(
 		if err := s.CampaignDefaultsRepository.DeleteByCompanyID(g, companyID); err != nil {
 			s.Logger.Errorw("failed to delete campaign defaults related to company", "error", err)
 			return errs.Wrap(err)
+		}
+	}
+	// the portal policy goes before the domains, its login host is one of
+	// them or a global domain
+	if s.PortalPolicyRepository != nil && companyID != nil {
+		if err := s.PortalPolicyRepository.DeleteByCompanyID(g, companyID); err != nil {
+			s.Logger.Errorw("failed to delete the portal policy of the company", "error", err)
+			return errs.Wrap(err)
+		}
+	}
+	if s.PortalSSORepository != nil && companyID != nil {
+		if err := s.PortalSSORepository.DeleteByCompanyID(g, *companyID); err != nil {
+			s.Logger.Errorw("failed to delete the portal SSO config of the company", "error", err)
+			return errs.Wrap(err)
+		}
+	}
+	if s.BrandingService != nil && companyID != nil {
+		if err := s.BrandingService.DeleteCompanyPortal(g, *companyID); err != nil {
+			s.Logger.Errorw("failed to delete the portal branding of the company", "error", err)
+			return errs.Wrap(err)
+		}
+	}
+	if s.PortalSessionRepository != nil && companyID != nil {
+		if _, err := s.PortalSessionRepository.DeleteByCompanyID(g, *companyID); err != nil {
+			s.Logger.Errorw("failed to delete the portal sessions of the company", "error", err)
+			return errs.Wrap(err)
+		}
+	}
+	// the company admins are removed and detached from the company
+	if s.UserRepository != nil && companyID != nil {
+		ids, err := s.UserRepository.GetCompanyUserIDsByCompanyID(g, companyID)
+		if err != nil {
+			s.Logger.Errorw("failed to get the company admins of the company", "error", err)
+			return errs.Wrap(err)
+		}
+		for i := range ids {
+			if err := s.UserRepository.DeleteCompanyUserByID(g, &ids[i]); err != nil {
+				s.Logger.Errorw("failed to delete a company admin of the company", "error", err)
+				return errs.Wrap(err)
+			}
 		}
 	}
 

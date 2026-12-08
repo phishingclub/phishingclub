@@ -46,13 +46,18 @@ jobs:
           -v "$(pwd)":/app \
           -w /app \
           node@sha256:968df39aedcea65eeb078fb336ed7191baf48f972b4479711397108be0966920 `# node:22-alpine` \
-          sh -c "npm ci && npm run build-production"
+          sh -c "npm ci && npm run build-production && npm run build-portal-production"
 
       - name: Move frontend build to backend
         run: |
           rm -rf backend/frontend/build
           mkdir -p backend/frontend/build
           cp -r frontend/build/* backend/frontend/build/
+          # the portal app, keeping the tracked .gitkeep in its folder
+          mkdir -p backend/frontend/portal_build
+          find backend/frontend/portal_build -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
+          cp -r frontend/build-portal/* backend/frontend/portal_build/
+          test -f backend/frontend/portal_build/index.html
 
       # no Go build cache here on purpose: release builds are infrequent and
       # produce signed, published binaries. a clean from-scratch compile keeps

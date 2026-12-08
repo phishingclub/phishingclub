@@ -49,6 +49,7 @@ type Controllers struct {
 	CompanyScimConfig   *controller.CompanyScimConfig
 	CompanyReportConfig *controller.CompanyReportConfig
 	CampaignDefaults    *controller.CampaignDefaults
+	CompanyPortal       *controller.CompanyPortal
 	ReportInbox         *controller.ReportInbox
 	Scim                *controller.Scim
 	RemoteBrowser       *controller.RemoteBrowserController
@@ -257,6 +258,13 @@ func NewControllers(
 		Common:                  common,
 		CampaignDefaultsService: services.CampaignDefaults,
 	}
+	companyPortal := &controller.CompanyPortal{
+		Common:              common,
+		PortalPolicyService: services.PortalPolicy,
+		CompanyAdminService: services.CompanyAdmin,
+		PortalSSOService:    services.PortalSSO,
+		BrandingService:     services.Branding,
+	}
 	reportInbox := &controller.ReportInbox{
 		Common:             common,
 		ReportInboxService: services.ReportInbox,
@@ -330,6 +338,7 @@ func NewControllers(
 		CompanyScimConfig:   companyScimConfig,
 		CompanyReportConfig: companyReportConfig,
 		CampaignDefaults:    campaignDefaults,
+		CompanyPortal:       companyPortal,
 		ReportInbox:         reportInbox,
 		Scim:                scim,
 		RemoteBrowser:       remoteBrowser,

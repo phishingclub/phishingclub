@@ -510,6 +510,34 @@ func TestLoginPasswordAudit(t *testing.T) {
 	}
 }
 
+// TestLoginPasswordBusy checks an unknown and a known username give the same
+// busy answer after the same wait when no hash slot is free, so a loaded
+// server does not tell which usernames exist
+func TestLoginPasswordBusy(t *testing.T) {
+	f := newLoginAuditFixture(t)
+	// a pool without slots is always full
+	f.users.PasswordVerifier = password.NewArgon2VerifierWithPool(password.NewPool(0))
+	for _, name := range []string{"nosuchuser", loginTestUsername} {
+		start := time.Now()
+		_, err := f.users.AuthenticateUsernameWithPassword(f.ctx, name, "wrong password 1", "203.0.113.7")
+		if !errors.Is(err, password.ErrBusy) {
+			t.Fatalf("%s: expected busy, got %v", name, err)
+		}
+		if waited := time.Since(start); waited < 2*time.Second {
+			t.Fatalf("%s: answered after %s, before the hash wait", name, waited)
+		}
+	}
+	ev := f.events("User.LoginPassword")
+	if len(ev) != 2 {
+		t.Fatalf("expected 2 password events, got %d: %v", len(ev), ev)
+	}
+	for i, e := range ev {
+		if e["result"] != AuditResultFailed || details(e)["errorClass"] != "busy" {
+			t.Errorf("event %d: %v", i, e)
+		}
+	}
+}
+
 func TestLoginMFAAudit(t *testing.T) {
 	f := newLoginAuditFixture(t)
 	ip := "203.0.113.6"
@@ -640,5 +668,81 @@ func TestAPIKeyFailedThrottleAndActor(t *testing.T) {
 	api.ID = &sid
 	if NewAuditEvent("X.Y", api).Details["actor"] != "api" {
 		t.Fatal("an API key session should be marked as actor api")
+	}
+}
+
+// TestCompanyUserRefusedOnAdminServer checks a company admin can not log in
+// to the admin server by password or SSO, gets no admin session, and the
+// operator user API neither lists nor changes it
+func TestCompanyUserRefusedOnAdminServer(t *testing.T) {
+	f := newLoginAuditFixture(t)
+	roleID := uuid.New()
+	if err := f.db.Create(&database.Role{ID: &roleID, Name: data.RoleCompanyUser}).Error; err != nil {
+		t.Fatalf("role: %v", err)
+	}
+	hash, err := password.NewHasherWithDefaultValues().Hash(loginTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cuID := uuid.New()
+	if err := f.db.Create(&database.User{
+		ID: &cuID, Name: "Company Admin", Username: "companyadmin", Email: "ca@example.test",
+		PasswordHash: hash, RoleID: &roleID, CompanyID: &f.company, SSOID: "ext-1",
+	}).Error; err != nil {
+		t.Fatalf("user: %v", err)
+	}
+
+	_, err = f.users.AuthenticateUsernameWithPassword(f.ctx, "companyadmin", loginTestPassword, "203.0.113.9")
+	if !errors.Is(err, errs.ErrUserWrongPasword) {
+		t.Fatalf("company admin password login: want wrong password, got %v", err)
+	}
+	refused := false
+	for _, e := range f.events("User.LoginPassword") {
+		if details(e)["reason"] == "notAdminRole" {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("the refused login must be audited with its reason")
+	}
+	if _, err := f.users.CreateFromSSO(f.ctx, "Company Admin", "ca@example.test", "ext-1", "203.0.113.9"); !errors.Is(err, errs.ErrSSOUserNotProvisioned) {
+		t.Fatalf("company admin SSO login: want not provisioned, got %v", err)
+	}
+	cu, err := f.users.UserRepository.GetByID(f.ctx, &cuID, &repository.UserOption{WithRole: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sessions.Create(f.ctx, cu, "203.0.113.9"); !errors.Is(err, errs.ErrAuthorizationFailed) {
+		t.Fatalf("admin session for a company admin: want refused, got %v", err)
+	}
+
+	op := f.fixtureUserSession()
+	all, err := f.users.GetAll(f.ctx, op, &repository.UserOption{QueryArgs: &vo.QueryArgs{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range all.Rows {
+		if id, _ := u.ID.Get(); id == cuID {
+			t.Fatal("the operator user list must not hold company admins")
+		}
+	}
+	if len(all.Rows) != 1 {
+		t.Fatalf("want only the administrator listed, got %d", len(all.Rows))
+	}
+	if _, err := f.users.GetByID(f.ctx, op, &cuID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("get company admin: want not found, got %v", err)
+	}
+	if err := f.users.Delete(f.ctx, op, &cuID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("delete company admin: want not found, got %v", err)
+	}
+	if err := f.users.ChangeUsername(f.ctx, op, &cuID, vo.NewUsernameMust("taken")); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("rename company admin: want not found, got %v", err)
+	}
+	var stored database.User
+	if err := f.db.Where("id = ?", cuID.String()).First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Username != "companyadmin" || stored.DeletedAt.Valid {
+		t.Fatalf("company admin must be left untouched, got %+v", stored)
 	}
 }

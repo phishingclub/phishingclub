@@ -3,6 +3,7 @@ package model
 import (
 	"time"
 
+	"github.com/go-errors/errors"
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/data"
@@ -29,6 +30,11 @@ type User struct {
 	// HasPassword reports whether a password is set on the account, so the
 	// profile can offer a change or a set password flow. The hash is never output
 	HasPassword bool `json:"hasPassword"`
+	// read only, written by the portal login
+	TOTPEnabled  bool       `json:"totpEnabled"`
+	FailedLogins int        `json:"failedLogins"`
+	LockedUntil  *time.Time `json:"lockedUntil"`
+	LastLoginAt  *time.Time `json:"lastLoginAt"`
 	// apiKey is only get/set externally from this and never output except when created
 }
 
@@ -42,6 +48,31 @@ func (u *User) Validate() error {
 	}
 	if err := validate.NullableFieldRequired("email", u.Email); err != nil {
 		return err
+	}
+	if u.Role != nil {
+		if err := u.ValidateCompanyForRole(u.Role.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateCompanyForRole checks the company of the user fits the role: a
+// company admin must belong to a company, a super administrator must not
+func (u *User) ValidateCompanyForRole(roleName string) error {
+	hasCompany := false
+	if id, err := u.CompanyID.Get(); err == nil && id != uuid.Nil {
+		hasCompany = true
+	}
+	switch roleName {
+	case data.RoleCompanyUser:
+		if !hasCompany {
+			return validate.WrapErrorWithField(errors.New("is required for a company admin"), "companyID")
+		}
+	case data.RoleSuperAdministrator:
+		if hasCompany {
+			return validate.WrapErrorWithField(errors.New("must be empty for an administrator"), "companyID")
+		}
 	}
 	return nil
 }

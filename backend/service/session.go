@@ -211,6 +211,11 @@ func (s *Session) Create(
 	user *model.User,
 	ip string,
 ) (*model.Session, error) {
+	// admin sessions are only for administrators, a company admin uses the
+	// portal and its own sessions
+	if !model.IsAdminServerUser(user) {
+		return nil, errs.ErrAuthorizationFailed
+	}
 	now := time.Now()
 	expiredAt := now.Add(model.SessionIdleTimeout).UTC()
 	maxAgeAt := now.Add(model.SessionMaxAgeAt).UTC()

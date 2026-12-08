@@ -314,8 +314,12 @@ func (c *Campaign) templatePool(ctx context.Context, campaign *model.Campaign) (
 	if v, err := campaign.TemplateID.Get(); err == nil {
 		return []uuid.UUID{v}, nil
 	}
-	return nil, errors.New("campaign has no template")
+	return nil, errCampaignNoTemplate
 }
+
+// errCampaignNoTemplate is returned for a campaign with no template left,
+// which happens when every template of a closed campaign was deleted
+var errCampaignNoTemplate = errors.New("campaign has no template")
 
 // lureSettingsOf returns the lure values of a template the way the campaign
 // snapshot reads them, so invalid values compare as the defaults

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="robots" content="noindex, nofollow" />
+		<!-- an empty icon, so the browser shows its neutral default -->
+		<link rel="icon" href="data:," />
+		<!-- served from the app origin so it passes the CSP script-src 'self';
+		     classic blocking script so it runs before first paint -->
+		<script src="%sveltekit.assets%/portal-theme-init.js"></script>
+		%sveltekit.head%
+	</head>
+
+	<body>
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>

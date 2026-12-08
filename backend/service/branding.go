@@ -8,9 +8,10 @@ import (
 	"image/png"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 
 	"github.com/go-errors/errors"
+	"github.com/google/uuid"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
@@ -19,22 +20,162 @@ import (
 	"gorm.io/gorm"
 )
 
-// Branding is a service for install wide UI branding. It stores uploaded PNG
-// images on disk and tracks whether the login side image has been hidden.
+// Branding is a service for UI branding. It stores uploaded PNG images on
+// disk under RootFolder and has three scopes: the install wide admin
+// branding (images in the root, settings in options), the global portal
+// branding and the portal branding of one company (images under portal/,
+// settings in the portal_branding table).
 type Branding struct {
 	Common
 	RootFolder       string
 	OptionRepository *repository.Option
 	FileService      *File
+	// PortalBrandingRepository holds the portal settings
+	PortalBrandingRepository *repository.PortalBranding
+	// CompanyRepository loads the company of a portal company scope
+	CompanyRepository *repository.Company
 }
 
 // BrandingDisplay is how an image is fitted within its area on screen.
-type BrandingDisplay struct {
-	Fit        string `json:"fit"`
-	Scale      int    `json:"scale"`
-	Background string `json:"background"`
-	PositionX  string `json:"positionX"`
-	PositionY  string `json:"positionY"`
+type BrandingDisplay = model.BrandingDisplay
+
+// brandingScope is where the images and settings of a branding live. It is
+// only made by installScope, portalGlobalScope and the portal scope loaders,
+// which take the company id from the database.
+type brandingScope struct {
+	portal    bool
+	companyID *uuid.UUID
+}
+
+// installScope is the admin branding of the install
+func installScope() brandingScope { return brandingScope{} }
+
+// portalGlobalScope is the global portal branding
+func portalGlobalScope() brandingScope { return brandingScope{portal: true} }
+
+// dir is the folder of the scope inside the branding root
+func (s brandingScope) dir() string {
+	if !s.portal {
+		return "."
+	}
+	if s.companyID == nil {
+		return path.Join("portal", "global")
+	}
+	// a uuid prints as hex and dashes only
+	return path.Join("portal", "company", s.companyID.String())
+}
+
+// imagePath is the path of a slot image inside the branding root. Only
+// slots in BrandingSlotFilename are accepted.
+func (s brandingScope) imagePath(slot string) (string, bool) {
+	filename, ok := data.BrandingSlotFilename[slot]
+	if !ok {
+		return "", false
+	}
+	return path.Join(s.dir(), filename), true
+}
+
+// openRoot opens the branding root as a sandbox. found is false when the
+// root does not exist yet, so nothing is stored.
+func (b *Branding) openRoot() (root *os.Root, found bool, err error) {
+	root, err = os.OpenRoot(b.RootFolder)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, errs.Wrap(err)
+	}
+	return root, true, nil
+}
+
+// readImage returns the image of a slot stored in the scope
+func (b *Branding) readImage(scope brandingScope, slot string) ([]byte, bool, error) {
+	p, ok := scope.imagePath(slot)
+	if !ok {
+		return nil, false, nil
+	}
+	root, found, err := b.openRoot()
+	if err != nil || !found {
+		return nil, false, err
+	}
+	defer root.Close()
+	content, err := root.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		b.Logger.Errorw("failed to read branding image", "slot", slot, "error", err)
+		return nil, false, errs.Wrap(err)
+	}
+	return content, true, nil
+}
+
+// statImage returns the file info of a slot image stored in the scope, nil
+// when there is none
+func (b *Branding) statImage(scope brandingScope, slot string) os.FileInfo {
+	p, ok := scope.imagePath(slot)
+	if !ok {
+		return nil
+	}
+	root, found, err := b.openRoot()
+	if err != nil || !found {
+		return nil
+	}
+	defer root.Close()
+	info, err := root.Stat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	return info
+}
+
+// writeImage stores the image of a slot in the scope. It writes a new file
+// and renames it over the old one, so a reader never sees half an image.
+func (b *Branding) writeImage(scope brandingScope, slot string, content []byte) error {
+	p, ok := scope.imagePath(slot)
+	if !ok {
+		return errs.NewValidationError(fmt.Errorf("unknown branding slot"))
+	}
+	if err := os.MkdirAll(b.RootFolder, 0755); err != nil {
+		b.Logger.Errorw("failed to create branding folder", "error", err)
+		return errs.Wrap(err)
+	}
+	root, err := os.OpenRoot(b.RootFolder)
+	if err != nil {
+		b.Logger.Errorw("failed to open branding folder", "error", err)
+		return errs.Wrap(err)
+	}
+	defer root.Close()
+	tmp := p + "." + uuid.NewString() + ".tmp"
+	if err := b.FileService.UploadFile(root, tmp, bytes.NewBuffer(content), false); err != nil {
+		b.Logger.Errorw("failed to write branding image", "slot", slot, "error", err)
+		_ = root.Remove(tmp)
+		return errs.Wrap(err)
+	}
+	if err := root.Rename(tmp, p); err != nil {
+		b.Logger.Errorw("failed to store branding image", "slot", slot, "error", err)
+		_ = root.Remove(tmp)
+		return errs.Wrap(err)
+	}
+	return nil
+}
+
+// removeImage removes the image of a slot from the scope
+func (b *Branding) removeImage(scope brandingScope, slot string) error {
+	p, ok := scope.imagePath(slot)
+	if !ok {
+		return errs.NewValidationError(fmt.Errorf("unknown branding slot"))
+	}
+	root, found, err := b.openRoot()
+	if err != nil || !found {
+		return err
+	}
+	defer root.Close()
+	if err := root.Remove(p); err != nil && !os.IsNotExist(err) {
+		b.Logger.Errorw("failed to remove branding image", "slot", slot, "error", err)
+		return errs.Wrap(err)
+	}
+	return nil
 }
 
 // BrandingState is the branding state returned to the frontend. Each slot mode
@@ -186,19 +327,7 @@ func (b *Branding) SetDisplay(
 // default. There is no authorization check as branding images are shown on the
 // pre login screen.
 func (b *Branding) GetImage(slot string) ([]byte, bool, error) {
-	filename, ok := data.BrandingSlotFilename[slot]
-	if !ok {
-		return nil, false, nil
-	}
-	content, err := os.ReadFile(filepath.Join(b.RootFolder, filename))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, false, nil
-		}
-		b.Logger.Errorw("failed to read branding image", "slot", slot, "error", err)
-		return nil, false, errs.Wrap(err)
-	}
-	return content, true, nil
+	return b.readImage(installScope(), slot)
 }
 
 // SetImage validates and stores an uploaded PNG for a slot.
@@ -220,8 +349,7 @@ func (b *Branding) SetImage(
 		b.AuditLogNotAuthorized(ae)
 		return errs.ErrAuthorizationFailed
 	}
-	filename, ok := data.BrandingSlotFilename[slot]
-	if !ok {
+	if _, ok := data.BrandingSlotFilename[slot]; !ok {
 		return errs.NewValidationError(fmt.Errorf("unknown branding slot"))
 	}
 	if err := validatePNG(content); err != nil {
@@ -229,19 +357,8 @@ func (b *Branding) SetImage(
 	}
 	// write through an os.Root sandbox using the shared file service, the same
 	// safe write path the asset and attachment uploads use
-	if err := os.MkdirAll(b.RootFolder, 0755); err != nil {
-		b.Logger.Errorw("failed to create branding folder", "error", err)
-		return errs.Wrap(err)
-	}
-	root, err := os.OpenRoot(b.RootFolder)
-	if err != nil {
-		b.Logger.Errorw("failed to open branding folder", "error", err)
-		return errs.Wrap(err)
-	}
-	defer root.Close()
-	if err := b.FileService.UploadFile(root, filename, bytes.NewBuffer(content), true); err != nil {
-		b.Logger.Errorw("failed to write branding image", "slot", slot, "error", err)
-		return errs.Wrap(err)
+	if err := b.writeImage(installScope(), slot, content); err != nil {
+		return err
 	}
 	// uploading a side image clears any previous hidden state
 	if slot == data.BrandingSlotLoginSideImage {
@@ -272,13 +389,8 @@ func (b *Branding) Reset(
 		b.AuditLogNotAuthorized(ae)
 		return errs.ErrAuthorizationFailed
 	}
-	filename, ok := data.BrandingSlotFilename[slot]
-	if !ok {
-		return errs.NewValidationError(fmt.Errorf("unknown branding slot"))
-	}
-	if err := os.Remove(filepath.Join(b.RootFolder, filename)); err != nil && !os.IsNotExist(err) {
-		b.Logger.Errorw("failed to remove branding image", "slot", slot, "error", err)
-		return errs.Wrap(err)
+	if err := b.removeImage(installScope(), slot); err != nil {
+		return err
 	}
 	if slot == data.BrandingSlotLoginSideImage {
 		if err := b.setSideImageRemoved(ctx, false); err != nil {
@@ -318,20 +430,15 @@ func (b *Branding) SetSideImageHidden(
 
 // slotMode resolves whether a slot has a custom uploaded image.
 func (b *Branding) slotMode(slot string) string {
-	if b.hasCustomImage(slot) {
+	return b.scopeSlotMode(installScope(), slot)
+}
+
+// scopeSlotMode is custom when the scope stores an image for the slot
+func (b *Branding) scopeSlotMode(scope brandingScope, slot string) string {
+	if b.statImage(scope, slot) != nil {
 		return data.BrandingModeCustom
 	}
 	return data.BrandingModeDefault
-}
-
-// hasCustomImage reports whether an uploaded image exists for the slot.
-func (b *Branding) hasCustomImage(slot string) bool {
-	filename, ok := data.BrandingSlotFilename[slot]
-	if !ok {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(b.RootFolder, filename))
-	return err == nil
 }
 
 // isSideImageRemoved reads the hidden flag for the login side image.

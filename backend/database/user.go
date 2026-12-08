@@ -42,6 +42,13 @@ type User struct {
 	Role   *Role
 	// APIKey
 	APIKey string `gorm:"index"`
+
+	// portal login lockout and last login of a company admin
+	FailedLogins int `gorm:"not null;default:0"`
+	// first failure counted in failed_logins
+	FailedLoginsSince *time.Time
+	LockedUntil       *time.Time
+	LastLoginAt       *time.Time
 }
 
 func (User) TableName() string {

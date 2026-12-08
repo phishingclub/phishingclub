@@ -24,7 +24,7 @@
 	$: focusIndex = selectedIndex >= 0 ? selectedIndex : 0;
 	// with descriptions the cards can differ in height, so titles start at the top to line up,
 	// and on phones each card takes its own row so none is left alone at a different width
-	$: hasDescription = options.some((o) => o.description);
+	$: hasDescription = options.some((o) => o.description || o.note);
 
 	const select = (option) => {
 		if (disabled) return;
@@ -81,7 +81,7 @@
 					? 'hover:border-blue-300 hover:bg-blue-50 dark:hover:border-highlight-blue/80 dark:hover:bg-highlight-blue/10'
 					: ''}"
 				class:sm:min-h-32={option.icon && option.description}
-				class:min-h-12={!option.icon && !option.description}
+				class:min-h-12={!option.icon && !option.description && !option.note}
 				class:sm:w-28={width === 'small'}
 				class:sm:w-40={width === 'medium'}
 				class:sm:w-64={width === 'large'}
@@ -117,6 +117,13 @@
 						<span
 							class="text-xs font-normal text-gray-500 dark:text-gray-400 mt-1 transition-colors duration-200"
 							>{option.description}</span
+						>
+					{/if}
+					<!-- a short mark such as Default, on a line of its own -->
+					{#if option.note}
+						<span
+							class="text-xs font-normal text-gray-500 dark:text-gray-400 mt-1 transition-colors duration-200"
+							>{option.note}</span
 						>
 					{/if}
 				</span>

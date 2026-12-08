@@ -143,22 +143,33 @@ func (st *programFactsStore) groupRows(
 		personGroup[i] = g
 	}
 	counts := make([]programRowSends, len(names))
+	people := make([]int, len(names))
 	var deletedCounts programRowSends
+	deletedPeople := 0
+	counted := make([]bool, len(st.persons))
 	for i := range st.sends {
 		sd := &st.sends[i]
 		g := personGroup[sd.person]
+		first := !counted[sd.person]
+		counted[sd.person] = true
 		if g == deleted {
 			deletedCounts.add(sd)
+			if first {
+				deletedPeople++
+			}
 			continue
 		}
 		counts[g].add(sd)
+		if first {
+			people[g]++
+		}
 	}
 	type groupRow struct {
 		row  *ProgramResultRow
 		sent int
 	}
-	row := func(key, name string, c *programRowSends) groupRow {
-		r := &ProgramResultRow{Key: key, Name: name}
+	row := func(key, name string, c *programRowSends, n int) groupRow {
+		r := &ProgramResultRow{Key: key, Name: name, people: n}
 		if hasPhishing {
 			r.Sent, r.Clicked, r.Submitted, r.Reported = intPtr(c.sent), intPtr(c.clicked), intPtr(c.submitted), intPtr(c.reported)
 		}
@@ -178,7 +189,7 @@ func (st *programFactsStore) groupRows(
 		if v == "" {
 			key, name = "unspecified", programGroupUnspecified
 		}
-		list = append(list, row(key, name, &counts[g]))
+		list = append(list, row(key, name, &counts[g], people[g]))
 	}
 	sort.Slice(list, func(i, j int) bool {
 		if list[i].sent != list[j].sent {
@@ -198,7 +209,7 @@ func (st *programFactsStore) groupRows(
 	// the sends of deleted recipients come last, so the rows add up to the
 	// totals
 	if deletedCounts.used {
-		out = append(out, row("deleted", programGroupDeleted, &deletedCounts).row)
+		out = append(out, row("deleted", programGroupDeleted, &deletedCounts, deletedPeople).row)
 	}
 	return out, omitted
 }

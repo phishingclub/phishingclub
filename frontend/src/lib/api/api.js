@@ -4318,6 +4318,278 @@ export class API {
 	};
 
 	/**
+	 * portal is the admin side API of the company portal: the global and
+	 * company policy, the login host check, the company admins and the SSO
+	 * config of a company.
+	 */
+	portal = {
+		policy: {
+			// path for a scope: a company id, or the global policy when companyID is null
+			scopePath: (companyID) =>
+				companyID ? `/company/${companyID}/portal/policy` : `/portal/policy`,
+			// get the stored policy and the resolved values with their sources, as
+			// { policy, resolved }; policy is null when none is stored
+			get: async (companyID) => {
+				return await getJSON(this.getPath(this.portal.policy.scopePath(companyID)));
+			},
+			// store the policy of a company or the global policy, a null field is inherited
+			upsert: async (
+				companyID,
+				{
+					enabled,
+					domainID,
+					useSharedHost,
+					resultsDetail,
+					showUpcoming,
+					showEventTimes,
+					showEventClient,
+					showTestCampaigns,
+					campaignDetails,
+					viewPrograms,
+					viewRecipients,
+					downloadReports,
+					allowListing,
+					allowDenyIDs
+				}
+			) => {
+				// the switch, the login host and the shared host choice belong to a
+				// company; the global level refuses them
+				const companyOnly = companyID
+					? {
+							enabled: enabled ?? null,
+							domainID: domainID ?? null,
+							useSharedHost: useSharedHost ?? null
+						}
+					: {};
+				return await putJSON(this.getPath(this.portal.policy.scopePath(companyID)), {
+					...companyOnly,
+					resultsDetail: resultsDetail ?? null,
+					showUpcoming: showUpcoming ?? null,
+					showEventTimes: showEventTimes ?? null,
+					showEventClient: showEventClient ?? null,
+					showTestCampaigns: showTestCampaigns ?? null,
+					campaignDetails: campaignDetails ?? null,
+					viewPrograms: viewPrograms ?? null,
+					viewRecipients: viewRecipients ?? null,
+					downloadReports: downloadReports ?? null,
+					allowListing: allowListing ?? null,
+					// the network filters: null follows the level above, [] sets none
+					allowDenyIDs: allowDenyIDs ?? null
+				});
+			},
+			// remove the policy of a company or the global policy
+			delete: async (companyID) => {
+				return await deleteJSON(this.getPath(this.portal.policy.scopePath(companyID)));
+			}
+		},
+
+		// the shared login host: a global portal domain, or null to remove it.
+		// Answers the global policy view
+		sharedHost: {
+			set: async (domainID) => {
+				return await putJSON(this.getPath(`/portal/shared-host`), { domainID: domainID ?? null });
+			}
+		},
+
+		/**
+		 * domainCheck returns the shared registrable domain warning of a login
+		 * host. Without a domainID the stored login host is checked.
+		 *
+		 * @param {string} companyID
+		 * @param {string|null} [domainID]
+		 * @returns {Promise<ApiResponse>}
+		 */
+		domainCheck: async (companyID, domainID = null) => {
+			const query = domainID ? `?domainID=${encodeURIComponent(domainID)}` : '';
+			return await getJSON(this.getPath(`/company/${companyID}/portal/domain-check${query}`));
+		},
+
+		admins: {
+			// list the company admins of a company using pagination
+			getAll: async (companyID, options) => {
+				return await getJSON(
+					this.getPath(`/company/${companyID}/portal/users?${appendQuery(options)}`)
+				);
+			},
+			getByID: async (companyID, userID) => {
+				return await getJSON(this.getPath(`/company/${companyID}/portal/users/${userID}`));
+			},
+			// create a company admin. Without a password and without ssoOnly the
+			// server makes a temporary password, answered once as temporaryPassword
+			create: async (companyID, { name, username, email, password, ssoOnly }) => {
+				return await postJSON(this.getPath(`/company/${companyID}/portal/users`), {
+					name: name,
+					username: username,
+					email: email,
+					password: password || null,
+					ssoOnly: !!ssoOnly
+				});
+			},
+			update: async (companyID, userID, { name, username, email }) => {
+				return await patchJSON(this.getPath(`/company/${companyID}/portal/users/${userID}`), {
+					name: name,
+					username: username,
+					email: email
+				});
+			},
+			delete: async (companyID, userID) => {
+				return await deleteJSON(this.getPath(`/company/${companyID}/portal/users/${userID}`));
+			},
+			// set a temporary password; without one the server makes one and answers
+			// it once as temporaryPassword
+			resetPassword: async (companyID, userID, password = null) => {
+				return await postJSON(
+					this.getPath(`/company/${companyID}/portal/users/${userID}/password`),
+					password ? { password } : {}
+				);
+			},
+			resetTOTP: async (companyID, userID) => {
+				return await postJSON(
+					this.getPath(`/company/${companyID}/portal/users/${userID}/totp/reset`),
+					{}
+				);
+			},
+			unlock: async (companyID, userID) => {
+				return await postJSON(
+					this.getPath(`/company/${companyID}/portal/users/${userID}/unlock`),
+					{}
+				);
+			},
+			// list the live portal sessions of the company admin using pagination
+			getSessions: async (companyID, userID, options) => {
+				return await getJSON(
+					this.getPath(
+						`/company/${companyID}/portal/users/${userID}/sessions?${appendQuery(options)}`
+					)
+				);
+			},
+			// end every portal session of the company admin
+			expireSessions: async (companyID, userID) => {
+				return await postJSON(
+					this.getPath(`/company/${companyID}/portal/users/${userID}/sessions/expire`),
+					{}
+				);
+			},
+			unlinkSSO: async (companyID, userID) => {
+				return await postJSON(
+					this.getPath(`/company/${companyID}/portal/users/${userID}/sso/unlink`),
+					{}
+				);
+			}
+		},
+
+		sso: {
+			// get the SSO config of a company as { sso, callbackURL }; sso is null
+			// when none is stored and never holds the client secret
+			get: async (companyID) => {
+				return await getJSON(this.getPath(`/company/${companyID}/portal/sso`));
+			},
+			// store the SSO config of a company. A blank clientSecret keeps the
+			// stored one while the preset, issuer or tenant and client id stay the
+			// same; clearClientSecret removes it
+			upsert: async (
+				companyID,
+				{
+					enabled,
+					preset,
+					issuerURL,
+					tenantID,
+					clientID,
+					clientSecret,
+					clearClientSecret,
+					scopes,
+					acrValues,
+					buttonLabel,
+					ssoOnly,
+					ssoRequireTOTP,
+					emailDomains
+				}
+			) => {
+				return await putJSON(this.getPath(`/company/${companyID}/portal/sso`), {
+					enabled: !!enabled,
+					preset: preset ?? 'oidc',
+					issuerURL: issuerURL ?? '',
+					tenantID: tenantID ?? '',
+					clientID: clientID ?? '',
+					clientSecret: clientSecret ?? '',
+					clearClientSecret: !!clearClientSecret,
+					scopes: scopes ?? '',
+					acrValues: acrValues ?? '',
+					buttonLabel: buttonLabel ?? '',
+					ssoOnly: !!ssoOnly,
+					ssoRequireTOTP: !!ssoRequireTOTP,
+					// replaces the stored list, an empty list clears it
+					emailDomains: emailDomains ?? []
+				});
+			},
+			delete: async (companyID) => {
+				return await deleteJSON(this.getPath(`/company/${companyID}/portal/sso`));
+			},
+			// run discovery against the stored config, answers { ok, issuer, error }
+			test: async (companyID) => {
+				return await postJSON(this.getPath(`/company/${companyID}/portal/sso/test`), {});
+			}
+		},
+
+		branding: {
+			// path for a scope: a company id, or the global portal branding when companyID is null
+			scopePath: (companyID) =>
+				companyID ? `/company/${companyID}/portal/branding` : `/portal/branding`,
+			// get what a level stores and what its portal shows, as { branding, resolved }
+			get: async (companyID) => {
+				return await getJSON(this.getPath(this.portal.branding.scopePath(companyID)));
+			},
+			// store the title and accent colour of a level, null or empty inherits
+			// accentColor is the login color, portalColor the color after sign in
+			setText: async (companyID, { title, accentColor, portalColor }) => {
+				return await putJSON(this.getPath(this.portal.branding.scopePath(companyID)), {
+					title: title || null,
+					accentColor: accentColor || null,
+					portalColor: portalColor || null
+				});
+			},
+			// the URL of the image a slot shows on the portal of a level, for the preview
+			imageURL: (companyID, slot, version) => {
+				const path = this.getPath(`${this.portal.branding.scopePath(companyID)}/image/${slot}`);
+				return version ? `${path}?v=${encodeURIComponent(version)}` : path;
+			},
+			upload: async (companyID, slot, file) => {
+				const formData = new FormData();
+				formData.append('file', file);
+				return await postMultipart(
+					this.getPath(`${this.portal.branding.scopePath(companyID)}/image/${slot}`),
+					formData
+				);
+			},
+			// remove the image this level stores for a slot
+			reset: async (companyID, slot) => {
+				return await deleteReq(
+					this.getPath(`${this.portal.branding.scopePath(companyID)}/image/${slot}`)
+				);
+			},
+			setDisplay: async (companyID, slot, display) => {
+				return await postJSON(
+					this.getPath(`${this.portal.branding.scopePath(companyID)}/display/${slot}`),
+					display
+				);
+			},
+			// make the display of a slot inherit
+			resetDisplay: async (companyID, slot) => {
+				return await deleteReq(
+					this.getPath(`${this.portal.branding.scopePath(companyID)}/display/${slot}`)
+				);
+			},
+			// show or hide the login side image, null inherits
+			setSideImageHidden: async (companyID, hidden) => {
+				return await postJSON(
+					this.getPath(`${this.portal.branding.scopePath(companyID)}/login-side-image/visibility`),
+					{ hidden: hidden ?? null }
+				);
+			}
+		}
+	};
+
+	/**
 	 * branding is the API for install wide UI branding. The state and image
 	 * reads are public so the login screen can render a custom logo and side
 	 * image before the user is authenticated.

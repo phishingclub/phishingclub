@@ -7,6 +7,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/phishingclub/phishingclub/api"
+	"github.com/phishingclub/phishingclub/errs"
+	"github.com/phishingclub/phishingclub/password"
+	"go.uber.org/zap"
 )
 
 func companyIDQueryContext(rawQuery string) (*gin.Context, *httptest.ResponseRecorder) {
@@ -37,5 +40,19 @@ func TestStrictCompanyIDQuery(t *testing.T) {
 	}
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for a bad companyID, got %d", rec.Code)
+	}
+}
+
+// TestBusyHashIs429 checks a busy password hash answers 429, also when
+// wrapped, from both shared error handlers
+func TestBusyHashIs429(t *testing.T) {
+	c := &Common{Response: api.NewJSONResponseHandler(), Logger: zap.NewNop().Sugar()}
+	g, rec := companyIDQueryContext("")
+	if c.handleErrors(g, errs.Wrap(password.ErrBusy)) || rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("handleErrors: expected 429, got %d", rec.Code)
+	}
+	g, rec = companyIDQueryContext("")
+	if handleServerError(g, c.Response, password.ErrBusy) || rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("handleServerError: expected 429, got %d", rec.Code)
 	}
 }

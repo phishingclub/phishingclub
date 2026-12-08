@@ -24,24 +24,41 @@ func NewSoftSessionHandler(
 	logger *zap.SugaredLogger,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		isValidAPISession := handleAPISession(c, userService, logger)
+		refuse := func(c *gin.Context) {
+			c.Header("Cache-Control", "no-store")
+			c.AbortWithStatus(http.StatusNotFound)
+		}
+		isValidAPISession := handleAPISession(c, userService, logger, refuse)
 		if isValidAPISession {
 			return
 		}
 		s, err := sessionService.GetAndExtendSession(c)
 		if err != nil {
-			c.Header("Cache-Control", "no-store")
-			c.AbortWithStatus(http.StatusNotFound)
+			refuse(c)
 			return
 		}
 		if s.User == nil {
-			c.Header("Cache-Control", "no-store")
-			c.AbortWithStatus(http.StatusNotFound)
+			refuse(c)
+			return
+		}
+		if !adminRoleAllowed(s, logger) {
+			refuse(c)
 			return
 		}
 		controller.SetSessionInGinContext(c, s)
 		c.Next()
 	}
+}
+
+// adminRoleAllowed is the role gate of the administration server: only a
+// session whose user has the super administrator or system role passes. A
+// company admin, an unknown role or a role that is not loaded is refused.
+func adminRoleAllowed(s *model.Session, logger *zap.SugaredLogger) bool {
+	if s != nil && model.IsAdminServerUser(s.User) {
+		return true
+	}
+	logger.Debugw("refused a session without an administration role on the admin server")
+	return false
 }
 
 // NewSessionHandler creates a middleware that authenticates the user
@@ -56,7 +73,7 @@ func NewSessionHandler(
 	logger *zap.SugaredLogger,
 ) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		isValidAPISession := handleAPISession(c, userService, logger)
+		isValidAPISession := handleAPISession(c, userService, logger, responseHandler.Unauthorized)
 		if isValidAPISession {
 			return
 		}
@@ -73,17 +90,23 @@ func NewSessionHandler(
 			responseHandler.Unauthorized(c)
 			return
 		}
+		if !adminRoleAllowed(s, logger) {
+			responseHandler.Unauthorized(c)
+			return
+		}
 		controller.SetSessionInGinContext(c, s)
 		c.Next()
 	}
 }
 
 // handleAPISession handles if there is a API token in the request header
-// returns true if this was a valid API session request
+// returns true if the request was handled: a valid API session request, or a
+// key of a user without an administration role, which refuse answered
 func handleAPISession(
 	c *gin.Context,
 	userService *service.User,
 	logger *zap.SugaredLogger,
+	refuse func(*gin.Context),
 ) bool {
 	if headerAPIKey := c.Request.Header.Get(data.APIHeaderKey); len(headerAPIKey) > 0 {
 		// to check API apiUsers in constant time, we have to retrieve them all
@@ -138,6 +161,11 @@ func handleAPISession(
 			User:              user,
 			IsUserLoaded:      true,
 			IsAPITokenRequest: true,
+		}
+		// the key resolves to its user, which must hold an administration role
+		if !adminRoleAllowed(session, logger) {
+			refuse(c)
+			return true
 		}
 		controller.SetSessionInGinContext(c, session)
 		c.Next()

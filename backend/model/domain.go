@@ -13,6 +13,7 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/validate"
 	"github.com/phishingclub/phishingclub/vo"
+	"golang.org/x/net/publicsuffix"
 )
 
 type Domain struct {
@@ -36,6 +37,44 @@ type Domain struct {
 	CompanyID           nullable.Nullable[uuid.UUID]             `json:"companyID"`
 	ProxyID             nullable.Nullable[uuid.UUID]             `json:"proxyID"`
 	Company             *Company                                 `json:"company"`
+}
+
+// domain types
+const (
+	DomainTypeRegular = "regular"
+	DomainTypeProxy   = "proxy"
+	// DomainTypePortal is a login host of the company portal. It serves
+	// nothing else: no website, redirect, proxy, asset or lure.
+	DomainTypePortal = "portal"
+)
+
+// IsPortal reports whether the domain is a company portal login host
+func (d *Domain) IsPortal() bool {
+	t, err := d.Type.Get()
+	return err == nil && t.String() == DomainTypePortal
+}
+
+// ClearPortalFields empties the website, page, redirect and proxy fields,
+// which a portal domain never uses
+func (d *Domain) ClearPortalFields() {
+	d.HostWebsite.Set(false)
+	d.PageContent.Set(*vo.NewOptionalString1MBMust(""))
+	d.PageNotFoundContent.Set(*vo.NewOptionalString1MBMust(""))
+	d.RedirectURL.Set(*vo.NewOptionalString1024Must(""))
+	d.ProxyTargetDomain.Set(*vo.NewOptionalString255Must(""))
+	d.ProxyID.SetNull()
+}
+
+// RegistrableDomain returns the registrable part of a host name, the public
+// suffix plus one label, such as example.co.uk for portal.example.co.uk. A
+// name that has no such part, such as a single label, is returned as is.
+func RegistrableDomain(name string) string {
+	name = NormalizeDomainName(name)
+	r, err := publicsuffix.EffectiveTLDPlusOne(name)
+	if err != nil {
+		return name
+	}
+	return r
 }
 
 // domain name length limits from RFC 1035
@@ -215,12 +254,18 @@ func (d *Domain) validate(isNew bool) error {
 		return validate.WrapErrorWithField(errors.New("type is required"), "type")
 	}
 
-	// validate type is either "regular" or "proxy"
-	if domainType.String() != "regular" && domainType.String() != "proxy" {
-		return validate.WrapErrorWithField(errors.New("type must be 'regular' or 'proxy'"), "type")
+	switch domainType.String() {
+	case DomainTypeRegular, DomainTypeProxy, DomainTypePortal:
+	default:
+		return validate.WrapErrorWithField(errors.New("type must be 'regular', 'proxy' or 'portal'"), "type")
 	}
 
-	if domainType.String() == "proxy" {
+	if domainType.String() == DomainTypePortal {
+		// a portal domain serves no website, redirect or proxy
+		if err := validate.NullableFieldRequired("managedTLS", d.ManagedTLS); err != nil {
+			return err
+		}
+	} else if domainType.String() == DomainTypeProxy {
 		// proxy domains require proxyTargetDomain
 		if err := validate.NullableFieldRequired("proxyTargetDomain", d.ProxyTargetDomain); err != nil {
 			return err
@@ -405,4 +450,10 @@ type DomainOverview struct {
 	RedirectURL       string     `json:"redirectURL"`
 	CompanyID         *uuid.UUID `json:"companyID"`
 	ProxyID           *uuid.UUID `json:"proxyID"`
+	// PortalCompanyID and PortalCompanyName name the company that uses a
+	// portal domain as its login host, empty when none does
+	PortalCompanyID   *uuid.UUID `json:"portalCompanyID,omitempty"`
+	PortalCompanyName string     `json:"portalCompanyName,omitempty"`
+	// PortalShared marks the shared portal login host
+	PortalShared bool `json:"portalShared,omitempty"`
 }

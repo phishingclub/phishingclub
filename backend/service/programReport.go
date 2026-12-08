@@ -110,6 +110,8 @@ type programReportData struct {
 	MinGroup int
 	// RepeatOffenderMonths is the repeat offender window in months
 	RepeatOffenderMonths int
+	// HasRepeatOffenders is set when Results hold the Repeat offenders card
+	HasRepeatOffenders bool
 	// HasTraining is set when the program has or had a training template, the
 	// training cards show only then
 	HasTraining bool
@@ -131,6 +133,9 @@ type programReportSetup struct {
 
 // programWithheldText stands in for a number an anonymous report does not show
 const programWithheldText = "Hidden"
+
+// programReportRepeatOffenders is the label of the repeat offenders card
+const programReportRepeatOffenders = "Repeat offenders"
 
 func pctText(part, whole *int) string {
 	if part == nil || whole == nil {
@@ -427,6 +432,23 @@ func (s *Program) ExportReportPDF(
 	if err != nil {
 		return nil, "", err
 	}
+	pdf, filename, err := s.reportPDF(ctx, session, program, fromText, toText, ae)
+	if err != nil {
+		return nil, "", err
+	}
+	s.AuditLogAuthorized(ae)
+	return pdf, filename, nil
+}
+
+// reportPDF renders the report of a loaded program the caller may read. The
+// period is added to the details of ae.
+func (s *Program) reportPDF(
+	ctx context.Context,
+	session *model.Session,
+	program *model.Program,
+	fromText, toText string,
+	ae *AuditEvent,
+) ([]byte, string, error) {
 	if !s.programReportEnabled(ctx) {
 		return nil, "", errs.Wrap(gorm.ErrRecordNotFound)
 	}
@@ -466,7 +488,6 @@ func (s *Program) ExportReportPDF(
 		s.Logger.Errorw("failed to render program report PDF", "error", err)
 		return nil, "", reportPDFError(err)
 	}
-	s.AuditLogAuthorized(ae)
 	return pdf, reportPDFFilename(htmlContent, ""), nil
 }
 
@@ -650,7 +671,8 @@ func programReportFromResults(
 	}
 	// an anonymous program never counts repeat offenders
 	if !results.Anonymous && sum.HasPhishing {
-		d.Results = append(d.Results, card("Repeat offenders", "danger", sum.RepeatOffenders, nil, ""))
+		d.Results = append(d.Results, card(programReportRepeatOffenders, "danger", sum.RepeatOffenders, nil, ""))
+		d.HasRepeatOffenders = true
 	}
 	if sum.HasPhishing {
 		d.Outcome = []programReportLine{

@@ -357,6 +357,7 @@ func TestSortColumnKinds(t *testing.T) {
 		database.PROGRAM_TABLE:                 &database.Program{},
 		database.PROGRAM_ENROLLMENT_TABLE:      &database.ProgramEnrollment{},
 		database.SESSION_TABLE:                 &database.Session{},
+		database.PORTAL_SESSION_TABLE:          &database.PortalSession{},
 		database.USER_TABLE:                    &database.User{},
 		database.REPORT_SEND_LOG_TABLE:         &database.ReportSendLog{},
 		database.WEBHOOK_TABLE:                 &database.Webhook{},
@@ -434,7 +435,7 @@ func TestSortColumnKinds(t *testing.T) {
 
 // sortAndSearchAllowlists are the allowlists of the sort and search columns
 func sortAndSearchAllowlists() map[string][]clause.Column {
-	return map[string][]clause.Column{
+	out := map[string][]clause.Column{
 		"allowDeny":                 allowDenyAllowColumns,
 		"asset":                     assetAllowedColumns,
 		"apiSender":                 apiSenderAllowedColumns,
@@ -462,12 +463,17 @@ func sortAndSearchAllowlists() map[string][]clause.Column {
 		"reportSendLog":             reportSendLogAllowedColumns,
 		"webhook":                   webhookAllowedColumns,
 		"userSession":               allowedSessionColumns,
+		"portalSession":             portalSessionAllowedColumns,
 		"script":                    scriptAllowedColumns,
 		"programEnrollment":         allowedProgramEnrollmentColumns,
 		"programAudience":           slices.Collect(maps.Values(programAudienceSortColumns)),
 		"programSearch":             assignTableToColumns(database.PROGRAM_TABLE, append([]string{}, programSearchColumns...)),
 		"programPeopleRecipientRow": {col(recipientProgramAlias, "name")},
 	}
+	for k, v := range PortalSortAllowlists() {
+		out[k] = v
+	}
+	return out
 }
 
 // TestAllowlistColumnsPlain checks that every allowlisted sort and search

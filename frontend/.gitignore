@@ -10,3 +10,6 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 vite.dev.config.ts.timestamp-*
 vite.dev.config.js.timestamp-*
+vite.portal.watch.config.js.timestamp-*
+/build-portal
+/.svelte-kit-portal

@@ -10,11 +10,13 @@
 /**
  * Fetches JSON data from the specified URL using the GET method.
  * @param {string} url - The URL to fetch the JSON data from.
+ * @param {Object<string, string>} [headers] - Extra request headers.
  * @returns {Promise<Object>} - A promise that resolves to the response object containing the JSON data.
  */
-export const getJSON = async (url) => {
+export const getJSON = async (url, headers = {}) => {
 	const res = await fetch(url, {
-		method: 'GET'
+		method: 'GET',
+		headers
 	});
 	let body = {};
 	try {
@@ -29,12 +31,14 @@ export const getJSON = async (url) => {
  * Sends JSON data to the specified URL using the POST method.
  * @param {string} url - The URL to send the JSON data to.
  * @param {Object} data - The JSON data to send.
+ * @param {Object<string, string>} [headers] - Extra request headers.
  * @returns {Promise<Object>} - A promise that resolves to the response object containing the JSON data.
  */
-export const postJSON = async (url, data) => {
+export const postJSON = async (url, data, headers = {}) => {
 	const res = await fetch(url, {
 		method: 'POST',
 		headers: {
+			...headers,
 			'Content-Type': 'application/json'
 		},
 		body: JSON.stringify(data)
@@ -156,12 +160,13 @@ export const postMultipart = async (url, formData) => {
 /**
  * Sends a DELETE request to the specified URL.
  * @param {string} url - The URL to send the DELETE request to.
+ * @param {Object<string, string>} [headers] - Extra request headers.
  * @returns {Promise<Object>} - A promise that resolves to the response object containing the JSON data.
  */
-export const deleteReq = async (url) => {
-	// Function implementation
+export const deleteReq = async (url, headers = {}) => {
 	const res = await fetch(url, {
-		method: 'DELETE'
+		method: 'DELETE',
+		headers
 	});
 	try {
 		const body = await res.json();

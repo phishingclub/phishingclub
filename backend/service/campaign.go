@@ -1726,6 +1726,16 @@ func (c *Campaign) GetGroupedResultStats(
 	if err := c.rejectProgramCampaign(ctx, campaignID); err != nil {
 		return nil, err
 	}
+	return c.groupedResultStats(ctx, campaignID, groupColumn)
+}
+
+// groupedResultStats returns the grouped results of a campaign the caller
+// may read, with the anonymous rules applied
+func (c *Campaign) groupedResultStats(
+	ctx context.Context,
+	campaignID *uuid.UUID,
+	groupColumn string,
+) ([]model.CampaignGroupStat, error) {
 	// the position/department breakdown is available for every campaign that has
 	// the data, matching the report. the grouping value falls back to the
 	// recipient's live attribute when there is no snapshot, so a normal campaign

@@ -69,6 +69,7 @@
 			size="full"
 			bind:value={fit}
 			options={fitOptions}
+			{disabled}
 			onSelect={selectChanged}>Fit</TextFieldSelect
 		>
 		<TextFieldSelect
@@ -76,6 +77,7 @@
 			size="full"
 			bind:value={background}
 			options={backgroundOptions}
+			{disabled}
 			onSelect={selectChanged}>Background</TextFieldSelect
 		>
 		<TextFieldSelect
@@ -83,6 +85,7 @@
 			size="full"
 			bind:value={positionX}
 			options={positionXOptions}
+			{disabled}
 			onSelect={selectChanged}>Horizontal</TextFieldSelect
 		>
 		<TextFieldSelect
@@ -90,6 +93,7 @@
 			size="full"
 			bind:value={positionY}
 			options={positionYOptions}
+			{disabled}
 			onSelect={selectChanged}>Vertical</TextFieldSelect
 		>
 	</div>

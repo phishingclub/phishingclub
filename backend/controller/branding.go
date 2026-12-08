@@ -55,20 +55,34 @@ func (c *Branding) Upload(g *gin.Context) {
 		return
 	}
 	slot := g.Param("slot")
+	content, ok := readBrandingUpload(g, &c.Common)
+	if !ok {
+		return
+	}
+	err := c.BrandingService.SetImage(g.Request.Context(), session, slot, content)
+	if ok := c.handleErrors(g, err); !ok {
+		return
+	}
+	c.Response.OK(g, gin.H{})
+}
+
+// readBrandingUpload reads the uploaded branding image of the file form
+// field, answering 400 when there is none or it is too large
+func readBrandingUpload(g *gin.Context, c *Common) ([]byte, bool) {
 	fileHeader, err := g.FormFile("file")
 	if err != nil {
 		c.Response.BadRequestMessage(g, "No file selected")
-		return
+		return nil, false
 	}
 	// reject an oversized upload before reading it into memory
 	if fileHeader.Size > data.BrandingMaxUploadBytes {
 		c.Response.BadRequestMessage(g, "File is too large")
-		return
+		return nil, false
 	}
 	f, err := fileHeader.Open()
 	if err != nil {
 		c.Response.BadRequest(g)
-		return
+		return nil, false
 	}
 	defer f.Close()
 	// cap the read so an oversized upload can not exhaust memory, one byte over
@@ -76,13 +90,9 @@ func (c *Branding) Upload(g *gin.Context) {
 	content, err := io.ReadAll(io.LimitReader(f, data.BrandingMaxUploadBytes+1))
 	if err != nil {
 		c.Response.BadRequest(g)
-		return
+		return nil, false
 	}
-	err = c.BrandingService.SetImage(g.Request.Context(), session, slot, content)
-	if ok := c.handleErrors(g, err); !ok {
-		return
-	}
-	c.Response.OK(g, gin.H{})
+	return content, true
 }
 
 // Reset removes the uploaded image for a slot, returning it to the default.

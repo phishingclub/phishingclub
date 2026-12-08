@@ -7,5 +7,7 @@ db.sqlite3
 air
 vendor
 frontend/build/*
+frontend/portal_build/*
+!frontend/portal_build/.gitkeep
 go.work
 go.work.sum

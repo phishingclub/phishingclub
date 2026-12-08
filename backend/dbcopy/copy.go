@@ -36,9 +36,10 @@ const (
 // notCopiedTables are application tables the copy leaves out on purpose,
 // with the reason the report gives. A session would let a cookie taken from
 // the kept sqlite file or one of its backups sign in on postgres, so every
-// user signs in again after the switch.
+// user and every company portal user signs in again after the switch.
 var notCopiedTables = map[string]string{
-	database.SESSION_TABLE: "everyone signs in again on postgres",
+	database.SESSION_TABLE:        "everyone signs in again on postgres",
+	database.PORTAL_SESSION_TABLE: "portal users sign in again on postgres",
 }
 
 // legacyColumns are columns earlier releases made that this version no

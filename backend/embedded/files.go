@@ -46,6 +46,7 @@ var PreviousDefaultProgramReportHashes = map[string]bool{
 	"a7eca243881ea95513708572eab639e3f83237dd378ee8fcbe7d713c38b98bc9": true,
 	"a1b7dbb1a30ac42d6ef54597bd4dd81a67812420fdfb3f76da6e8f140863fb58": true,
 	"757293c09fcfc2dbeb32512c247f41e017ff49249c77facaa7d07a0fc0b9d42b": true,
+	"5ffc98bfe3ae9b08bd8e22024913a49239967171bdc556e7a93872274e1f05af": true,
 }
 
 // PreviousDefaultReportHashes are the ReportContentHash values of the earlier

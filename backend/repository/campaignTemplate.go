@@ -1220,3 +1220,29 @@ func (r *CampaignTemplate) RemoveProxyIDFromAll(
 		"landing_proxy_id", "landing_page_id",
 	)
 }
+
+// GetNamesByDomainID returns the names of at most limit templates that use
+// the domain, and how many use it
+func (r *CampaignTemplate) GetNamesByDomainID(
+	ctx context.Context,
+	domainID *uuid.UUID,
+	limit int,
+) ([]string, int64, error) {
+	where := clause.Eq{Column: col(database.CAMPAIGN_TEMPLATE_TABLE, "domain_id"), Value: domainID.String()}
+	var count int64
+	if res := r.DB.WithContext(ctx).Model(&database.CampaignTemplate{}).Where(where).Count(&count); res.Error != nil {
+		return nil, 0, errs.Wrap(res.Error)
+	}
+	var names []string
+	res := selectColumns(r.DB.WithContext(ctx).Model(&database.CampaignTemplate{}),
+		selectCol(database.CAMPAIGN_TEMPLATE_TABLE, "name"),
+	).
+		Where(where).
+		Order(clause.OrderByColumn{Column: col(database.CAMPAIGN_TEMPLATE_TABLE, "name")}).
+		Limit(limit).
+		Scan(&names)
+	if res.Error != nil {
+		return nil, 0, errs.Wrap(res.Error)
+	}
+	return names, count, nil
+}

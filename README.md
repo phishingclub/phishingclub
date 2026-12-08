@@ -45,6 +45,7 @@ Phishing Club provides a lot of features for simulation and red teaming, such as
 - **Analytics** - Timelines, dashboards, per-user event history
 - **Automation** - HMAC-signed webhooks, REST API and embedded JavaScript scripting engine
 - **Multi-tenancy** - Segregated client handling and statistics for service providers
+- **Company portal** - Read only portal where each client company sees its own results, with MFA, SSO, its own login domain and branding, and per company settings for what is shown
 - **Anonymization** - Pseudonymized campaigns, automatic anonymization on close and retention windows for compliance
 - **Branding** - Replace logos and login image with your own
 - **Security features** - MFA, SSO (Entra ID and OIDC), session management, IP filtering, audit log

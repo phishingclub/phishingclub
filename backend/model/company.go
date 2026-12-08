@@ -26,6 +26,9 @@ type Company struct {
 	// DeleteFailure says why the delete of the company waits, kept in memory
 	// until the delete goes on
 	DeleteFailure string `json:"deleteFailure,omitempty"`
+	// PortalState is the resolved portal state (on, off), filled in
+	// the admin companies list only
+	PortalState string `json:"portalState,omitempty"`
 }
 
 // Validate checks if the Company configuration with a valid state

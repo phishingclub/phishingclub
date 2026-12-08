@@ -39,7 +39,10 @@ esac
 
 echo "### Building frontend"
 # remove any old builds so nothing stale gets embedded
-rm -rf frontend/build backend/frontend/build
+# the portal folder keeps its tracked .gitkeep, only its contents go
+rm -rf frontend/build frontend/build-portal backend/frontend/build
+mkdir -p backend/frontend/portal_build
+find backend/frontend/portal_build -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
 
 # NODE_OPTIONS only raises the heap ceiling, it does not change the output
 # bundle. the production build can peak above node's 2gb default on machines
@@ -50,12 +53,18 @@ sudo docker run --rm \
 	-v "$REPO_ROOT/frontend":/app \
 	-w /app \
 	"$NODE_IMAGE" \
-	sh -c "npm ci && npm run build-production"
+	sh -c "npm ci && npm run build-production && npm run build-portal-production"
 
 # place the compiled frontend where the go binary embeds it
 # (backend/frontend/frontend.go does //go:embed build/*)
 mkdir -p backend/frontend/build
 cp -r frontend/build/* backend/frontend/build/
+
+# the portal app, embedded by backend/frontend/portal.go. its build script
+# already failed above if the bundle holds an admin API path. without an
+# index.html the binary would serve no portal, so stop here instead
+cp -r frontend/build-portal/* backend/frontend/portal_build/
+test -f backend/frontend/portal_build/index.html
 
 echo "### Building binary for linux/$BIN_ARCH (version $VERSION, hash ph$HASH)"
 mkdir -p build
@@ -70,7 +79,7 @@ sudo docker run --rm $PLATFORM \
 		-tags production -o /app/build/phishingclub main.go"
 
 # the containers run as root, hand the build outputs back to the caller
-sudo chown -R "$USER_ID:$GROUP_ID" build frontend/build frontend/node_modules backend/frontend/build
+sudo chown -R "$USER_ID:$GROUP_ID" build frontend/build frontend/build-portal frontend/.svelte-kit-portal frontend/node_modules backend/frontend/build backend/frontend/portal_build
 
 echo "### Done"
 ls -lh "$REPO_ROOT/build/phishingclub"

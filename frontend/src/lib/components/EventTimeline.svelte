@@ -1,4 +1,5 @@
 <script>
+	import { parseUserAgent } from '$lib/utils/userAgent.js';
 	import { onMount, onDestroy } from 'svelte';
 	import * as d3 from 'd3';
 	import { toEvent } from '$lib/utils/events';
@@ -176,24 +177,6 @@
 	// inline helper functions
 	const getEventColor = (eventName) => EVENT_COLORS[eventName] || DEFAULT_COLOR;
 	const getEventIcon = (eventName) => EVENT_ICONS[eventName] || DEFAULT_ICON;
-
-	function parseUserAgent(ua) {
-		if (!ua) return '';
-		let os = '';
-		if (/Windows/.test(ua)) os = 'Windows';
-		else if (/Android/.test(ua)) os = 'Android'; // Android UAs contain "Linux", must check first
-		else if (/iPhone|iPad/.test(ua)) os = 'iOS'; // iOS UAs contain "Mac OS X", must check before it
-		else if (/Mac OS X/.test(ua)) os = 'macOS';
-		else if (/Linux/.test(ua)) os = 'Linux';
-		let browser = '';
-		if (/Edg\//.test(ua)) browser = 'Edge';
-		else if (/OPR\/|Opera/.test(ua)) browser = 'Opera';
-		else if (/Chrome\//.test(ua)) browser = 'Chrome';
-		else if (/Firefox\//.test(ua)) browser = 'Firefox';
-		else if (/Safari\//.test(ua)) browser = 'Safari';
-		const parsed = [browser, os].filter(Boolean).join(' / ');
-		return parsed || ua.substring(0, 60);
-	}
 
 	function checkTheme() {
 		isDarkMode = document.documentElement.classList.contains('dark');

@@ -15,6 +15,7 @@ exclude_dir = [
     ".git",
     "build",
     "frontend/build/",
+    "frontend/portal_build/",
 ]
 exclude_file = []
 exclude_regex = ["_test.go"]

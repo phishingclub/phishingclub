@@ -11,6 +11,7 @@ import (
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/vo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // allowDenyAllowColumns are the columns a list request may order by and search
@@ -133,6 +134,33 @@ func (r *AllowDeny) GetByID(
 	}
 
 	return ToAllowDeny(&row), nil
+}
+
+// GetByIDs returns the allow deny lists with the ids, in no set order. An id
+// without a list is left out.
+func (r *AllowDeny) GetByIDs(
+	ctx context.Context,
+	ids []uuid.UUID,
+) ([]*model.AllowDeny, error) {
+	out := []*model.AllowDeny{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	values := make([]any, 0, len(ids))
+	for _, id := range ids {
+		values = append(values, id)
+	}
+	var rows []database.AllowDeny
+	res := r.DB.WithContext(ctx).
+		Where(clause.IN{Column: idCol(database.ALLOW_DENY_TABLE), Values: values}).
+		Find(&rows)
+	if res.Error != nil {
+		return nil, errs.Wrap(res.Error)
+	}
+	for i := range rows {
+		out = append(out, ToAllowDeny(&rows[i]))
+	}
+	return out, nil
 }
 
 // Update updates an existing allow deny list

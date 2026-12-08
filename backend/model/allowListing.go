@@ -115,3 +115,26 @@ func NewAllowListingOverLimit(a *AllowListing) AllowListingOverLimit {
 		SimulationDomainURLs: len(a.SimulationDomainURLs) > AllowListingMaxSimulationURLs,
 	}
 }
+
+// PortalAllowListing is the allow listing the company portal shows: the
+// lists of AllowListing without the breakdown per template
+type PortalAllowListing struct {
+	MailFromDomains      []string              `json:"mailFromDomains"`
+	SendingIPs           []string              `json:"sendingIPs"`
+	SimulationURLs       []string              `json:"simulationURLs"`
+	SimulationDomainURLs []string              `json:"simulationDomainURLs"`
+	TooLongURLs          []string              `json:"tooLongURLs"`
+	OverLimit            AllowListingOverLimit `json:"overLimit"`
+}
+
+// ToPortalAllowListing picks the lists of an allow listing
+func ToPortalAllowListing(a *AllowListing) *PortalAllowListing {
+	return &PortalAllowListing{
+		MailFromDomains:      a.MailFromDomains,
+		SendingIPs:           a.SendingIPs,
+		SimulationURLs:       a.SimulationURLs,
+		SimulationDomainURLs: a.SimulationDomainURLs,
+		TooLongURLs:          a.TooLongURLs,
+		OverLimit:            a.OverLimit,
+	}
+}

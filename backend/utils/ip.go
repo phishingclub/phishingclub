@@ -68,6 +68,34 @@ func ExtractClientIP(req *http.Request, trust IPTrust) string {
 	return clientIP
 }
 
+// StrictClientIP reads the client IP the way the portal does, for both its
+// network filters and its session binding. A forwarding header is read only
+// when the connection comes from one of trust.Proxies. When trust.Header is
+// set only that header is read, else X-Forwarded-For and then X-Real-IP.
+// Each is read from the right and trusted proxies are skipped, so what a
+// client puts on the left of the list is never used. Headers such as
+// CF-Connecting-IP are not read unless trust.Header names them. With no
+// usable header the address of the connection is returned.
+func StrictClientIP(req *http.Request, trust IPTrust) string {
+	clientIP := req.RemoteAddr
+	if host, _, err := net.SplitHostPort(clientIP); err == nil {
+		clientIP = host
+	}
+	if len(trust.Proxies) == 0 || !IPMatchesList(clientIP, trust.Proxies) {
+		return clientIP
+	}
+	headers := []string{"X-Forwarded-For", "X-Real-IP"}
+	if trust.Header != "" {
+		headers = []string{trust.Header}
+	}
+	for _, header := range headers {
+		if ip, ok := headerIP(strings.Join(req.Header.Values(header), ","), trust.Proxies); ok {
+			return ip
+		}
+	}
+	return clientIP
+}
+
 // headerIP reads the client IP from the value of the configured header.
 // A comma separated list is read from the right, because each proxy appends
 // the address it saw. Entries that are trusted proxies are skipped and the

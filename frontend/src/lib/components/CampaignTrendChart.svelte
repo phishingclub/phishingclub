@@ -21,6 +21,8 @@
 	export let campaignStats = [];
 	export let isLoading = false;
 	export let onCampaignClick = (campaignId) => {};
+	/** the x and y axis lines in dark mode, the admin blue unless set */
+	export let axisColorDark = '#6887ea';
 
 	// the card surface of the stat tiles
 	const card =
@@ -731,7 +733,7 @@
 		yAxis.setAttribute('y2', (height - margin.bottom).toString());
 		yAxis.setAttribute(
 			'stroke',
-			document.documentElement.classList.contains('dark') ? '#6887ea' : '#6B7280'
+			document.documentElement.classList.contains('dark') ? axisColorDark : '#6B7280'
 		);
 		yAxis.setAttribute('stroke-width', '2');
 		svg.appendChild(yAxis);
@@ -743,7 +745,7 @@
 		xAxis.setAttribute('y2', (height - margin.bottom).toString());
 		xAxis.setAttribute(
 			'stroke',
-			document.documentElement.classList.contains('dark') ? '#6887ea' : '#6B7280'
+			document.documentElement.classList.contains('dark') ? axisColorDark : '#6B7280'
 		);
 		xAxis.setAttribute('stroke-width', '2');
 		svg.appendChild(xAxis);

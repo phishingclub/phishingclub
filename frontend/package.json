@@ -4,10 +4,12 @@
 	"private": true,
 	"scripts": {
 		"dev": "vite dev --config vite.dev.config.js --mode development",
+		"dev-portal": "PC_APP=portal vite build --watch --config vite.portal.watch.config.js --mode production",
 		"dev-nodemon": "nodemon",
 		"license-report": "license-checker --production --customPath ./build-scripts/license-format.json --json --excludePackages 'platform'",
 		"build": "vite build",
 		"build-production": "vite build --config vite.config.js --mode production ",
+		"build-portal-production": "PC_APP=portal vite build --config vite.config.js --mode production && node scripts/check-portal-bundle.js build-portal",
 		"build-dev": "vite build --config vite.dev.config.js --mode development",
 		"preview": "vite preview",
 		"lint": "prettier --plugin-search-dir . --check .",

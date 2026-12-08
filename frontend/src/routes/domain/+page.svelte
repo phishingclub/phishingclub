@@ -40,6 +40,7 @@
 	import DeleteAlert from '$lib/components/modal/DeleteAlert.svelte';
 	import TableDropDownButton from '$lib/components/table/TableDropDownButton.svelte';
 	import SelectSquare from '$lib/components/SelectSquare.svelte';
+	import Note from '$lib/components/Note.svelte';
 
 	// services
 	const appStateService = AppStateService.instance;
@@ -51,6 +52,8 @@
 	let formValues = {
 		id: null,
 		name: null,
+		// 'regular' or 'portal'; proxy domains are made by a proxy
+		type: 'regular',
 		managedTLS: true, // managed TLS
 		ownManagedTLS: false, // custom certificates
 		selfSignedTLS: false, // self-signed certificates
@@ -76,6 +79,8 @@
 	let currentDomain = null; // store current domain for proxy info
 	$: isProxyDomain = currentDomain?.type === 'proxy';
 	$: isRegularDomain = !isProxyDomain;
+	// a portal domain is a company portal login host: no website, redirect or proxy
+	$: isPortalForm = !isProxyDomain && formValues.type === 'portal';
 	let contextCompanyID = null;
 	let domains = [];
 	let domainsHasNextPage = true;
@@ -123,6 +128,9 @@
 		formValues.selfSignedTLS = false;
 	}
 
+	// the company whose Portal tab opened a new portal domain, empty otherwise
+	let returnCompanyID = '';
+
 	// hooks
 	onMount(() => {
 		const context = appStateService.getContext();
@@ -136,6 +144,18 @@
 			const editID = $page.url.searchParams.get('edit');
 			if (editID) {
 				await openUpdateModal(editID);
+			} else if ($page.url.searchParams.get('new') === 'portal') {
+				// the company Portal tab links here and gets the user back after
+				// save; only an id like value is kept, it becomes a path
+				const from = $page.url.searchParams.get('company') ?? '';
+				returnCompanyID = /^[0-9a-fA-F-]{36}$/.test(from) ? from : '';
+				// the form opens once, a reload shows the domains
+				const url = new URL($page.url);
+				url.searchParams.delete('new');
+				url.searchParams.delete('company');
+				goto(url.pathname + url.search, { replaceState: true, noScroll: true, keepFocus: true });
+				openCreateModal();
+				formValues.type = 'portal';
 			}
 		})();
 
@@ -222,7 +242,7 @@
 				// for regular domains, send all fields
 				updateData = {
 					id: formValues.id,
-					type: isProxyDomain ? 'proxy' : 'regular',
+					type: isProxyDomain ? 'proxy' : currentDomain?.type === 'portal' ? 'portal' : 'regular',
 					proxyTargetDomain: formValues.proxyTargetDomain || '',
 					managedTLS: formValues.managedTLS,
 					ownManagedTLS: formValues.ownManagedTLS,
@@ -306,26 +326,36 @@
 				formValues.pageContent = '';
 				formValues.pageNotFoundContent = '';
 			}
+			const isPortal = formValues.type === 'portal';
 			const res = await api.domain.create({
 				// host names are case insensitive and the server stores them lowercase
 				name: (formValues.name || '').trim().toLowerCase(),
-				type: 'regular',
+				type: isPortal ? 'portal' : 'regular',
 				proxyTargetDomain: '',
 				managedTLS: formValues.managedTLS,
 				ownManagedTLS: formValues.ownManagedTLS,
 				selfSignedTLS: formValues.selfSignedTLS,
 				ownManagedTLSKey: formValues.ownManagedTLSKey,
 				ownManagedTLSPem: formValues.ownManagedTLSPem,
-				hostWebsite: formValues.hostWebsite,
-				pageContent: formValues.pageContent,
-				pageNotFoundContent: formValues.pageNotFoundContent,
-				redirectURL: formValues.redirectURL,
+				// a portal domain has no website or redirect
+				hostWebsite: isPortal ? false : formValues.hostWebsite,
+				pageContent: isPortal ? '' : formValues.pageContent,
+				pageNotFoundContent: isPortal ? '' : formValues.pageNotFoundContent,
+				redirectURL: isPortal ? '' : formValues.redirectURL,
 				companyID: contextCompanyID
 			});
 			if (res.success) {
 				modalError = '';
 				addToast('Domain created', 'Success');
+				const back = returnCompanyID;
 				closeAllModals();
+				if (isPortal && back) {
+					// the Portal tab offers the new domain as login host when the
+					// company has none
+					const newHost = /^[0-9a-fA-F-]{36}$/.test(res.data?.id ?? '') ? res.data.id : '';
+					goto(`/company/${back}${newHost ? `?newHost=${newHost}` : ''}#portal`);
+					return;
+				}
 				refreshDomains();
 				return;
 			}
@@ -359,20 +389,22 @@
 					companyID: contextCompanyID
 				};
 			} else {
-				// for regular domains, send all fields
+				// for regular and portal domains, send all fields. A portal domain
+				// has no website or redirect
+				const isPortal = formValues.type === 'portal';
 				updateData = {
 					id: formValues.id,
-					type: 'regular',
+					type: isPortal ? 'portal' : 'regular',
 					proxyTargetDomain: '',
 					managedTLS: formValues.managedTLS,
 					ownManagedTLS: formValues.ownManagedTLS,
 					selfSignedTLS: formValues.selfSignedTLS,
 					ownManagedTLSKey: formValues.ownManagedTLSKey,
 					ownManagedTLSPem: formValues.ownManagedTLSPem,
-					hostWebsite: formValues.hostWebsite,
-					pageContent: formValues.pageContent,
-					pageNotFoundContent: formValues.pageNotFoundContent,
-					redirectURL: formValues.redirectURL,
+					hostWebsite: isPortal ? false : formValues.hostWebsite,
+					pageContent: isPortal ? '' : formValues.pageContent,
+					pageNotFoundContent: isPortal ? '' : formValues.pageNotFoundContent,
+					redirectURL: isPortal ? '' : formValues.redirectURL,
 					companyID: contextCompanyID
 				};
 			}
@@ -399,6 +431,16 @@
 	 * Goto the asset view of the domain
 	 * @param {string} domain - The domain
 	 */
+	// how a domain gets its certificate, as the TLS form names it
+	const tlsModeText = (domain) =>
+		domain.ownManagedTLS
+			? 'Custom'
+			: domain.managedTLS
+				? 'Managed'
+				: domain.selfSignedTLS
+					? 'Self signed'
+					: 'None';
+
 	const gotoDomainAssets = (domain) => {
 		goto(`/asset/${domain}/`);
 	};
@@ -445,6 +487,7 @@
 			formValues = {
 				id: domain.id,
 				name: domain.name,
+				type: domain.type === 'portal' ? 'portal' : 'regular',
 				managedTLS: domain.managedTLS,
 				ownManagedTLS: domain.ownManagedTLS,
 				selfSignedTLS: domain.selfSignedTLS,
@@ -523,6 +566,7 @@
 		formValues = {
 			id: domain.id,
 			name: domain.name,
+			type: domain.type === 'portal' ? 'portal' : 'regular',
 			managedTLS: domain.managedTLS,
 			ownManagedTLS: domain.ownManagedTLS,
 			selfSignedTLS: domain.selfSignedTLS,
@@ -539,6 +583,7 @@
 	};
 
 	const closeAllModals = () => {
+		returnCompanyID = '';
 		modalError = '';
 		updateContentError = '';
 		formValues.id = null;
@@ -555,6 +600,7 @@
 		formValues = {
 			id: null,
 			name: null,
+			type: 'regular',
 			managedTLS: true, // managed TLS
 			ownManagedTLS: false, // custom certificates
 			selfSignedTLS: false, // self-signed certificates
@@ -593,6 +639,7 @@
 			formValues = {
 				id: domain.id,
 				name: domain.name,
+				type: domain.type === 'portal' ? 'portal' : 'regular',
 				managedTLS: domain.managedTLS,
 				ownManagedTLS: domain.ownManagedTLS,
 				selfSignedTLS: domain.selfSignedTLS,
@@ -656,9 +703,8 @@
 			{ column: 'Name', size: 'large' },
 			{ column: 'Hosting Website', title: 'Hosting', size: 'small', alignText: 'center' },
 			{ column: 'Redirects', size: 'small', alignText: 'center' },
-			{ column: 'Managed TLS', size: 'small', alignText: 'center' },
-			{ column: 'Custom Certificates', title: 'Custom Certs', size: 'small', alignText: 'center' },
-			{ column: 'Type', size: 'small', alignText: 'center' },
+			{ column: 'TLS', size: 'small', alignText: 'center' },
+			{ column: 'Type', size: 'medium', alignText: 'center' },
 			{ column: 'Target Domain', size: 'large' },
 			...(contextCompanyID ? [{ column: 'Scope', size: 'small' }] : [])
 		]}
@@ -689,10 +735,15 @@
 						{domain.name}
 					</button>
 				</TableCell>
-				<TableCellCheck value={domain.hostWebsite} />
-				<TableCellCheck value={!!domain.redirectURL} />
-				<TableCellCheck value={domain.managedTLS} />
-				<TableCellCheck value={domain.ownManagedTLS || domain.selfSignedTLS} />
+				{#if domain.type === 'portal'}
+					<!-- a portal domain never hosts a website or redirects -->
+					<TableCell alignText="center" />
+					<TableCell alignText="center" />
+				{:else}
+					<TableCellCheck value={domain.hostWebsite} />
+					<TableCellCheck value={!!domain.redirectURL} />
+				{/if}
+				<TableCell alignText="center" value={tlsModeText(domain)} />
 				<TableCell alignText="center">
 					{#if domain.type === 'proxy'}
 						<span
@@ -701,6 +752,31 @@
 						>
 							<ProxySvgIcon size="w-4 h-4" />
 							Proxy
+						</span>
+					{:else if domain.type === 'portal'}
+						<!-- the company that uses the login host, under the type -->
+						<span class="!flex flex-col items-center leading-tight py-1">
+							<span class="text-gray-700 dark:text-gray-200" title="Company portal login host"
+								>Portal</span
+							>
+							{#if domain.portalCompanyID}
+								<a
+									class="pc-cell-link text-sm max-w-full truncate"
+									href={`/company/${domain.portalCompanyID}#portal`}
+									title="Login host of {domain.portalCompanyName}">{domain.portalCompanyName}</a
+								>
+							{:else if domain.portalShared}
+								<a
+									class="pc-cell-link text-sm max-w-full truncate"
+									href="/settings/#portal"
+									title="Set under Settings, Company Portal">Shared login host</a
+								>
+							{:else}
+								<span
+									class="text-sm text-gray-500 dark:text-gray-400"
+									title="No company uses this login host">Not in use</span
+								>
+							{/if}
 						</span>
 					{:else}
 						<span class="text-gray-500 dark:text-gray-400" title="Regular domain">Regular</span>
@@ -724,7 +800,19 @@
 							on:click={() => openUpdateModal(domain.id)}
 							{...globalButtonDisabledAttributes(domain, contextCompanyID)}
 						/>
-						{#if domain.type !== 'proxy'}
+						{#if domain.type === 'portal'}
+							<TableUpdateButton
+								name={'Update page'}
+								disabled={true}
+								title="A portal domain serves the company portal, not a page"
+							/>
+							<TableUpdateButton
+								name={'Update 404 page'}
+								disabled={true}
+								title="A portal domain serves the company portal, not a page"
+							/>
+							<TableCopyButton title={'Copy'} on:click={() => openCopyModal(domain.id)} />
+						{:else if domain.type !== 'proxy'}
 							<TableUpdateButton
 								name={'Update page'}
 								on:click={() => openUpdateContentModal(domain.id)}
@@ -749,7 +837,12 @@
 							/>
 							<TableCopyButton disabled={true} title="Proxy domains cannot be copied" />
 						{/if}
-						<TableDropDownButton name={'Assets'} on:click={() => gotoDomainAssets(domain.name)} />
+						<TableDropDownButton
+							name={'Assets'}
+							disabled={domain.type === 'portal'}
+							title={domain.type === 'portal' ? 'A portal domain has no assets' : ''}
+							on:click={() => gotoDomainAssets(domain.name)}
+						/>
 						{#if domain.type !== 'proxy'}
 							<TableDeleteButton
 								on:click={() => openDeleteAlert(domain)}
@@ -791,6 +884,22 @@
 						>
 
 						{#if !isProxyDomain}
+							<SelectSquare
+								label="Type"
+								options={[
+									{ value: 'regular', label: 'Regular' },
+									{ value: 'portal', label: 'Portal' }
+								]}
+								toolTipText="A portal domain is the login host of a company portal, picked on the company Portal tab. It serves no website, redirect or campaign."
+								bind:value={formValues.type}
+							/>
+						{/if}
+
+						{#if isPortalForm}
+							<Note class="mb-2" id="domain-portal-note">
+								Use a dedicated domain that no campaign, proxy or website uses.
+							</Note>
+						{:else if !isProxyDomain}
 							<SelectSquare
 								label="Website Hosting"
 								options={[
@@ -854,8 +963,7 @@
 									bind:bindTo={ownManagedTLSKeyElement}
 									name="certKey"
 									accept=".key"
-									on:change={(e) => onSetFile(e, 'ownManagedTLSKey')}
-									>Private key (.key)</FileField
+									on:change={(e) => onSetFile(e, 'ownManagedTLSKey')}>Private key (.key)</FileField
 								>
 								<FileField
 									id="domain-cert-pem"

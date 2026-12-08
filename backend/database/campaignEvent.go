@@ -42,10 +42,23 @@ type CampaignEvent struct {
 	CompanyID *uuid.UUID `gorm:"type:uuid;"`
 }
 
+var campaignEventCampaignCreatedIndex = indexDefinition{
+	name:   "idx_campaign_events_campaign_created",
+	create: `CREATE INDEX idx_campaign_events_campaign_created ON campaign_events (campaign_id, created_at)`,
+	drop:   `DROP INDEX IF EXISTS idx_campaign_events_campaign_created`,
+}
+
 // Migrate creates composite index and removes redundant single-column indexes
 func (CampaignEvent) Migrate(db *gorm.DB) error {
 	// create composite index for campaign_id + event_id (used heavily in GetResultStats)
 	if err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_campaign_events_campaign_event ON campaign_events(campaign_id, event_id)`).Error; err != nil {
+		return err
+	}
+
+	// the events of one campaign newest first, as the portal timeline pages
+	// them. Without it postgres walks the created_at index of every event to
+	// find those of an older campaign.
+	if err := ensureIndex(db, campaignEventCampaignCreatedIndex); err != nil {
 		return err
 	}
 

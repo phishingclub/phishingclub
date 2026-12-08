@@ -95,6 +95,32 @@ const (
 	ROUTE_V1_REPORT_INBOX_GLOBAL       = "/api/v1/report-inbox"
 	ROUTE_V1_REPORT_INBOX_GLOBAL_TEST  = "/api/v1/report-inbox/test"
 	ROUTE_V1_REPORT_INBOX_GLOBAL_POLL  = "/api/v1/report-inbox/poll"
+	// company portal, admin side. The company segment is named id, as on the
+	// other company routes, so the router accepts both.
+	ROUTE_V1_PORTAL_POLICY_GLOBAL                = "/api/v1/portal/policy"
+	ROUTE_V1_PORTAL_SHARED_HOST                  = "/api/v1/portal/shared-host"
+	ROUTE_V1_COMPANY_PORTAL_POLICY               = "/api/v1/company/:id/portal/policy"
+	ROUTE_V1_COMPANY_PORTAL_DOMAIN_CHECK         = "/api/v1/company/:id/portal/domain-check"
+	ROUTE_V1_COMPANY_PORTAL_USERS                = "/api/v1/company/:id/portal/users"
+	ROUTE_V1_COMPANY_PORTAL_USER_ID              = "/api/v1/company/:id/portal/users/:userID"
+	ROUTE_V1_COMPANY_PORTAL_USER_PASSWORD        = "/api/v1/company/:id/portal/users/:userID/password"
+	ROUTE_V1_COMPANY_PORTAL_USER_TOTP_RESET      = "/api/v1/company/:id/portal/users/:userID/totp/reset"
+	ROUTE_V1_COMPANY_PORTAL_USER_UNLOCK          = "/api/v1/company/:id/portal/users/:userID/unlock"
+	ROUTE_V1_COMPANY_PORTAL_USER_SESSIONS        = "/api/v1/company/:id/portal/users/:userID/sessions"
+	ROUTE_V1_COMPANY_PORTAL_USER_SESSIONS_EXPIRE = "/api/v1/company/:id/portal/users/:userID/sessions/expire"
+	ROUTE_V1_COMPANY_PORTAL_USER_SSO_UNLINK      = "/api/v1/company/:id/portal/users/:userID/sso/unlink"
+	ROUTE_V1_COMPANY_PORTAL_SSO                  = "/api/v1/company/:id/portal/sso"
+	ROUTE_V1_COMPANY_PORTAL_SSO_TEST             = "/api/v1/company/:id/portal/sso/test"
+
+	// portal branding, global and per company
+	ROUTE_V1_PORTAL_BRANDING                      = "/api/v1/portal/branding"
+	ROUTE_V1_PORTAL_BRANDING_IMAGE_SLOT           = "/api/v1/portal/branding/image/:slot"
+	ROUTE_V1_PORTAL_BRANDING_DISPLAY_SLOT         = "/api/v1/portal/branding/display/:slot"
+	ROUTE_V1_PORTAL_BRANDING_SIDE_VISIBLE         = "/api/v1/portal/branding/login-side-image/visibility"
+	ROUTE_V1_COMPANY_PORTAL_BRANDING              = "/api/v1/company/:id/portal/branding"
+	ROUTE_V1_COMPANY_PORTAL_BRANDING_IMAGE_SLOT   = "/api/v1/company/:id/portal/branding/image/:slot"
+	ROUTE_V1_COMPANY_PORTAL_BRANDING_DISPLAY_SLOT = "/api/v1/company/:id/portal/branding/display/:slot"
+	ROUTE_V1_COMPANY_PORTAL_BRANDING_SIDE_VISIBLE = "/api/v1/company/:id/portal/branding/login-side-image/visibility"
 	// scim v2 provisioning endpoints (public, authenticated via bearer token)
 	ROUTE_SCIM_V2_SERVICE_PROVIDER_CONFIG = "/api/v1/scim/v2/:companyID/ServiceProviderConfig"
 	ROUTE_SCIM_V2_RESOURCE_TYPES          = "/api/v1/scim/v2/:companyID/ResourceTypes"
@@ -495,6 +521,47 @@ func setupRoutes(
 		GET(ROUTE_V1_CAMPAIGN_DEFAULTS_GLOBAL, middleware.SessionHandler, controllers.CampaignDefaults.GetGlobal).
 		POST(ROUTE_V1_CAMPAIGN_DEFAULTS_GLOBAL, middleware.SessionHandler, controllers.CampaignDefaults.UpsertGlobal).
 		DELETE(ROUTE_V1_CAMPAIGN_DEFAULTS_GLOBAL, middleware.SessionHandler, controllers.CampaignDefaults.DeleteGlobal).
+		// company portal policy, login host check and company admins
+		GET(ROUTE_V1_PORTAL_POLICY_GLOBAL, middleware.SessionHandler, controllers.CompanyPortal.GetGlobalPolicy).
+		PUT(ROUTE_V1_PORTAL_POLICY_GLOBAL, middleware.SessionHandler, controllers.CompanyPortal.UpsertGlobalPolicy).
+		DELETE(ROUTE_V1_PORTAL_POLICY_GLOBAL, middleware.SessionHandler, controllers.CompanyPortal.DeleteGlobalPolicy).
+		PUT(ROUTE_V1_PORTAL_SHARED_HOST, middleware.SessionHandler, controllers.CompanyPortal.SetSharedHost).
+		GET(ROUTE_V1_COMPANY_PORTAL_POLICY, middleware.SessionHandler, controllers.CompanyPortal.GetCompanyPolicy).
+		PUT(ROUTE_V1_COMPANY_PORTAL_POLICY, middleware.SessionHandler, controllers.CompanyPortal.UpsertCompanyPolicy).
+		DELETE(ROUTE_V1_COMPANY_PORTAL_POLICY, middleware.SessionHandler, controllers.CompanyPortal.DeleteCompanyPolicy).
+		GET(ROUTE_V1_COMPANY_PORTAL_DOMAIN_CHECK, middleware.SessionHandler, controllers.CompanyPortal.DomainCheck).
+		GET(ROUTE_V1_COMPANY_PORTAL_USERS, middleware.SessionHandler, controllers.CompanyPortal.ListAdmins).
+		POST(ROUTE_V1_COMPANY_PORTAL_USERS, middleware.SessionHandler, controllers.CompanyPortal.CreateAdmin).
+		GET(ROUTE_V1_COMPANY_PORTAL_USER_ID, middleware.SessionHandler, controllers.CompanyPortal.GetAdmin).
+		PATCH(ROUTE_V1_COMPANY_PORTAL_USER_ID, middleware.SessionHandler, controllers.CompanyPortal.UpdateAdmin).
+		DELETE(ROUTE_V1_COMPANY_PORTAL_USER_ID, middleware.SessionHandler, controllers.CompanyPortal.DeleteAdmin).
+		POST(ROUTE_V1_COMPANY_PORTAL_USER_PASSWORD, middleware.SessionHandler, controllers.CompanyPortal.ResetAdminPassword).
+		POST(ROUTE_V1_COMPANY_PORTAL_USER_TOTP_RESET, middleware.SessionHandler, controllers.CompanyPortal.ResetAdminTOTP).
+		POST(ROUTE_V1_COMPANY_PORTAL_USER_UNLOCK, middleware.SessionHandler, controllers.CompanyPortal.UnlockAdmin).
+		GET(ROUTE_V1_COMPANY_PORTAL_USER_SESSIONS, middleware.SessionHandler, controllers.CompanyPortal.GetAdminSessions).
+		POST(ROUTE_V1_COMPANY_PORTAL_USER_SESSIONS_EXPIRE, middleware.SessionHandler, controllers.CompanyPortal.ExpireAdminSessions).
+		POST(ROUTE_V1_COMPANY_PORTAL_USER_SSO_UNLINK, middleware.SessionHandler, controllers.CompanyPortal.UnlinkAdminSSO).
+		GET(ROUTE_V1_COMPANY_PORTAL_SSO, middleware.SessionHandler, controllers.CompanyPortal.GetSSO).
+		PUT(ROUTE_V1_COMPANY_PORTAL_SSO, middleware.SessionHandler, controllers.CompanyPortal.UpsertSSO).
+		DELETE(ROUTE_V1_COMPANY_PORTAL_SSO, middleware.SessionHandler, controllers.CompanyPortal.DeleteSSO).
+		POST(ROUTE_V1_COMPANY_PORTAL_SSO_TEST, middleware.SessionHandler, controllers.CompanyPortal.TestSSO).
+		// portal branding, global and per company
+		GET(ROUTE_V1_PORTAL_BRANDING, middleware.SessionHandler, controllers.CompanyPortal.GetGlobalBranding).
+		PUT(ROUTE_V1_PORTAL_BRANDING, middleware.SessionHandler, controllers.CompanyPortal.SetGlobalBrandingText).
+		GET(ROUTE_V1_PORTAL_BRANDING_IMAGE_SLOT, middleware.SessionHandler, controllers.CompanyPortal.GetGlobalBrandingImage).
+		POST(ROUTE_V1_PORTAL_BRANDING_IMAGE_SLOT, middleware.SessionHandler, controllers.CompanyPortal.UploadGlobalBrandingImage).
+		DELETE(ROUTE_V1_PORTAL_BRANDING_IMAGE_SLOT, middleware.SessionHandler, controllers.CompanyPortal.ResetGlobalBrandingImage).
+		POST(ROUTE_V1_PORTAL_BRANDING_DISPLAY_SLOT, middleware.SessionHandler, controllers.CompanyPortal.SetGlobalBrandingDisplay).
+		DELETE(ROUTE_V1_PORTAL_BRANDING_DISPLAY_SLOT, middleware.SessionHandler, controllers.CompanyPortal.ResetGlobalBrandingDisplay).
+		POST(ROUTE_V1_PORTAL_BRANDING_SIDE_VISIBLE, middleware.SessionHandler, controllers.CompanyPortal.SetGlobalBrandingSideImage).
+		GET(ROUTE_V1_COMPANY_PORTAL_BRANDING, middleware.SessionHandler, controllers.CompanyPortal.GetCompanyBranding).
+		PUT(ROUTE_V1_COMPANY_PORTAL_BRANDING, middleware.SessionHandler, controllers.CompanyPortal.SetCompanyBrandingText).
+		GET(ROUTE_V1_COMPANY_PORTAL_BRANDING_IMAGE_SLOT, middleware.SessionHandler, controllers.CompanyPortal.GetCompanyBrandingImage).
+		POST(ROUTE_V1_COMPANY_PORTAL_BRANDING_IMAGE_SLOT, middleware.SessionHandler, controllers.CompanyPortal.UploadCompanyBrandingImage).
+		DELETE(ROUTE_V1_COMPANY_PORTAL_BRANDING_IMAGE_SLOT, middleware.SessionHandler, controllers.CompanyPortal.ResetCompanyBrandingImage).
+		POST(ROUTE_V1_COMPANY_PORTAL_BRANDING_DISPLAY_SLOT, middleware.SessionHandler, controllers.CompanyPortal.SetCompanyBrandingDisplay).
+		DELETE(ROUTE_V1_COMPANY_PORTAL_BRANDING_DISPLAY_SLOT, middleware.SessionHandler, controllers.CompanyPortal.ResetCompanyBrandingDisplay).
+		POST(ROUTE_V1_COMPANY_PORTAL_BRANDING_SIDE_VISIBLE, middleware.SessionHandler, controllers.CompanyPortal.SetCompanyBrandingSideImage).
 		GET(ROUTE_V1_CAMPAIGN_DEFAULTS_RESOLVE, middleware.SessionHandler, controllers.CampaignDefaults.GetResolved).
 		// company report inbox
 		GET(ROUTE_V1_COMPANY_REPORT_INBOX, middleware.SessionHandler, controllers.ReportInbox.GetByCompanyID).
@@ -977,7 +1044,7 @@ func (a *administrationServer) loadEmbeddedFileSystem(
 	// meta holds script-src with the build time script hash plus style-src and
 	// the other resource directives; we add the directives a meta can not carry.
 	// If the meta can not be read we leave index.html and its meta untouched.
-	if policy, indexHTML, ok := frontend.ExtractCSPFromIndex(*embedFS); ok {
+	if policy, indexHTML, ok := frontend.ExtractCSPFromIndex(*embedFS, "build/index.html"); ok {
 		a.spaIndexHTML = indexHTML
 		a.spaCSP = policy + "; frame-ancestors 'none'; form-action 'self'"
 	} else {

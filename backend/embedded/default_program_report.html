@@ -475,7 +475,7 @@
     </div>
     {{end}}
   </div>
-  <p class="note under">{{if .Anonymous}}Each send is counted once per outcome.{{else}}Each recipient is counted once.{{end}}{{if .HasPhishing}} Repeat offenders clicked a link or submitted data on 2 or more sends within {{.RepeatOffenderMonths}} months.{{end}}</p>
+  <p class="note under">{{if .Anonymous}}Each send is counted once per outcome.{{else}}Each recipient is counted once.{{end}}{{if .HasRepeatOffenders}} Repeat offenders clicked a link or submitted data on 2 or more sends within {{.RepeatOffenderMonths}} months.{{end}}</p>
 
   {{if and .HasSends .Outcome}}
   <div class="section-title">Outcome</div>

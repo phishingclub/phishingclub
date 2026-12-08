@@ -1,6 +1,7 @@
 package seed
 
 import (
+	"context"
 	"crypto/rand"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/random"
+	"github.com/phishingclub/phishingclub/repository"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -65,6 +67,12 @@ func SchemaTables() []any {
 		&database.CompanyScimConfig{},
 		&database.CompanyReportConfig{},
 		&database.CampaignDefaults{},
+		&database.CompanyPortalPolicy{},
+		&database.CompanyPortalPolicyAllowDeny{},
+		&database.PortalSession{},
+		&database.CompanyPortalSSO{},
+		&database.CompanyPortalSSODomain{},
+		&database.PortalBranding{},
 		&database.ReportSendLog{},
 		&database.ReportInbox{},
 		&database.ReportInboxMessage{},
@@ -148,7 +156,25 @@ func initialInstallAndSeed(
 			errors.Errorf("failed to run data migrations: %w", err),
 		)
 	}
+	logCompanyUsersWithoutCompany(repositories.User, logger)
 	return nil
+}
+
+// logCompanyUsersWithoutCompany warns about company admins that belong to no
+// company. Their login is refused everywhere: the admin server takes no
+// company admin and the portal only one of the company of its host.
+func logCompanyUsersWithoutCompany(users *repository.User, logger *zap.SugaredLogger) {
+	if users == nil {
+		return
+	}
+	names, err := users.GetCompanyUsersWithoutCompany(context.Background())
+	if err != nil {
+		logger.Errorw("failed to check company admins without a company", "error", err)
+		return
+	}
+	for _, name := range names {
+		logger.Warnw("company admin without a company, its login is refused", "username", name)
+	}
 }
 
 // MigrateSchema makes the tables, columns and indexes of the install and
@@ -695,6 +721,12 @@ func migrate(db *gorm.DB) error {
 			Update("assets_key", slug).Error; err != nil {
 			return errs.Wrap(err)
 		}
+	}
+
+	// the portal has no TOTP recovery code, a company admin never keeps one
+	users := &repository.User{DB: db}
+	if err := users.ClearCompanyUserRecoveryCodes(context.Background()); err != nil {
+		return errs.Wrap(err)
 	}
 
 	return nil

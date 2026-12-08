@@ -15,10 +15,13 @@
 	import Branding from './panels/Branding.svelte';
 	import IPData from './panels/IPData.svelte';
 	import Reporting from './panels/Reporting.svelte';
+	import CompanyPortal from './panels/CompanyPortal.svelte';
 
 	// Red Team panel is only shown in modes that show red team features.
 	// Reporting holds the global reporting inbox, so it is only shown in the
 	// global context. A company's reporting inbox is in its company settings.
+	// Company Portal holds the global portal policy and branding, a company's
+	// own are on its Portal tab.
 	$: tabs = [
 		{ id: 'general', label: 'General', component: General },
 		{ id: 'access', label: 'Access', component: Access },
@@ -31,6 +34,9 @@
 			: []),
 		...(showsRedTeam($displayMode)
 			? [{ id: 'redteam', label: 'Red Team', component: RedTeam }]
+			: []),
+		...(!companyContext.isCompany
+			? [{ id: 'portal', label: 'Company Portal', component: CompanyPortal }]
 			: []),
 		{ id: 'branding', label: 'Branding', component: Branding },
 		{ id: 'system', label: 'System', component: System }
@@ -67,6 +73,12 @@
 		if (unsubAppState) unsubAppState();
 	});
 
+	// a link or back and forward to another tab of this page opens it
+	const openHashTab = () => {
+		const hash = window.location.hash.replace('#', '');
+		if (hash) active = hash;
+	};
+
 	const selectTab = (id) => {
 		active = id;
 		// replace the current history entry instead of pushing a new one, so
@@ -76,6 +88,7 @@
 	};
 </script>
 
+<svelte:window on:hashchange={openHashTab} />
 <HeadTitle title="Settings" />
 <main class="pb-8">
 	<Headline docSlug="settings">Settings</Headline>

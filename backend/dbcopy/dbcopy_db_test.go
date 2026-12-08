@@ -165,9 +165,9 @@ func compareCopied(t *testing.T, src, target *gorm.DB, rep *Report, facts *fixtu
 		want, s := readModel(t, src, m)
 		got, _ := readModel(t, target, m)
 		covered[s.Table] = true
-		if s.Table == database.SESSION_TABLE {
+		if notCopiedTables[s.Table] != "" {
 			if len(want) == 0 || len(got) != 0 {
-				t.Errorf("sessions: %d in sqlite, %d in postgres, want none copied", len(want), len(got))
+				t.Errorf("%s: %d in sqlite, %d in postgres, want none copied", s.Table, len(want), len(got))
 			}
 			continue
 		}
@@ -251,7 +251,7 @@ func TestCopyFullFixture(t *testing.T) {
 			t.Errorf("fixture has no rows in %s, add them in buildFixture", tr.Name)
 		}
 		if tr.NotCopied != "" {
-			if tr.Name != database.SESSION_TABLE || tr.Copied != 0 {
+			if notCopiedTables[tr.Name] == "" || tr.Copied != 0 {
 				t.Errorf("%s: not copied (%s), %d copied", tr.Name, tr.NotCopied, tr.Copied)
 			}
 			continue

@@ -100,6 +100,7 @@ func newDeleteFixture(t *testing.T) *deleteFixture {
 		&database.Script{},
 		&database.AllowDeny{},
 		&database.Asset{},
+		&database.AssetAllowDeny{},
 		&database.CompanyReportConfig{},
 		&database.ReportSendLog{},
 		&database.CompanyScimConfig{},
@@ -110,6 +111,12 @@ func newDeleteFixture(t *testing.T) *deleteFixture {
 		&database.OAuthProvider{},
 		&database.RemoteBrowser{},
 		&database.ReportTemplate{},
+		&database.CompanyPortalPolicy{},
+		&database.CompanyPortalPolicyAllowDeny{},
+		&database.CompanyPortalSSO{},
+		&database.CompanyPortalSSODomain{},
+		&database.PortalBranding{},
+		&database.Option{},
 	))
 	log := p.svc.Logger
 	common := Common{Logger: log}
@@ -154,7 +161,8 @@ func newDeleteFixture(t *testing.T) *deleteFixture {
 		Common: common,
 		DomainService: &Domain{
 			Common: common, DomainRepository: domainRepo, CompanyRepository: companyRepo,
-			CampaignTemplateService: templates,
+			CampaignTemplateService: templates, PortalPolicyRepository: &repository.CompanyPortalPolicy{DB: p.db},
+			OptionRepository: &repository.Option{DB: p.db},
 		},
 		PageService: &Page{
 			Common: common, PageRepository: &repository.Page{DB: p.db}, CampaignRepository: campaignRepo,
@@ -175,6 +183,7 @@ func newDeleteFixture(t *testing.T) *deleteFixture {
 		AllowDenyService: &AllowDeny{
 			Common: common, AllowDenyRepository: &repository.AllowDeny{DB: p.db}, CampaignRepository: campaignRepo,
 			ProgramRepository: programRepo, AssetRepository: &repository.Asset{DB: p.db},
+			PortalPolicyService: &PortalPolicy{Common: common, PortalPolicyRepository: &repository.CompanyPortalPolicy{DB: p.db}},
 		},
 		WebhookService: &Webhook{
 			Common: common, CampaignRepository: campaignRepo, WebhookRepository: &repository.Webhook{DB: p.db},
@@ -192,12 +201,23 @@ func newDeleteFixture(t *testing.T) *deleteFixture {
 		CompanyReportConfigRepository: &repository.CompanyReportConfig{DB: p.db},
 		ReportSendLogRepository:       &repository.ReportSendLog{DB: p.db},
 		CompanyScimConfigRepository:   &repository.CompanyScimConfig{DB: p.db},
+		PortalPolicyRepository:        &repository.CompanyPortalPolicy{DB: p.db},
+		PortalSSORepository:           &repository.CompanyPortalSSO{DB: p.db},
+		UserRepository:                &repository.User{DB: p.db},
+		PortalHooks:                   NewPortalHooks(),
 	}
 	companies.AttachmentService = &Attachment{
 		Common: common, RootFolder: t.TempDir(), FileService: &File{Common: common},
 		AttachmentRepository: &repository.Attachment{DB: p.db}, EmailRepository: &repository.Email{DB: p.db},
 		CompanyRepository: companyRepo,
 	}
+	companies.BrandingService = &Branding{
+		Common: common, RootFolder: t.TempDir(), FileService: &File{Common: common},
+		OptionRepository:         &repository.Option{DB: p.db},
+		PortalBrandingRepository: &repository.PortalBranding{DB: p.db},
+		CompanyRepository:        companyRepo,
+	}
+	companies.DomainService.AssetService = companies.AssetService
 	// every service that writes rows of a company refuses a deleting one
 	companies.PageService.CompanyRepository = companyRepo
 	companies.EmailService.CompanyRepository = companyRepo
@@ -609,5 +629,160 @@ func TestCompanyDeleteWithTemplateLanguages(t *testing.T) {
 		if !gone {
 			t.Fatalf("the company delete must remove the %s", what)
 		}
+	}
+}
+
+// TestCompanyDeleteRemovesPortal checks with foreign keys on that a company
+// delete removes its company admins and portal policy, its own portal login
+// host included, and ends its portal sessions, while a user of another role
+// in the company blocks the delete
+func TestCompanyDeleteRemovesPortal(t *testing.T) {
+	f := newDeleteFixture(t)
+	f.enableForeignKeys()
+	session := authorizedSession(t)
+	sessions := &fakePortalSessions{}
+	f.companies.PortalHooks.SetSessionStore(sessions)
+	now := time.Now().UTC()
+	roles := map[string]uuid.UUID{}
+	for _, name := range []string{data.RoleCompanyUser, data.RoleSuperAdministrator} {
+		id := uuid.New()
+		f.create(&database.Role{ID: &id, Name: name})
+		roles[name] = id
+	}
+	companyID := f.company("Portal")
+	domainID := uuid.New()
+	f.create(&database.Domain{ID: domainID, CreatedAt: &now, UpdatedAt: &now, Name: "portal.delete.test", Type: model.DomainTypePortal, CompanyID: &companyID})
+	policyID := uuid.New()
+	set := true
+	f.create(&database.CompanyPortalPolicy{ID: &policyID, CreatedAt: &now, UpdatedAt: &now, CompanyID: &companyID, DomainID: &domainID, AllowDenySet: &set})
+	// the company's own network filter: the policy goes first, so the list
+	// it uses can be deleted
+	listID := uuid.New()
+	f.create(&database.AllowDeny{ID: &listID, CreatedAt: &now, UpdatedAt: &now, CompanyID: &companyID, Name: "office", Cidrs: "198.51.100.0/24", Allowed: true})
+	f.create(&database.CompanyPortalPolicyAllowDeny{PortalPolicyID: &policyID, AllowDenyID: &listID})
+	ssoID := uuid.New()
+	f.create(&database.CompanyPortalSSO{ID: &ssoID, CreatedAt: &now, UpdatedAt: &now, CompanyID: &companyID, Enabled: true, IssuerURL: "https://idp.test", ClientID: "c"})
+	portalSSO := &PortalSSO{}
+	portalSSO.storeClient(companyID, "key", nil)
+	f.companies.PortalHooks.OnChange(portalSSO.OnPortalChange)
+	adminID := uuid.New()
+	cuRole := roles[data.RoleCompanyUser]
+	f.create(&database.User{ID: &adminID, Name: "A", Username: "portaladmin", Email: "pa@example.test", RoleID: &cuRole, CompanyID: &companyID})
+	otherID := uuid.New()
+	superRole := roles[data.RoleSuperAdministrator]
+	f.create(&database.User{ID: &otherID, Name: "B", Username: "stray", Email: "stray@example.test", RoleID: &superRole, CompanyID: &companyID})
+
+	// portal branding of the company and the global one
+	branding := f.companies.BrandingService
+	otherCompany := f.company("Other")
+	for _, id := range []*uuid.UUID{&companyID, nil, &otherCompany} {
+		if err := branding.SetPortalImage(f.ctx, session, id, data.BrandingSlotLoginLogo, testPNG(t, 4, 4)); err != nil {
+			t.Fatalf("branding image: %v", err)
+		}
+		if _, err := branding.SetPortalText(f.ctx, session, id, strp("Title"), nil, nil); err != nil {
+			t.Fatalf("branding text: %v", err)
+		}
+	}
+	companyFolder := filepath.Join(branding.RootFolder, "portal", "company", companyID.String())
+	if _, err := os.Stat(filepath.Join(companyFolder, "login-logo.png")); err != nil {
+		t.Fatalf("company branding image: %v", err)
+	}
+
+	_, err := f.companies.DeleteByID(f.ctx, session, &companyID)
+	var v errs.ValidationError
+	if !errors.As(err, &v) || !strings.Contains(v.Err.Error(), "users") {
+		t.Fatalf("a user of another role must block the delete, got %v", err)
+	}
+	if err := f.db.Model(&database.User{}).Where("id = ?", otherID).Update("company_id", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.companies.DeleteByID(f.ctx, session, &companyID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	f.waitDeletes()
+	if f.exists(&database.Company{}, companyID) || f.exists(&database.CompanyPortalPolicy{}, policyID) || f.exists(&database.Domain{}, domainID) {
+		t.Fatal("the company, its portal policy and its portal domain must be removed")
+	}
+	if f.exists(&database.CompanyPortalSSO{}, ssoID) {
+		t.Fatal("the portal SSO config must be removed")
+	}
+	if f.exists(&database.AllowDeny{}, listID) {
+		t.Fatal("the network filter of the company must be removed")
+	}
+	if _, cached := portalSSO.clients[companyID]; cached {
+		t.Fatal("the SSO client of the company must be dropped")
+	}
+	var admin database.User
+	if err := f.db.Unscoped().Where("id = ?", adminID).First(&admin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !admin.DeletedAt.Valid || admin.CompanyID != nil {
+		t.Fatalf("the company admin must be removed and detached, got %+v", admin)
+	}
+	if !sessions.expiredCompany(companyID) {
+		t.Fatal("the portal sessions of the company must end when it is marked")
+	}
+	if _, err := os.Stat(companyFolder); !os.IsNotExist(err) {
+		t.Fatalf("the portal branding folder of the company must be removed, got %v", err)
+	}
+	var rows []database.PortalBranding
+	if err := f.db.Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("only the global and the other company branding rows must stay, got %d", len(rows))
+	}
+	for _, r := range rows {
+		if r.CompanyID != nil && *r.CompanyID == companyID {
+			t.Fatal("the portal branding row of the company must be removed")
+		}
+	}
+	for _, p := range []string{
+		filepath.Join(branding.RootFolder, "portal", "global", "login-logo.png"),
+		filepath.Join(branding.RootFolder, "portal", "company", otherCompany.String(), "login-logo.png"),
+	} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("other branding must stay: %v", err)
+		}
+	}
+}
+
+// TestCompanyListPortalState checks the companies list resolves the portal
+// state of each company from its own row: on only when the company turned
+// it on with a login host
+func TestCompanyListPortalState(t *testing.T) {
+	f := newPortalFixture(t)
+	c3 := f.company("c3")
+	host := f.domainOfType("portal-c1.test", model.DomainTypePortal, nil)
+	host3 := f.domainOfType("portal-c3.test", model.DomainTypePortal, nil)
+	if _, err := f.policy.Upsert(f.ctx, f.session, &f.c1, &model.CompanyPortalPolicy{Enabled: boolp(true), DomainID: &host}); err != nil {
+		t.Fatalf("c1: %v", err)
+	}
+	// a login host alone does not turn the portal on
+	if _, err := f.policy.Upsert(f.ctx, f.session, &c3, &model.CompanyPortalPolicy{DomainID: &host3}); err != nil {
+		t.Fatalf("c3: %v", err)
+	}
+	companies := &Company{
+		Common:                 f.policy.Common,
+		CompanyRepository:      &repository.Company{DB: f.db},
+		PortalPolicyRepository: &repository.CompanyPortalPolicy{DB: f.db},
+	}
+	result, err := companies.GetAll(f.ctx, f.session, &vo.QueryArgs{Limit: 50})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	want := map[uuid.UUID]string{
+		f.c1: model.PortalStateOn,
+		f.c2: model.PortalStateOff,
+		c3:   model.PortalStateOff,
+	}
+	for _, c := range result.Rows {
+		id := c.ID.MustGet()
+		if c.PortalState != want[id] {
+			t.Fatalf("company %s: want state %q, got %q", id, want[id], c.PortalState)
+		}
+	}
+	if len(result.Rows) != len(want) {
+		t.Fatalf("want %d companies, got %d", len(want), len(result.Rows))
 	}
 }

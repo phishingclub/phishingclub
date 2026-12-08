@@ -22,6 +22,8 @@
 <div
 	class="form-footer py-4 col-start-1 col-span-3 border-t-2 border-gray-200 dark:border-gray-700 w-full flex flex-row flex-wrap justify-end items-center gap-2 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 transition-colors duration-200"
 >
+	<!-- more actions of the form, such as Delete, at the left -->
+	<slot />
 	<button
 		type="reset"
 		on:click|preventDefault={onCloseModal}

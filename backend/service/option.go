@@ -600,6 +600,10 @@ func (o *Option) SetScimDomain(
 		if d.ProxyID.IsSpecified() && !d.ProxyID.IsNull() {
 			return errs.NewValidationError(errors.Errorf("domain %q is a proxy domain and cannot be used for SCIM", domain))
 		}
+		// a company portal login host serves the portal only
+		if d.IsPortal() {
+			return errs.NewValidationError(errors.Errorf("domain %q is a portal domain and cannot be used for SCIM", domain))
+		}
 	}
 	if err := o.setScimDomainValue(ctx, domain); err != nil {
 		return err

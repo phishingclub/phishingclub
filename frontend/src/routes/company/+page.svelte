@@ -168,7 +168,10 @@
 	</div>
 	<Table
 		reserveSelect
-		columns={[{ column: 'Name', size: 'large' }]}
+		columns={[
+			{ column: 'Name', size: 'large' },
+			{ column: 'Portal', size: 'small' }
+		]}
 		sortable={['name']}
 		hasData={!!companies.length}
 		hasNextPage={companiesHasNextPage}
@@ -181,35 +184,30 @@
 			<TableRow>
 				<TableCell wrap>
 					<a
-						class="pc-cell-link group w-full !flex items-center justify-between gap-2 min-h-10"
+						class="pc-cell-link w-full !flex items-center gap-2 py-1"
 						href={`/company/${company.id}`}
 						title="Open {company.name}"
 					>
-						<span class="flex min-w-0 items-center gap-2">
-							<span class="truncate">{company.name}</span>
-							{#if company.deletingAt}
-								<StatusBadge
-									tone={company.deleteFailure ? 'danger' : 'neutral'}
-									title={company.deleteFailure
-										? `The delete is waiting: ${company.deleteFailure}. Remove it and the delete continues on its own.`
-										: 'The company is deleted in the background with everything in it'}
-									>Deleting</StatusBadge
-								>
-							{/if}
-						</span>
-						<svg
-							class="h-4 w-4 shrink-0 text-gray-400 dark:text-gray-500 group-hover:text-slate-600 dark:group-hover:text-gray-200"
-							viewBox="0 0 20 20"
-							fill="currentColor"
-							aria-hidden="true"
-						>
-							<path
-								fill-rule="evenodd"
-								d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.17 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z"
-								clip-rule="evenodd"
-							/>
-						</svg>
+						<span class="truncate">{company.name}</span>
+						{#if company.deletingAt}
+							<StatusBadge
+								tone={company.deleteFailure ? 'danger' : 'neutral'}
+								title={company.deleteFailure
+									? `The delete is waiting: ${company.deleteFailure}. Remove it and the delete continues on its own.`
+									: 'The company is deleted in the background with everything in it'}
+								>Deleting</StatusBadge
+							>
+						{/if}
 					</a>
+				</TableCell>
+				<TableCell>
+					<div>
+						{#if company.portalState === 'on'}
+							<StatusBadge tone="success">On</StatusBadge>
+						{:else if company.portalState === 'off'}
+							<StatusBadge tone="neutral">Off</StatusBadge>
+						{/if}
+					</div>
 				</TableCell>
 			</TableRow>
 		{/each}

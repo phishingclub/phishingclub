@@ -20,6 +20,7 @@
 	export let inline = false;
 	// marks the field as invalid with a red border
 	export let error = false;
+	export let disabled = false;
 	// id of the help or error text that describes the field
 	export let ariaDescribedBy = null;
 	export let onSelect = (value) => {};
@@ -82,6 +83,7 @@
 
 	// Show dropdown when focused and there are options
 	const handleFocus = () => {
+		if (disabled) return;
 		activeFormElement.set(id);
 		// Don't open dropdown if we just selected something
 		if (!justSelected) {
@@ -113,8 +115,12 @@
 		onSelect(value);
 		// Focus the input field after selection without reopening dropdown
 		setTimeout(() => {
-			if (inputElement) {
+			if (inputElement && !inputElement.disabled) {
 				inputElement.focus();
+			} else {
+				// a field turned off by the selection takes no focus, so the
+				// next click must open the list
+				justSelected = false;
 			}
 		}, 0);
 	};
@@ -356,8 +362,9 @@
 				on:keydown={handleKeyDown}
 				on:click={handleFocus}
 				autocomplete="off"
+				{disabled}
 				style={optional && hasValue ? 'padding-right: 4rem;' : 'padding-right: 2.5rem;'}
-				class="w-full relative rounded-md py-2 text-slate-800 dark:text-gray-300 border border-transparent focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 bg-grayblue-light dark:bg-gray-900/60 dark:border-gray-700 font-normal cursor-pointer focus:cursor-text transition-colors duration-200 overflow-hidden text-ellipsis whitespace-nowrap {error
+				class="w-full relative rounded-md py-2 text-slate-800 dark:text-gray-300 border border-transparent focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 bg-grayblue-light dark:bg-gray-900/60 dark:border-gray-700 font-normal cursor-pointer focus:cursor-text disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200 overflow-hidden text-ellipsis whitespace-nowrap {error
 					? '!border-red-500 dark:!border-red-400'
 					: ''}"
 				class:pl-10={showDropdown}
@@ -375,7 +382,7 @@
 				/>
 			{/if}
 			<!-- Clear button for optional fields -->
-			{#if optional === true && hasValue}
+			{#if optional === true && hasValue && !disabled}
 				<button
 					class="absolute right-8 z-10 hover:opacity-70 transition-opacity"
 					type="button"
