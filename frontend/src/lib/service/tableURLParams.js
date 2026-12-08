@@ -1,12 +1,12 @@
 import { goto } from '$app/navigation';
-import { getPerPagePreference } from '$lib/store/preferences';
+import { getPerPagePreference, ACCEPTED_PER_PAGE_VALUES } from '$lib/store/preferences';
 
 const minPage = 1;
 const minPerPage = 10;
 const maxPerPage = 100;
 export const defaultStartPage = 1;
 export const defaultPerPage = getPerPagePreference();
-const acceptedPerPageValues = [10, 25, 50];
+const acceptedPerPageValues = ACCEPTED_PER_PAGE_VALUES;
 const defaultSortBy = 'updated_at';
 const defaultSortOrder = 'desc';
 

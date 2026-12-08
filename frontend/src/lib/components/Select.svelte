@@ -4,7 +4,7 @@
 
 <script>
 	import { onMount } from 'svelte';
-	import { setPerPagePreference } from '$lib/store/preferences';
+	import { setPerPagePreference, ACCEPTED_PER_PAGE_VALUES } from '$lib/store/preferences';
 
 	/**
 	 * @type {*|null}
@@ -46,7 +46,7 @@
 				}
 			}}
 		>
-			{#each [10, 25, 50] as option}
+			{#each ACCEPTED_PER_PAGE_VALUES as option}
 				{#if option === value}
 					<option value={option} selected>{option}</option>
 				{:else}

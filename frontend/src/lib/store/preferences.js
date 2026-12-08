@@ -5,7 +5,7 @@ const STORAGE_KEY_PER_PAGE = 'preference_per_page';
 
 // default values
 const DEFAULT_PER_PAGE = 10;
-const ACCEPTED_PER_PAGE_VALUES = [10, 25, 50];
+export const ACCEPTED_PER_PAGE_VALUES = [10, 25, 50, 100];
 
 /**
  * get the perPage preference from localStorage
