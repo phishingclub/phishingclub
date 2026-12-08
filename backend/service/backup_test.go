@@ -98,3 +98,27 @@ func TestClearBackupsRefusedWhileBackupRuns(t *testing.T) {
 		t.Fatalf("nothing should be deleted, %d entries left", len(entries))
 	}
 }
+
+func TestBackupFilesCopiesEveryDataFolder(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"assets", "attachments", "certs", "branding"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, dir, "f.txt"), []byte(dir), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nop := zap.NewNop().Sugar()
+	b := &Backup{Common: Common{Logger: nop, AuditLogger: nop}, FilePath: root}
+	dst := t.TempDir()
+	if err := b.backupFiles(dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"assets", "attachments", "certs", "branding"} {
+		got, err := os.ReadFile(filepath.Join(dst, dir, "f.txt"))
+		if err != nil || string(got) != dir {
+			t.Fatalf("%s not in the backup: %v", dir, err)
+		}
+	}
+}

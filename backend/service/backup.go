@@ -258,7 +258,7 @@ func (b *Backup) backupFiles(backupPath string) error {
 	// remove trailing slash if present for consistent path joining
 	filesPath := strings.TrimSuffix(b.FilePath, "/")
 
-	filesToBackup := []string{"assets", "attachments", "certs"}
+	filesToBackup := []string{"assets", "attachments", "certs", "branding"}
 
 	for _, dir := range filesToBackup {
 		srcPath := filepath.Join(filesPath, dir)

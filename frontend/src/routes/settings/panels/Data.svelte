@@ -307,8 +307,8 @@
 	<SettingsCard
 		title="Backup"
 		description={backupIncludesDatabase !== false
-			? 'Create a backup of database, assets, attachments and certificates.'
-			: 'Create a backup of assets, attachments and certificates.'}
+			? 'Create a backup of database, assets, attachments, certificates and branding.'
+			: 'Create a backup of assets, attachments, certificates and branding.'}
 	>
 		<div class="mt-2 space-y-4">
 			{#if availableBackups.length > 0}
@@ -632,12 +632,27 @@
 								<li>• Asset files</li>
 								<li>• Attachment files</li>
 								<li>• Certificate files</li>
+								<li>• Branding files (logo and login image)</li>
+							</ul>
+						</div>
+						<div class="bg-gray-50 dark:bg-gray-900/40 p-4 rounded-md">
+							<h3 class="font-semibold text-gray-900 dark:text-white mb-2">
+								What will not be backed up:
+							</h3>
+							<ul class="text-sm text-gray-700 dark:text-gray-300 space-y-1">
+								{#if backupIncludesDatabase === false}
+									<li>• The PostgreSQL database</li>
+								{/if}
+								<li>• config.json, keep a copy of it yourself</li>
+								<li>• Downloaded Geo IP and ASN packages, they are downloaded again</li>
+								<li>• The application binary</li>
 							</ul>
 						</div>
 						{#if backupIncludesDatabase === false}
 							<Note boxed tone="info">
-								The PostgreSQL database is not part of this backup. Back it up with pg_dump or the
-								backups of your database service.
+								This install runs on PostgreSQL, so the backup holds the files only. Back up the
+								database with pg_dump or the backups of your database service. The backup file
+								contains DATABASE_NOT_INCLUDED.txt as a reminder.
 							</Note>
 						{/if}
 
@@ -652,7 +667,7 @@
 								<li>
 									• Only the 3 most recent backups are kept (older ones are automatically deleted)
 								</li>
-								<li>• The backup does not include config.json or the application binary</li>
+								<li>• Backups are stored on the server, download them to keep them elsewhere</li>
 							</ul>
 						</div>
 					</div>
