@@ -3465,9 +3465,9 @@
 				{:else if currentStep === 5}
 					<!-- Review Step -->
 					<FormColumns id={'step-5'}>
-						<div class="w-full max-w-2xl min-w-0">
+						<div class="w-full max-w-5xl min-w-0">
 							<div class="space-y-4 w-full">
-								<!-- First Row: Basic Info and Recipients -->
+								<!-- Summary: one grid so boxes in a row share top and bottom -->
 								<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 									<!-- Basic Information -->
 									<div
@@ -3613,10 +3613,7 @@
 											{/if}
 										</div>
 									</div>
-								</div>
 
-								<!-- Second Row: Email and Schedule -->
-								<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 									<!-- Email/API Sender Information -->
 									<div
 										class="min-w-0 bg-white dark:bg-gray-900/40 p-4 sm:p-5 rounded-lg ring-1 ring-gray-200 dark:ring-gray-700 transition-colors duration-200"

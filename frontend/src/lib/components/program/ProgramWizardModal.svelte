@@ -3295,7 +3295,7 @@
 				</FormColumns>
 			{:else if currentStep === 4}
 				<FormColumns id={'step-4'}>
-					<div class="w-full max-w-2xl min-w-0">
+					<div class="w-full max-w-5xl min-w-0">
 						<div class="space-y-4 w-full">
 							{#if forecast.rows.length}
 								<div class={reviewCardClass}>
