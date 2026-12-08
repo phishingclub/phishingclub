@@ -245,12 +245,12 @@
 				// close button goes last
 				return;
 			} else if (
-				el.hasAttribute('data-modal-nav') ||
+				el.closest('[data-modal-nav]') ||
 				(el instanceof HTMLButtonElement &&
 					(el.textContent?.trim() === 'Next' || el.textContent?.trim() === 'Previous'))
 			) {
-				// wizard navigation is marked with data-modal-nav, the text match covers
-				// older wizards
+				// a wizard footer is marked with data-modal-nav (on the footer or a button),
+				// the text match covers older wizards
 				navigationButtons.push(el);
 			} else {
 				// all other elements (form fields, form control buttons, etc.) go first

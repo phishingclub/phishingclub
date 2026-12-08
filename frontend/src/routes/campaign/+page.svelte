@@ -4126,6 +4126,7 @@
 				{/if}
 				<FormError message={modalError} />
 				<div
+					data-modal-nav
 					class="sticky bottom-0 z-20 -mx-4 sm:-mx-8 px-4 sm:px-8 py-4 mt-2 flex flex-wrap items-center justify-between gap-2 border-t-2 border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 transition-colors duration-200"
 				>
 					{#if currentStep > 1}

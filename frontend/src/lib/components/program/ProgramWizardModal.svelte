@@ -1415,11 +1415,30 @@
 		if (body) body.scrollTop = 0;
 	};
 
+	// after a step change focus moves off the footer button: step 1 takes its first
+	// field, later steps take the step itself so Tab starts at the first field of it
+	const focusStep = async () => {
+		await tick();
+		const container = document.getElementById(`step-${currentStep}`);
+		if (!container) return;
+		if (currentStep > 1) {
+			container.setAttribute('tabindex', '-1');
+			container.style.outline = 'none';
+			container.focus({ preventScroll: true });
+			return;
+		}
+		const first = container.querySelector(
+			'input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled])'
+		);
+		if (first instanceof HTMLElement) first.focus({ preventScroll: true });
+	};
+
 	const goToStep = (step) => {
 		modalError = '';
 		errors = {};
 		currentStep = step;
 		scrollWizardTop();
+		focusStep();
 	};
 
 	const nextStep = () => {
@@ -3411,6 +3430,7 @@
 			{/if}
 			<FormError message={modalError} />
 			<div
+				data-modal-nav
 				class="sticky bottom-0 z-20 -mx-4 sm:-mx-8 px-4 sm:px-8 py-4 mt-2 flex flex-wrap items-center justify-between gap-2 border-t-2 border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 transition-colors duration-200"
 			>
 				{#if currentStep > 1}
