@@ -2791,6 +2791,18 @@ func (s *Server) getProxyCookieValue(c *gin.Context) string {
 	return ""
 }
 
+// httpHandler is the handler of the plain HTTP server. ACME HTTP-01 requests
+// for a pending challenge are answered first, before any host or portal logic.
+// Every other request goes on to the normal handler unchanged.
+func (s *Server) httpHandler(r *gin.Engine) http.Handler {
+	next := s.handlerFor(r, false)
+	if s.certMagicConfig == nil {
+		return next
+	}
+	issuer := certmagic.NewACMEIssuer(s.certMagicConfig, certmagic.DefaultACME)
+	return issuer.HTTPChallengeHandler(next)
+}
+
 func (s *Server) StartHTTP(
 	r *gin.Engine,
 	conf *config.Config,
@@ -2803,15 +2815,12 @@ func (s *Server) StartHTTP(
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to listen on %s due to: %s", addr, err)
 	}
-	s.HTTPServer = s.defaultServer(s.handlerFor(r, false), false)
+	s.HTTPServer = s.defaultServer(s.httpHandler(r), false)
 
 	go func() {
 		s.logger.Debugw("starting phishing HTTP server",
 			"address", addr,
 		)
-		// handle on-demand http TLS challenges
-		myACME := certmagic.NewACMEIssuer(s.certMagicConfig, certmagic.DefaultACME)
-		myACME.HTTPChallengeHandler(r)
 		err := s.HTTPServer.Serve(ln)
 		if err != nil && err != http.ErrServerClosed {
 			s.logger.Fatalw("failed to start phishing HTTP server",

@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/gin-gonic/gin"
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/middleware"
@@ -136,5 +139,55 @@ func TestSetJA4IgnoresClientHeader(t *testing.T) {
 		if got := g.GetString(middleware.ContextKeyJA4); got != want {
 			t.Errorf("%s: context value is %q, want %q", remoteAddr, got, want)
 		}
+	}
+}
+
+// TestHTTPHandlerAnswersAcmeChallenge checks the HTTP server answers a pending
+// HTTP-01 challenge for its host and leaves every other request to the engine
+func TestHTTPHandlerAnswersAcmeChallenge(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := certmagic.NewDefault()
+	cfg.Storage = &certmagic.FileStorage{Path: t.TempDir()}
+	issuer := certmagic.NewACMEIssuer(cfg, certmagic.ACMEIssuer{CA: "https://acme.test/directory"})
+	cfg.Issuers = []certmagic.Issuer{issuer}
+	// the stored form of a challenge another solver put there
+	key := path.Join(
+		"acme", certmagic.StorageKeys.Safe(issuer.IssuerKey()),
+		"challenge_tokens", certmagic.StorageKeys.Safe("pending.test")+".json",
+	)
+	chal := `{"type":"http-01","token":"tok123","keyAuthorization":"tok123.thumb",` +
+		`"identifier":{"type":"dns","value":"pending.test"}}`
+	if err := cfg.Storage.Store(context.Background(), key, []byte(chal)); err != nil {
+		t.Fatal(err)
+	}
+
+	engine := gin.New()
+	engine.NoRoute(func(c *gin.Context) { c.String(http.StatusTeapot, "engine") })
+	s := &Server{certMagicConfig: cfg, logger: zap.NewNop().Sugar()}
+	h := s.httpHandler(engine)
+
+	do := func(host, target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	const acmePath = "/.well-known/acme-challenge/tok123"
+
+	if rec := do("pending.test", acmePath); rec.Code != http.StatusOK || rec.Body.String() != "tok123.thumb" {
+		t.Fatalf("pending challenge: code %d body %q", rec.Code, rec.Body.String())
+	}
+	// a host with no pending challenge reaches the engine
+	if rec := do("other.test", acmePath); rec.Code != http.StatusTeapot {
+		t.Fatalf("other host: code %d, want engine", rec.Code)
+	}
+	// a wrong token on the pending host is not answered
+	if rec := do("pending.test", "/.well-known/acme-challenge/nope"); rec.Code != http.StatusTeapot {
+		t.Fatalf("wrong token: code %d, want engine", rec.Code)
+	}
+	// ordinary paths are untouched
+	if rec := do("pending.test", "/x"); rec.Code != http.StatusTeapot {
+		t.Fatalf("normal path: code %d, want engine", rec.Code)
 	}
 }
