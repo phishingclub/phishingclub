@@ -3,18 +3,21 @@
 	import Datetime from '../Datetime.svelte';
 	import RelativeTime from '../RelativeTime.svelte';
 
-	/** @type {string} */
-	export let value = '';
-	export let isDate = false;
-	export let hideHours = false;
-	export let isRelative = false; // relative time
-	export let alignText = '';
-	/** on phones show the text on up to two lines; use only on the main name column */
-	export let wrap = false;
+	// isRelative shows relative time
+	// wrap shows the text on up to two lines on phones; use only on the main name column
 	// hideBelow 'sm', 'md', 'lg', 'xl' or '2xl' hides the cell below that screen size
-	export let hideBelow = '';
+	let {
+		value = '',
+		isDate = false,
+		hideHours = false,
+		isRelative = false,
+		alignText = '',
+		wrap = false,
+		hideBelow = '',
+		children
+	} = $props();
 
-	$: hasValue = value !== null && value !== undefined && value !== '' && value !== false;
+	let hasValue = $derived(value !== null && value !== undefined && value !== '' && value !== false);
 </script>
 
 <td
@@ -44,8 +47,8 @@
 		{:else}
 			<span class="pc-cell-text">{value ?? ''}</span>
 		{/if}
-	{:else if $$slots.default}
-		<slot />
+	{:else if children}
+		{@render children()}
 	{:else}
 		<span class="text-slate-400 dark:text-gray-500">-</span>
 	{/if}

@@ -1,4 +1,4 @@
-<script context="module">
+<script module>
 	let instanceCount = 0;
 </script>
 
@@ -6,12 +6,11 @@
 	import { onMount } from 'svelte';
 	import { setPerPagePreference, ACCEPTED_PER_PAGE_VALUES } from '$lib/store/preferences';
 
-	/**
-	 * @type {*|null}
-	 */
-	export let pagination = null;
+	/** @type {{ pagination?: *|null }} */
+	let { pagination = null } = $props();
 
-	let value = pagination?.perPage;
+	// svelte-ignore state_referenced_locally
+	let value = $state(pagination?.perPage);
 	const selectId = `per-page-${++instanceCount}`;
 
 	const setSearch = () => {
@@ -40,7 +39,7 @@
 			id={selectId}
 			aria-label="Rows per page"
 			bind:value
-			on:change={() => {
+			onchange={() => {
 				if (pagination && pagination.perPage !== null) {
 					setSearch();
 				}

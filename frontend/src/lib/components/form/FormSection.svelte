@@ -1,12 +1,15 @@
-<script context="module">
+<script module>
 	let instanceCount = 0;
 </script>
 
 <script>
 	// one heading style for sections inside modal forms
-	export let title = '';
-	// extra classes for the section wrapper, such as a width cap
-	export let css = '';
+	let {
+		title = '',
+		// extra classes for the section wrapper, such as a width cap
+		css = '',
+		children
+	} = $props();
 
 	const headingId = `form-section-${++instanceCount}`;
 </script>
@@ -19,6 +22,6 @@
 		{title}
 	</h3>
 	<div class="space-y-1">
-		<slot />
+		{@render children?.()}
 	</div>
 </section>

@@ -46,56 +46,55 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let form = null;
-	let contextCompanyID = null;
-	let formValues = {
+	let form = $state(null);
+	let contextCompanyID = $state(null);
+	let formValues = $state({
 		id: '',
 		name: '',
 		companyID: '',
 		url: '',
 		secret: ''
-	};
-	let webhooks = [];
-	let webhooksHasNextPage = true;
+	});
+	let webhooks = $state.raw([]);
+	let webhooksHasNextPage = $state(true);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (w) => globalButtonDisabledAttributes(w, contextCompanyID).disabled;
-	$: selectablePageIds = webhooks
-		.filter((w) => !globalButtonDisabledAttributes(w, contextCompanyID).disabled)
-		.map((w) => w.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = webhooks.length > 0;
+	let selectablePageIds = $derived(
+		webhooks
+			.filter((w) => !globalButtonDisabledAttributes(w, contextCompanyID).disabled)
+			.map((w) => w.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(webhooks.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({ ids: [...$selection], deleteFn: api.webhook.delete, noun: 'webhook' });
 		await refreshWebhooks();
 		return { success: true };
 	};
-	let modalError = '';
+	let modalError = $state('');
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTestModalVisible = false;
-	let isTableLoading = false;
-	let modalMode = null;
-	let modalText = '';
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTestModalVisible = $state(false);
+	let isTableLoading = $state(false);
+	let modalMode = $state(null);
 
-	let testResponse = {
+	let testResponse = $state({
 		url: null,
 		status: null,
 		body: null
-	};
+	});
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
-	$: {
-		modalText = getModalText('webhook', modalMode);
-	}
+	let modalText = $derived(getModalText('webhook', modalMode));
 
 	// hook
 	onMount(() => {
@@ -311,17 +310,17 @@
 <HeadTitle title="Webhooks" />
 <main>
 	<Headline docSlug="webhooks">Webhooks</Headline>
-	<BigButton on:click={openCreateModal}>New webhook</BigButton>
+	<BigButton onclick={openCreateModal}>New webhook</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="webhook"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(state) => selection.setPageSelection(selectablePageIds, state)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			...(contextCompanyID ? [{ column: 'Scope', size: 'small' }] : [])
@@ -339,13 +338,13 @@
 					<TableCellCheckbox
 						checked={$selection.has(webhook.id)}
 						disabled={isRowDisabled(webhook)}
-						on:change={() => selection.toggle(webhook.id)}
+						onchange={() => selection.toggle(webhook.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<button
 						class="block w-full py-1 text-left"
-						on:click={() => {
+						onclick={() => {
 							openEditModal(webhook.id);
 						}}
 						{...globalButtonDisabledAttributes(webhook, contextCompanyID)}
@@ -361,17 +360,17 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openEditModal(webhook.id)}
+							onclick={() => openEditModal(webhook.id)}
 							{...globalButtonDisabledAttributes(webhook, contextCompanyID)}
 						/>
 						<TableCopyButton
 							title={'Copy'}
-							on:click={() => openCopyModal(webhook.id)}
+							onclick={() => openCopyModal(webhook.id)}
 							{...globalButtonDisabledAttributes(webhook, contextCompanyID)}
 						/>
-						<TableViewButton name="Send test" on:click={() => openTestModal(webhook.id)} />
+						<TableViewButton name="Send test" onclick={() => openTestModal(webhook.id)} />
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(webhook)}
+							onclick={() => openDeleteAlert(webhook)}
 							{...globalButtonDisabledAttributes(webhook, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -382,7 +381,7 @@
 
 	<Modal headerText={modalText} visible={isModalVisible} onClose={closeCreateModal} {isSubmitting}>
 		<div class="max-w-full sm:max-w-[36rem]">
-			<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+			<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 				<FormColumns>
 					<FormColumn>
 						<div class="flex flex-col w-full sm:w-[26rem]">
@@ -459,7 +458,7 @@
 		<div
 			class="sticky bottom-0 z-10 -mx-4 sm:-mx-8 px-4 sm:px-8 py-4 border-t-2 border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex justify-end transition-colors duration-200"
 		>
-			<Button variant="secondary" type="button" on:click={closeTestModal}>Close</Button>
+			<Button variant="secondary" type="button" onclick={closeTestModal}>Close</Button>
 		</div>
 	</Modal>
 	<DeleteAlert

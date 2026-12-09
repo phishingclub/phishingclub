@@ -1,8 +1,6 @@
 <script>
 	/** @type {*} */
-	export let page = null;
-	export let plural;
-	export let colspan = 100;
+	let { page = null, plural, colspan = 100 } = $props();
 </script>
 
 <tr data-empty-result class="bg-pleasant-gray dark:bg-gray-800/40 transition-colors duration-200">

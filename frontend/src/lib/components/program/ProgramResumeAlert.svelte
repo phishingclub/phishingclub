@@ -2,10 +2,9 @@
 	// asks before a paused program is resumed
 	import Alert from '$lib/components/Alert.svelte';
 
-	export let visible = false;
-	export let name = '';
-	/** @type {() => Promise<any>} */
-	export let onConfirm;
+	/** @type {{ visible?: boolean, name?: string, onConfirm: () => Promise<any> }} */
+	let { visible = $bindable(), name = '', onConfirm } = $props();
+	if (visible === undefined) visible = false;
 </script>
 
 <Alert headline="resume program" tone="affirmative" ok="Resume" bind:visible {onConfirm}>

@@ -1,20 +1,19 @@
 <script>
-	import { createEventDispatcher } from 'svelte';
-
-	/** @type {'none'|'some'|'all'} */
-	export let state = 'none';
-	// non-interactive placeholder used while the table skeleton is showing, so
-	// the checkbox column keeps its width and the columns do not shift on load
-	export let disabled = false;
-
-	const dispatch = createEventDispatcher();
+	let {
+		/** @type {'none'|'some'|'all'} */
+		state = 'none',
+		// non-interactive placeholder used while the table skeleton is showing, so
+		// the checkbox column keeps its width and the columns do not shift on load
+		disabled = false,
+		ontoggleAll
+	} = $props();
 
 	// clicking selects every page row unless they are all selected already
 	const onToggle = () => {
 		if (disabled) {
 			return;
 		}
-		dispatch('toggleAll', state !== 'all');
+		ontoggleAll?.(state !== 'all');
 	};
 </script>
 
@@ -31,7 +30,7 @@
 			class="peer sr-only"
 			checked={state === 'all'}
 			{disabled}
-			on:change={onToggle}
+			onchange={onToggle}
 			tabindex={disabled ? -1 : 0}
 		/>
 		<div

@@ -4,8 +4,8 @@
 	import BrandingImage from '$lib/components/BrandingImage.svelte';
 
 	onMount(() => loadBranding());
-	$: logoSrc = headerLogoSrc($branding);
-	$: display = brandingDisplayFor($branding, BRANDING_SLOT.headerLogo);
+	const logoSrc = $derived(headerLogoSrc($branding));
+	const display = $derived(brandingDisplayFor($branding, BRANDING_SLOT.headerLogo));
 </script>
 
 <div

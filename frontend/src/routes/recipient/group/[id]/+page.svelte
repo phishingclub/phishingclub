@@ -48,7 +48,7 @@
 	const appStateService = AppStateService.instance;
 
 	// local state
-	let contextCompanyID = '';
+	let contextCompanyID = $state('');
 	// display names for the dynamic group filter fields
 	const filterFieldLabels = {
 		position: 'Position',
@@ -60,7 +60,7 @@
 	};
 
 	// bindings
-	let groupValues = {
+	let groupValues = $state({
 		id: null,
 		name: null,
 		companyID: null,
@@ -69,51 +69,52 @@
 		filterValue: null,
 		deletingAt: null,
 		deleteFailure: ''
-	};
-	let recipientSearch = '';
-	let searchOptions = [];
+	});
+	let recipientSearch = $state('');
+	let searchOptions = $state.raw([]);
 	let searchMap = new BiMap({});
-	let addRecipientForm = null;
+	let addRecipientForm = $state(null);
 	let mapToSelectableRecipients = new BiMap({});
-	let selectedAddRecipients = [];
-	let selectedAddRecipientsPaginatedChunk = [];
+	let selectedAddRecipients = $state.raw([]);
+	let selectedAddRecipientsPaginatedChunk = $state.raw([]);
 	let allAddRecipientsInGroup = [];
 
-	let importForm = null;
-	let importError = '';
-	let importFormValues = {
-		recipients: [],
+	let importForm = $state(null);
+	let importError = $state('');
+	// replaced whole, never changed in place, so no deep proxy over a large import
+	let importRecipients = $state.raw([]);
+	let importFormValues = $state({
 		ignoreOverwriteEmptyFields: true
-	};
-	let csvSkippedRows = [];
+	});
+	let csvSkippedRows = $state.raw([]);
 	// the first line of each chosen file that is not UTF-8, sent with the import
 	let csvNotUTF8 = [];
 	// set when the server refused the chosen files as not UTF-8, the next file
 	// chosen starts the list again so the fixed file replaces the refused rows
 	let csvNotUTF8Refused = false;
-	let importResult = null;
-	let isImportResultModalVisible = false;
+	let importResult = $state.raw(null);
+	let isImportResultModalVisible = $state(false);
 	const tableImportParams = newTableParams({ sortBy: 'email' });
-	let selectedRecipientsImportPaginatedChunk = [];
-	let isImportModalVisible = false;
+	let selectedRecipientsImportPaginatedChunk = $state.raw([]);
+	let isImportModalVisible = $state(false);
 
 	// create and update recipient
 	let recipientModal;
 
 	// local state
-	let isAddRecipientModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = false;
-	let addRecipientError = '';
-	let recipients = [];
+	let isAddRecipientModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
+	let addRecipientError = $state('');
+	let recipients = $state.raw([]);
 	const tableParams = newTableParams({ sortBy: 'email' });
 	const tableURLParams = newTableURLParams();
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		email: null
-	};
+	});
 
 	// hooks
 	onMount(() => {
@@ -167,9 +168,11 @@
 	// a group being deleted can not be changed, the page is read again until
 	// the delete is done
 	let loadFailing = false;
-	$: groupAttrs = groupValues.deletingAt
-		? { disabled: true, title: 'The group is being deleted' }
-		: globalButtonDisabledAttributes(groupValues, contextCompanyID);
+	let groupAttrs = $derived(
+		groupValues.deletingAt
+			? { disabled: true, title: 'The group is being deleted' }
+			: globalButtonDisabledAttributes(groupValues, contextCompanyID)
+	);
 	const deletingRefreshEvery = 5000;
 	let deletingTimer = null;
 	let pageGone = false;
@@ -186,7 +189,9 @@
 			watchDeleting(!!groupValues.deletingAt);
 		}, deletingRefreshEvery);
 	};
-	$: watchDeleting(!!groupValues.deletingAt);
+	$effect(() => {
+		watchDeleting(!!groupValues.deletingAt);
+	});
 	onDestroy(() => {
 		pageGone = true;
 		clearTimeout(deletingTimer);
@@ -333,7 +338,7 @@
 		try {
 			isSubmitting = true;
 			const res = await api.recipient.importToGroup({
-				recipients: importFormValues.recipients,
+				recipients: importRecipients,
 				groupID: $page.params.id,
 				ignoreOverwriteEmptyFields: importFormValues.ignoreOverwriteEmptyFields,
 				companyID: contextCompanyID,
@@ -384,7 +389,7 @@
 			csvNotUTF8Refused = false;
 			csvNotUTF8 = [];
 			csvSkippedRows = [];
-			importFormValues.recipients = [];
+			importRecipients = [];
 			importError = '';
 		}
 		try {
@@ -401,10 +406,10 @@
 					console.info(`CSV import: ${result.skipped.length} rows skipped`, result.skipped);
 				}
 
-				importFormValues.recipients = importFormValues.recipients.concat(
+				importRecipients = importRecipients.concat(
 					result.recipients.filter(
 						(recipient) =>
-							!importFormValues.recipients.some(
+							!importRecipients.some(
 								(existingRecipient) => existingRecipient.email === recipient.email
 							)
 					)
@@ -431,21 +436,18 @@
 	};
 
 	const refreshImportsPaginated = async () => {
-		selectedRecipientsImportPaginatedChunk = getPaginatedChunkWithParams(
-			importFormValues.recipients,
-			{
-				page: tableImportParams.currentPage,
-				perPage: tableImportParams.perPage,
-				search: tableImportParams.search,
-				sortBy: tableImportParams.sortBy,
-				sortOrder: tableImportParams.sortOrder
-			}
-		);
+		selectedRecipientsImportPaginatedChunk = getPaginatedChunkWithParams(importRecipients, {
+			page: tableImportParams.currentPage,
+			perPage: tableImportParams.perPage,
+			search: tableImportParams.search,
+			sortBy: tableImportParams.sortBy,
+			sortOrder: tableImportParams.sortOrder
+		});
 	};
 
 	/** @param {string} email */
 	const onClickRemoveImportRecipient = (email) => {
-		importFormValues.recipients = importFormValues.recipients.filter((r) => r.email !== email);
+		importRecipients = importRecipients.filter((r) => r.email !== email);
 		refreshImportsPaginated();
 	};
 
@@ -479,7 +481,7 @@
 	};
 
 	// the edit action follows the recipient scope, and nothing changes while the group is deleted
-	$: recipientAttrs = (recipient) =>
+	const recipientAttrs = (recipient) =>
 		groupValues.deletingAt
 			? { disabled: true, title: 'The group is being deleted' }
 			: globalButtonDisabledAttributes(recipient, contextCompanyID);
@@ -510,7 +512,7 @@
 		isImportModalVisible = false;
 		importForm.reset();
 		importError = '';
-		importFormValues.recipients = [];
+		importRecipients = [];
 		selectedRecipientsImportPaginatedChunk = [];
 		tableImportParams.reset();
 	};
@@ -558,11 +560,11 @@
 		<div
 			class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3 mt-6 mb-10 [&>button]:m-0 [&>button:first-child]:col-span-2"
 		>
-			<BigButton on:click={openCreateRecipientModal} {...groupAttrs}>New recipient</BigButton>
-			<BigButton variant="secondary" on:click={openAddRecipientsModal} {...groupAttrs}
+			<BigButton onclick={openCreateRecipientModal} {...groupAttrs}>New recipient</BigButton>
+			<BigButton variant="secondary" onclick={openAddRecipientsModal} {...groupAttrs}
 				>Add recipients</BigButton
 			>
-			<BigButton variant="secondary" on:click={openImportModal} {...groupAttrs}
+			<BigButton variant="secondary" onclick={openImportModal} {...groupAttrs}
 				>Import from CSV</BigButton
 			>
 		</div>
@@ -632,15 +634,15 @@
 				<TableCellEmpty />
 				<TableCellAction>
 					<TableDropDownEllipsis>
-						<TableViewButton on:click={() => goto(`/recipient/${recipient.id}`)} />
+						<TableViewButton onclick={() => goto(`/recipient/${recipient.id}`)} />
 						<TableUpdateButton
-							on:click={() => openUpdateRecipientModal(recipient.id)}
+							onclick={() => openUpdateRecipientModal(recipient.id)}
 							{...recipientAttrs(recipient)}
 						/>
 						{#if !groupValues.isDynamic}
 							<TableDeleteButton
 								name="Remove from group"
-								on:click={() => openDeleteAlert(recipient)}
+								onclick={() => openDeleteAlert(recipient)}
 								{...groupAttrs}
 							></TableDeleteButton>
 						{/if}
@@ -664,7 +666,7 @@
 		onClose={closeAddRecipientModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onClickAddRecipients} bind:bindTo={addRecipientForm} {isSubmitting}>
+		<FormGrid onsubmit={onClickAddRecipients} bind:bindTo={addRecipientForm} {isSubmitting}>
 			<FormColumns>
 				<!-- one stacked column: search on top, picked recipients below -->
 				<FormColumn stretch>
@@ -696,7 +698,7 @@
 										<TableCellAction>
 											<TableDropDownEllipsis>
 												<TableDeleteButton
-													on:click={() => onClickDeselectAddRecipient(recipient.id)}
+													onclick={() => onClickDeselectAddRecipient(recipient.id)}
 													{...globalButtonDisabledAttributes(recipient, contextCompanyID)}
 												></TableDeleteButton>
 											</TableDropDownEllipsis>
@@ -728,7 +730,7 @@
 		onClose={closeImportModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onClickImport} bind:bindTo={importForm} {isSubmitting}>
+		<FormGrid onsubmit={onClickImport} bind:bindTo={importForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<div class="flex flex-col py-2 w-full sm:w-72">
@@ -736,7 +738,7 @@
 							accept=".csv"
 							toolTipText="Select a CSV file to import recipients"
 							multiple={true}
-							on:change={onHandleCSVFile}>Files</FileField
+							onchange={onHandleCSVFile}>Files</FileField
 						>
 						<CheckboxField
 							toolTipText="Ignores empty fields in the CSV file on existing recipients"
@@ -751,7 +753,7 @@
 					</div>
 				</FormColumn>
 				<FormColumn overflowX={true}>
-					{#if importFormValues.recipients.length}
+					{#if importRecipients.length}
 						<Table
 							columns={[
 								{ column: 'Email', size: 'large' },
@@ -779,7 +781,7 @@
 								'misc',
 								'language'
 							]}
-							hasData={!!importFormValues.recipients.length}
+							hasData={!!importRecipients.length}
 							plural="recipients"
 							pagination={tableImportParams}
 						>
@@ -800,7 +802,7 @@
 									<TableCellAction>
 										<TableDropDownEllipsis>
 											<TableDeleteButton
-												on:click={() => onClickRemoveImportRecipient(recipient.email)}
+												onclick={() => onClickRemoveImportRecipient(recipient.email)}
 												{...globalButtonDisabledAttributes(recipient, contextCompanyID)}
 											></TableDeleteButton>
 										</TableDropDownEllipsis>
@@ -817,7 +819,7 @@
 			<FormFooter
 				closeModal={closeImportModal}
 				{isSubmitting}
-				disabled={!importFormValues.recipients.length}
+				disabled={!importRecipients.length}
 			/>
 		</FormGrid>
 	</Modal>
@@ -1052,7 +1054,7 @@
 					</div>
 
 					<div class="mt-4 flex justify-end">
-						<Button on:click={() => (isImportResultModalVisible = false)}>Close</Button>
+						<Button onclick={() => (isImportResultModalVisible = false)}>Close</Button>
 					</div>
 				</div>
 			</div>

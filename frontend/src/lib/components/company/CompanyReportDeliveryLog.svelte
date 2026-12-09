@@ -10,7 +10,7 @@
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
 
 	// the company whose delivery log is shown
-	export let companyId;
+	let { companyId } = $props();
 
 	const tableURLParams = newTableURLParams({
 		sortBy: 'date',
@@ -19,9 +19,9 @@
 		noScroll: true
 	});
 
-	let rows = [];
-	let hasNextPage = false;
-	let isLoading = false;
+	let rows = $state.raw([]);
+	let hasNextPage = $state(false);
+	let isLoading = $state(false);
 
 	const refresh = async () => {
 		try {

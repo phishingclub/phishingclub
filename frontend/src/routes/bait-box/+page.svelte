@@ -1,5 +1,5 @@
 <script>
-	import { onMount, onDestroy, tick } from 'svelte';
+	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { API } from '$lib/api/api.js';
 	import { newTableURLParams } from '$lib/service/tableURLParams.js';
@@ -51,20 +51,20 @@
 	const rawApi = API.instance;
 	const tableURLParams = newTableURLParams({ sortBy: 'name', sortOrder: 'asc' });
 
-	let registries = [];
-	let selectedRegistryId = '';
+	let registries = $state.raw([]);
+	let selectedRegistryId = $state('');
 	// reachability per registry id:
 	// { state: 'checking' | 'ok' | 'refused' | 'error' | 'incompatible', reason }.
 	// the list loads without contacting any registry, then each one is probed on its
 	// own so a registry that is down never holds up the page.
-	let registryStatus = {};
+	let registryStatus = $state.raw({});
 	// set when the package browse call fails, so the grid shows an unreachable state
 	// instead of the no matches empty state. cleared on a successful load.
-	let browseError = '';
-	let allPackages = [];
-	let tagColors = {}; // tag name -> color token from the registry, for chip colors
-	let installed = [];
-	let installedLoading = false;
+	let browseError = $state('');
+	let allPackages = $state.raw([]);
+	let tagColors = $state.raw({}); // tag name -> color token from the registry, for chip colors
+	let installed = $state.raw([]);
+	let installedLoading = $state(false);
 	// an update reports each resource that kept a local edit as a skipped entry
 	// "<type> <name> kept (local edit...)". matches keptLocalEdit in the backend.
 	const KEPT_LOCAL_EDIT = 'kept (local edit';
@@ -105,86 +105,83 @@
 	}
 	// top level view: browse the selected Bait Box, or list every install. the
 	// installed view also lists installs whose Bait Box is gone or not reachable.
-	let activeView = 'browse';
-	let visibleRows = [];
-	let hasNextPage = false;
+	let activeView = $state('browse');
+	let visibleRows = $state.raw([]);
+	let hasNextPage = $state(false);
 	// toolbar filter: all, installed, available (not installed) or updates.
-	let installFilter = 'all';
+	let installFilter = $state('all');
 	// toolbar filter by package type: 'all' or a raw type key (page, email, ...).
-	let typeFilter = 'all';
+	let typeFilter = $state('all');
 	// the distinct types present in the current registry, for the type filter options.
-	$: availableTypes = [...new Set(allPackages.map((p) => p.type).filter(Boolean))].sort();
+	let availableTypes = $derived([...new Set(allPackages.map((p) => p.type).filter(Boolean))].sort());
 	// how many packages each type holds, shown in the type filter so an operator sees the
 	// spread at a glance.
-	$: typeCounts = allPackages.reduce((m, p) => {
+	let typeCounts = $derived(allPackages.reduce((m, p) => {
 		if (p.type) m[p.type] = (m[p.type] || 0) + 1;
 		return m;
-	}, {});
-	$: typeOptions = availableTypes.map((t) => ({ value: t, label: typeOptionLabel(t) }));
+	}, {}));
+	let typeOptions = $derived(availableTypes.map((t) => ({ value: t, label: typeOptionLabel(t) })));
 	// toolbar filter by namespace: '' or a namespace of the current registry.
-	let namespaceFilter = '';
-	$: namespaceOptions = iaNamespaces.map((n) => ({ value: n, label: n }));
+	let namespaceFilter = $state('');
+	let namespaceOptions = $derived(iaNamespaces.map((n) => ({ value: n, label: n })));
 	// toolbar filter by tag: '' or a tag carried by a package of the current registry.
-	let tagFilter = '';
-	$: availableTags = [...new Set(allPackages.flatMap((p) => p.tags || []).filter(Boolean))].sort();
-	$: tagOptions = availableTags.map((t) => ({ value: t, label: t }));
-	// a namespace or tag the current registry does not hold filters nothing.
-	$: if (namespaceFilter && !iaNamespaces.includes(namespaceFilter)) namespaceFilter = '';
-	$: if (tagFilter && !availableTags.includes(tagFilter)) tagFilter = '';
+	let tagFilter = $state('');
+	let availableTags = $derived([...new Set(allPackages.flatMap((p) => p.tags || []).filter(Boolean))].sort());
+	let tagOptions = $derived(availableTags.map((t) => ({ value: t, label: t })));
 
 	// add registry modal
-	let showAddRegistry = false;
-	let addSubmitting = false;
-	let addForm = null;
-	let regName = '';
-	let regURL = '';
-	let regToken = '';
-	let regInsecure = 'false';
-	let regAllowCode = false;
-	let addError = '';
+	let showAddRegistry = $state(false);
+	let addSubmitting = $state(false);
+	let addForm = $state(null);
+	let regName = $state('');
+	let regURL = $state('');
+	let regToken = $state('');
+	let regInsecure = $state('false');
+	let regAllowCode = $state(false);
+	let addError = $state('');
 
 	// edit registry modal. the token field stays blank and only overwrites the
 	// stored token when the operator types a new one.
-	let showEditRegistry = false;
-	let editSubmitting = false;
-	let editForm = null;
-	let editRegId = '';
-	let editName = '';
-	let editURL = '';
-	let editToken = '';
-	let editInsecure = 'false';
-	let editAllowCode = false;
-	let editClearToken = false;
-	let editHadToken = false;
-	let editError = '';
+	let showEditRegistry = $state(false);
+	let editSubmitting = $state(false);
+	let editForm = $state(null);
+	let editRegId = $state('');
+	let editName = $state('');
+	let editURL = $state('');
+	let editToken = $state('');
+	let editInsecure = $state('false');
+	let editAllowCode = $state(false);
+	let editClearToken = $state(false);
+	let editHadToken = $state(false);
+	let editError = $state('');
 
 	// package detail modal
-	let showDetail = false;
-	let detail = null;
-	let detailFull = null; // full inspect result (files, variables, dependencies)
-	let detailLoading = false;
-	let detailError = '';
-	let openFiles = {}; // which file rows are expanded
+	let showDetail = $state(false);
+	let detail = $state.raw(null);
+	let detailFull = $state.raw(null); // full inspect result (files, variables, dependencies)
+	let detailLoading = $state(false);
+	let detailError = $state('');
+	let openFiles = $state.raw({}); // which file rows are expanded
 
 	// required values modal
-	let showVars = false;
-	let varsSubmitting = false;
-	let varsForm = null;
-	let varDefs = []; // [{name,type,description,key,scope}]
+	let showVars = $state(false);
+	let varsSubmitting = $state(false);
+	let varsForm = $state(null);
+	let varDefs = $state.raw([]); // [{name,type,description,key,scope}]
 	// values keyed as varKeyOf gives.
-	let varValues = {};
+	let varValues = $state({});
 	// the key the server reads a variable's value under. it is the name unless the
 	// bundle keeps a value per package, where scope names that package.
 	const varKeyOf = (d) => d.key || d.name;
-	let varsError = '';
-	let pending = null;
+	let varsError = $state('');
+	let pending = $state.raw(null);
 
 	// some required variables must be chosen from the operator's own existing
 	// entities rather than typed. the backend marks these with a pick kind. the
 	// names the operator already has, per kind, fill those selects. the chosen
 	// value is always the entity name, which the install resolves by.
-	let pickEntities = {};
-	let pickLoading = false;
+	let pickEntities = $state.raw({});
+	let pickLoading = $state(false);
 	// each pick kind maps to the list call that returns the operator's entities of
 	// that kind. companyID is null here because Bait Box installs at the global
 	// scope. a large page is fetched through fetchAllRows so every entity is listed.
@@ -278,23 +275,23 @@
 	// pick variables the operator cannot satisfy because they own no entity of that
 	// kind yet. every value asked for here is required, so while these exist the
 	// install is blocked. drives the up front notice and the disabled submit.
-	$: missingPickDefs = (varDefs || []).filter(
+	let missingPickDefs = $derived((varDefs || []).filter(
 		(d) => d.pick && !pickLoading && !(pickEntities[d.pick] || []).length
-	);
-	$: installBlockedByMissing = missingPickDefs.length > 0;
+	));
+	let installBlockedByMissing = $derived(missingPickDefs.length > 0);
 
 	// delete alerts
-	let removeInstallVisible = false;
-	let removeInstallTarget = null;
+	let removeInstallVisible = $state(false);
+	let removeInstallTarget = $state.raw(null);
 	// what the uninstall would affect, read from the server when the confirm opens.
-	let removePreview = null;
-	let removePreviewLoading = false;
-	let removePreviewError = '';
-	let removeRegistryVisible = false;
+	let removePreview = $state.raw(null);
+	let removePreviewLoading = $state(false);
+	let removePreviewError = $state('');
+	let removeRegistryVisible = $state(false);
 
 	// update confirmation
-	let confirmUpdateVisible = false;
-	let confirmUpdateInst = null;
+	let confirmUpdateVisible = $state(false);
+	let confirmUpdateInst = $state.raw(null);
 
 	function openUpdate(inst) {
 		confirmUpdateInst = inst;
@@ -311,11 +308,11 @@
 	// update conflicts: when an update has items that need a choice, such as content
 	// the user edited, the backend returns the conflicts and changes nothing. the
 	// user picks a resolution per conflict, then the update is resubmitted with them.
-	let conflictsVisible = false;
-	let conflictInst = null;
+	let conflictsVisible = $state(false);
+	let conflictInst = $state.raw(null);
 	let conflictVariables = {};
-	let conflictList = []; // [{resourceType, sourceName, currentName, reason}]
-	let conflictChoices = {}; // "<resourceType>:<sourceName>" -> keep | overwrite | both
+	let conflictList = $state.raw([]); // [{resourceType, sourceName, currentName, reason}]
+	let conflictChoices = $state.raw({}); // "<resourceType>:<sourceName>" -> keep | overwrite | both
 	const conflictKey = (c) => `${c.resourceType}:${c.sourceName}`;
 	const CHOICE_LABELS = { keep: 'Keep mine', overwrite: 'Overwrite', both: 'Keep both' };
 	const choiceLabel = (v) => CHOICE_LABELS[v] || 'Keep mine';
@@ -337,15 +334,15 @@
 	// or used elsewhere: keep it installed on its own, or uninstall it.
 	const MEMBER_LABELS = { keep: 'Keep installed', remove: 'Uninstall' };
 	const isMemberConflict = (c) => c.resourceType === 'member';
-	$: fileConflicts = conflictList.filter((c) => !isMemberConflict(c));
+	let fileConflicts = $derived(conflictList.filter((c) => !isMemberConflict(c)));
 	// a conflict with a reason waits for a choice without any local edit.
-	$: conflictsHaveReason = fileConflicts.some((c) => c.reason);
+	let conflictsHaveReason = $derived(fileConflicts.some((c) => c.reason));
 	// an asset conflict with filterLoss can wait for a choice without any local
 	// edit: the new version takes allow/deny lists off the asset.
-	$: conflictsHaveFilterLoss = fileConflicts.some((c) => c.filterLoss);
-	$: memberConflicts = conflictList.filter(isMemberConflict);
+	let conflictsHaveFilterLoss = $derived(fileConflicts.some((c) => c.filterLoss));
+	let memberConflicts = $derived(conflictList.filter(isMemberConflict));
 	// the keep both note is only shown when one of the conflicts offers it.
-	$: conflictsOfferBoth = fileConflicts.some((c) => conflictOptions(c).includes('Keep both'));
+	let conflictsOfferBoth = $derived(fileConflicts.some((c) => conflictOptions(c).includes('Keep both')));
 	function openConflicts(inst, variables, conflicts) {
 		conflictInst = inst;
 		conflictVariables = variables || {};
@@ -374,10 +371,10 @@
 	// current template of that kind. the backend answers 409 with the templates it
 	// would overwrite and changes nothing; on confirm the request is resent with
 	// those kinds plus the values and conflict choices already given.
-	let rtOverwriteVisible = false;
-	let rtOverwriteList = []; // [{kind, templateId, name, customized, sourceName, packageId}]
+	let rtOverwriteVisible = $state(false);
+	let rtOverwriteList = $state.raw([]); // [{kind, templateId, name, customized, sourceName, packageId}]
 	// {kind: 'install', p, variables} or {kind: 'update', inst, variables, resolutions}
-	let rtOverwritePending = null;
+	let rtOverwritePending = $state.raw(null);
 	const RT_KIND_LABELS = { simulation: 'simulation', training: 'training' };
 	const rtKindLabel = (k) => RT_KIND_LABELS[k] || k;
 	function openReportTemplateOverwrite(list, p) {
@@ -400,10 +397,10 @@
 	// bulk update: update every package that has an update available, keeping any
 	// local edits and skipping packages that need variables or have conflicts with a
 	// reason (those are done one by one). no per package prompts during the loop.
-	let updateAllVisible = false;
+	let updateAllVisible = $state(false);
 	// updateAllRegistryId limits update all to one Bait Box; empty means every
 	// connected Bait Box.
-	let updateAllRegistryId = '';
+	let updateAllRegistryId = $state('');
 	function openUpdateAll(registryId = '') {
 		updateAllRegistryId = registryId;
 		updateAllVisible = true;
@@ -501,30 +498,30 @@
 	// namespaces, that is not installed yet. the server works out the order and what
 	// each install asks for. the values are collected once, then the packages are
 	// installed one by one with no prompts and the outcome of each is listed.
-	let installAllVisible = false;
+	let installAllVisible = $state(false);
 	// plan (reading the plan), review (values and summary), run, done.
-	let iaPhase = 'plan';
+	let iaPhase = $state('plan');
 	// the namespace to install, or '' for every namespace.
-	let iaScope = '';
-	let iaPlan = null;
-	let iaError = '';
+	let iaScope = $state('');
+	let iaPlan = $state.raw(null);
+	let iaError = $state('');
 	// one field per variable name and kind, shared by every package that reads it.
-	let iaFields = [];
+	let iaFields = $state.raw([]);
 	// field id to the value typed or picked.
-	let iaValues = {};
-	let iaFormError = '';
-	let iaForm = null;
+	let iaValues = $state({});
+	let iaFormError = $state('');
+	let iaForm = $state(null);
 	// the outcome of each package: {id, state: installed | skipped | failed, note}.
-	let iaResults = [];
+	let iaResults = $state.raw([]);
 	// install calls started in this run, and packages installed by it.
-	let iaCallCount = 0;
-	let iaInstalledCount = 0;
-	let iaCurrent = '';
-	let iaStop = false;
+	let iaCallCount = $state(0);
+	let iaInstalledCount = $state(0);
+	let iaCurrent = $state('');
+	let iaStop = $state(false);
 	// packages a stopped run never got to.
-	let iaNotStarted = 0;
+	let iaNotStarted = $state(0);
 	// which result lists show every row instead of the first few.
-	let iaShowAll = {};
+	let iaShowAll = $state.raw({});
 	// counts plan loads, so the answer to an older one is dropped.
 	let iaPlanSeq = 0;
 	const IA_ALL_NAMESPACES = 'All namespaces';
@@ -532,20 +529,19 @@
 	const IA_LIST_SHOWN = 8;
 	// how many installs the install order lists.
 	const IA_ORDER_SHOWN = 20;
-	$: iaNamespaces = [...new Set(allPackages.map((p) => p.namespace).filter(Boolean))].sort();
-	$: iaScopeOptions =
-		iaNamespaces.length > 1 ? [IA_ALL_NAMESPACES, ...iaNamespaces] : [...iaNamespaces];
-	$: iaScopeLabel = iaScope || selectedRegistryName || 'this Bait Box';
+	let iaNamespaces = $derived([...new Set(allPackages.map((p) => p.namespace).filter(Boolean))].sort());
+	let iaScopeOptions = $derived(iaNamespaces.length > 1 ? [IA_ALL_NAMESPACES, ...iaNamespaces] : [...iaNamespaces]);
+	let iaScopeLabel = $derived(iaScope || selectedRegistryName || 'this Bait Box');
 	// packages of the selected Bait Box that are not installed, for the toolbar button.
-	$: registryAvailableCount = allPackages.filter(
+	let registryAvailableCount = $derived(allPackages.filter(
 		(p) => !installedByKey[`${selectedRegistryId}/${packageId(p)}`]
-	).length;
+	).length);
 	// what the plan installs when every install works: the packages installed on
 	// their own (run), the ones another package brings along (covered, id to the
 	// package that brings it) and the ones left out up front (blocked).
-	$: iaSim = iaSimulate(iaPlan);
-	$: iaRequiredFields = iaFields.filter((f) => f.required);
-	$: iaOptionalFields = iaFields.filter((f) => !f.required);
+	let iaSim = $derived(iaSimulate(iaPlan));
+	let iaRequiredFields = $derived(iaFields.filter((f) => f.required));
+	let iaOptionalFields = $derived(iaFields.filter((f) => !f.required));
 
 	function iaSimulate(plan) {
 		const run = [];
@@ -750,7 +746,7 @@
 		for (const p of iaPlan.packages) {
 			const done = (state, note) => {
 				results.push({ id: p.id, state, note });
-				iaResults = results;
+				iaResults = [...results];
 			};
 			if (installedNow.has(p.id)) {
 				done('installed', '');
@@ -805,16 +801,16 @@
 		await loadInstalled();
 		refreshInstalledResources();
 	}
-	$: iaSkipped = iaResults.filter((r) => r.state === 'skipped');
-	$: iaFailed = iaResults.filter((r) => r.state === 'failed');
-	$: iaResultGroups = [
+	let iaSkipped = $derived(iaResults.filter((r) => r.state === 'skipped'));
+	let iaFailed = $derived(iaResults.filter((r) => r.state === 'failed'));
+	let iaResultGroups = $derived([
 		{ key: 'failed', title: 'Failed', rows: iaFailed },
 		{ key: 'skipped', title: 'Left out', rows: iaSkipped }
-	].filter((g) => g.rows.length);
-	$: iaFieldGroups = [
+	].filter((g) => g.rows.length));
+	let iaFieldGroups = $derived([
 		{ key: 'required', title: 'Values', fields: iaRequiredFields },
 		{ key: 'optional', title: 'Optional values', fields: iaOptionalFields }
-	].filter((g) => g.fields.length);
+	].filter((g) => g.fields.length));
 	const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 	// leaving the page stops the run after the package being installed.
 	onDestroy(() => {
@@ -824,37 +820,37 @@
 	// install modal: preview the package and collect its variable inputs inline, then
 	// install in one step. the required variables flow downstream (409 missing) stays as
 	// a safety net.
-	let confirmInstallVisible = false;
-	let confirmInstallPkg = null;
+	let confirmInstallVisible = $state(false);
+	let confirmInstallPkg = $state.raw(null);
 	// the full inspect result for the package being installed, so the modal can show what
 	// the package contains and render its variable inputs. kept apart from the detail
 	// modal's detailFull so the two modals never overwrite each other.
-	let confirmInstallFull = null;
-	let confirmInstallLoading = false;
-	let confirmInstallError = '';
-	$: confirmBrokenDeps = confirmInstallFull?.brokenDependencies || [];
+	let confirmInstallFull = $state.raw(null);
+	let confirmInstallLoading = $state(false);
+	let confirmInstallError = $state('');
+	let confirmBrokenDeps = $derived(confirmInstallFull?.brokenDependencies || []);
 	// referenced packages the token may not read. they may exist, so they get the token
 	// message rather than the missing package one, and they block the install too.
-	$: confirmRefusedDeps = confirmInstallFull?.refusedDependencies || [];
+	let confirmRefusedDeps = $derived(confirmInstallFull?.refusedDependencies || []);
 	// the packages this install would write that run code on the server, and whether
 	// the Bait Box allows them. a blocked install is disabled like a broken one.
-	$: confirmCodePackages = confirmInstallFull?.codePackages || [];
-	$: confirmCodeBlocked = !!confirmInstallFull?.codeBlocked;
+	let confirmCodePackages = $derived(confirmInstallFull?.codePackages || []);
+	let confirmCodeBlocked = $derived(!!confirmInstallFull?.codeBlocked);
 	// the variable inputs collected in the install modal, keyed as varKeyOf gives and
 	// filled from each variable default when the manifest loads, picks excepted.
-	let installVars = {};
-	let installVarsError = '';
-	let installVarsSubmitting = false;
-	let installForm = null;
+	let installVars = $state({});
+	let installVarsError = $state('');
+	let installVarsSubmitting = $state(false);
+	let installForm = $state(null);
 	// the variables declared by the package being installed.
-	$: installVarDefs = confirmInstallFull?.variables || [];
+	let installVarDefs = $derived(confirmInstallFull?.variables || []);
 	// required pick variables the operator cannot satisfy because they own no entity of
 	// that kind yet. derived from the install manifest so it stays separate from the
 	// update required values modal, which derives its own missing set from varDefs.
-	$: installMissingPickDefs = installVarDefs.filter(
+	let installMissingPickDefs = $derived(installVarDefs.filter(
 		(d) => d.required && d.pick && !pickLoading && !(pickEntities[d.pick] || []).length
-	);
-	$: installBlocked = installMissingPickDefs.length > 0;
+	));
+	let installBlocked = $derived(installMissingPickDefs.length > 0);
 	// the one message for a package that references packages missing on the Bait Box.
 	function brokenBundleMessage(deps) {
 		const what =
@@ -974,25 +970,25 @@
 
 	// the select shows readable names (not ids): options are names, the chosen name
 	// resolves back to its id, matching how other pages drive TextFieldSelect.
-	$: registryOptions = registries.map((r) => r.name);
-	$: selectedRegistry = registries.find((r) => r.id === selectedRegistryId) || null;
-	$: selectedRegistryName = selectedRegistry ? selectedRegistry.name : '';
-	$: selectedStatus = selectedRegistry ? registryStatus[selectedRegistry.id] : null;
-	$: installedByKey = (() => {
+	let registryOptions = $derived(registries.map((r) => r.name));
+	let selectedRegistry = $derived(registries.find((r) => r.id === selectedRegistryId) || null);
+	let selectedRegistryName = $derived(selectedRegistry ? selectedRegistry.name : '');
+	let selectedStatus = $derived(selectedRegistry ? registryStatus[selectedRegistry.id] : null);
+	let installedByKey = $derived.by(() => {
 		const m = {};
 		for (const i of installed) m[`${i.registryId}/${i.packageId}`] = i;
 		return m;
-	})();
-	$: updatesCount = installed.filter((i) => i.updateAvailable).length;
-	$: registryUpdatesCount = installed.filter(
+	});
+	let updatesCount = $derived(installed.filter((i) => i.updateAvailable).length);
+	let registryUpdatesCount = $derived(installed.filter(
 		(i) => i.updateAvailable && i.registryId === selectedRegistryId
-	).length;
-	$: updateAllRegistryName = updateAllRegistryId
+	).length);
+	let updateAllRegistryName = $derived(updateAllRegistryId
 		? registries.find((r) => r.id === updateAllRegistryId)?.name || ''
-		: '';
-	$: installedRows = [...installed].sort((a, b) =>
+		: '');
+	let installedRows = $derived([...installed].sort((a, b) =>
 		String(a.packageId || '').localeCompare(String(b.packageId || ''))
-	);
+	));
 
 	// the Bait Box an install came from, or null when it was removed.
 	function installRegistryName(i) {
@@ -1149,42 +1145,39 @@
 	function isMetaFile(path) {
 		return /(^|\/)data\.ya?ml$/i.test(path);
 	}
-	$: detailFiles = detailFull?.files
+	let detailFiles = $derived(detailFull?.files
 		? [...detailFull.files].sort((a, b) => Number(isMetaFile(a.path)) - Number(isMetaFile(b.path)))
-		: [];
+		: []);
 	// the first real content file (the html or js, not the meta file) opens by
 	// default so the package content is visible without a click.
-	$: primaryFilePath =
-		detailFiles.find((f) => f.kind === 'text' && !isMetaFile(f.path))?.path || '';
+	let primaryFilePath = $derived(detailFiles.find((f) => f.kind === 'text' && !isMetaFile(f.path))?.path || '');
 
 	// preview gallery for the detail modal: every resolvable screenshot, and the
 	// thumbnail the user is currently viewing. resets to the first image on open.
-	let galleryIndex = 0;
-	$: detailPreviews =
-		detail && detail.previewImages
+	let galleryIndex = $state(0);
+	let detailPreviews = $derived(detail && detail.previewImages
 			? detail.previewImages.map((_, i) => previewSrcAt(detail, i)).filter(Boolean)
-			: [];
-	$: if (detail) galleryIndex = 0;
+			: []);
 	// the installed record for the open detail package, so the modal can show the
 	// installed version alongside the latest one.
-	$: detailInst = detail ? installFor(detail) : null;
+	let detailInst = $derived(detail ? installFor(detail) : null);
 	// referenced packages that no longer resolve on the Bait Box; a bundle with any
 	// of these cannot be installed, so the detail view refuses install with a reason.
 	// uninstalling an existing install is unaffected (it uses local records), so this
 	// only gates a fresh install.
-	$: brokenDeps = detailFull?.brokenDependencies || [];
-	$: refusedDeps = detailFull?.refusedDependencies || [];
+	let brokenDeps = $derived(detailFull?.brokenDependencies || []);
+	let refusedDeps = $derived(detailFull?.refusedDependencies || []);
 
 	// the enlarged preview overlay shows one screenshot at full size. zoomIndex is the
 	// index into detailPreviews being shown, or -1 when the overlay is closed.
-	let zoomIndex = -1;
-	$: zoomOpen = zoomIndex >= 0 && zoomIndex < detailPreviews.length;
+	let zoomIndex = $state(-1);
+	let zoomOpen = $derived(zoomIndex >= 0 && zoomIndex < detailPreviews.length);
 	// zoomFull shows the screenshot at its real pixel size inside a scroll box,
 	// instead of shrunk to fit the window. zoomCanGrow is false when the
 	// screenshot already shows at its real size, so there is nothing to enlarge.
-	let zoomFull = false;
-	let zoomCanGrow = false;
-	let zoomBox = null;
+	let zoomFull = $state(false);
+	let zoomCanGrow = $state(false);
+	let zoomBox = $state.raw(null);
 	function openZoom(i) {
 		zoomIndex = i;
 		zoomFull = false;
@@ -1230,11 +1223,11 @@
 	// group the inspect file list so the detail modal can show one tab per
 	// resource category. content is everything that is neither an asset nor a
 	// manifest, so nothing is dropped.
-	$: assetFiles = detailFiles.filter((f) => !isManifestFile(f.path) && /^assets\//i.test(f.path));
-	$: manifestFiles = detailFiles.filter((f) => isManifestFile(f.path));
+	let assetFiles = $derived(detailFiles.filter((f) => !isManifestFile(f.path) && /^assets\//i.test(f.path)));
+	let manifestFiles = $derived(detailFiles.filter((f) => isManifestFile(f.path)));
 	// the settings a package sets per asset file, keyed by the file path in the
 	// archive so the assets tab can show them on the matching file row.
-	$: assetMetaByFile = Object.fromEntries((detailFull?.assets || []).map((a) => [a.file, a]));
+	let assetMetaByFile = $derived(Object.fromEntries((detailFull?.assets || []).map((a) => [a.file, a])));
 	// the variable a value is when it is exactly one @@NAME@@ token, which the
 	// installer fills, such as a filter chosen at install.
 	function tokenVar(v) {
@@ -1243,13 +1236,13 @@
 	}
 	// the paths of files declared as email attachments, so they are shown in the
 	// attachments section rather than loose in the content tab.
-	$: attachmentPaths = new Set((detailFull?.attachments || []).map((a) => a.file));
-	$: contentFiles = detailFiles.filter(
+	let attachmentPaths = $derived(new Set((detailFull?.attachments || []).map((a) => a.file)));
+	let contentFiles = $derived(detailFiles.filter(
 		(f) => !isManifestFile(f.path) && !/^assets\//i.test(f.path) && !attachmentPaths.has(f.path)
-	);
+	));
 	// each attachment paired with its matching file so the details tab can show a
 	// thumbnail, size and type alongside the declared name and flags.
-	$: attachmentList = (detailFull?.attachments || []).map((a) => {
+	let attachmentList = $derived((detailFull?.attachments || []).map((a) => {
 		const file = (detailFull?.files || []).find((f) => f.path === a.file);
 		const basename = a.file.split('/').pop();
 		const display = (a.name || '').trim() || basename;
@@ -1261,12 +1254,12 @@
 			size: file?.size,
 			kind: file?.kind
 		};
-	});
+	}));
 	// show the owning email name per attachment only when more than one email
 	// contributes attachments, otherwise it is noise.
-	$: attachmentEmailNames = new Set(attachmentList.map((a) => a.emailName).filter(Boolean));
-	$: showAttachmentEmailName = attachmentEmailNames.size > 1;
-	$: detailTabs = [
+	let attachmentEmailNames = $derived(new Set(attachmentList.map((a) => a.emailName).filter(Boolean)));
+	let showAttachmentEmailName = $derived(attachmentEmailNames.size > 1);
+	let detailTabs = $derived([
 		{ id: 'details', label: 'Details' },
 		...(contentFiles.length
 			? [{ id: 'content', label: (detail && typeLabel(detail.type)) || 'Content' }]
@@ -1274,22 +1267,19 @@
 		...(attachmentList.length ? [{ id: 'attachments', label: 'Attachments' }] : []),
 		...(assetFiles.length ? [{ id: 'assets', label: 'Assets' }] : []),
 		...(manifestFiles.length ? [{ id: 'manifest', label: 'Manifest' }] : [])
-	];
-	let activeDetailTab = 'details';
-	$: if (detail) activeDetailTab = 'details';
-	$: activeFiles =
-		activeDetailTab === 'content'
+	]);
+	let activeDetailTab = $state('details');
+	let activeFiles = $derived(activeDetailTab === 'content'
 			? contentFiles
 			: activeDetailTab === 'assets'
 				? assetFiles
 				: activeDetailTab === 'manifest'
 					? manifestFiles
-					: [];
+					: []);
 
 	// per file view mode in the content tab: source (monaco) or a rendered html
 	// preview. defaults to source and clears when a different package opens.
-	let fileView = {};
-	$: if (detail) fileView = {};
+	let fileView = $state.raw({});
 	function setFileView(path, mode) {
 		fileView = { ...fileView, [path]: mode };
 	}
@@ -1362,20 +1352,15 @@
 		visibleRows = rows.slice(start, start + per);
 	}
 
-	// filter the grid whenever a toolbar filter changes. driving recompute from
-	// the state (not only the select callback) makes the filtering apply reliably.
-	$: installFilter, typeFilter, namespaceFilter, tagFilter, recompute();
-
 	// the Updates option is offered only while this Bait Box has updates.
-	$: hasUpdates = allPackages.some(
+	let hasUpdates = $derived(allPackages.some(
 		(p) => installedByKey[`${selectedRegistryId}/${packageId(p)}`]?.updateAvailable
-	);
-	$: installFilterOptions = [
+	));
+	let installFilterOptions = $derived([
 		{ value: 'installed', label: 'Installed' },
 		{ value: 'available', label: 'Available' },
 		...(hasUpdates ? [{ value: 'updates', label: 'Updates' }] : [])
-	];
-	$: if (installFilter === 'updates' && !hasUpdates) installFilter = 'all';
+	]);
 
 	async function loadRegistries() {
 		const res = await api.registry.list();
@@ -1549,6 +1534,9 @@
 
 	async function openDetail(p) {
 		detail = p;
+		galleryIndex = 0;
+		activeDetailTab = 'details';
+		fileView = {};
 		showDetail = true;
 		await loadDetailFull();
 	}
@@ -1703,7 +1691,7 @@
 		loadPickEntities(varDefs);
 	}
 	// what the required values modal finishes, for its text.
-	$: varsAction = pending?.kind === 'update' ? 'update' : 'install';
+	let varsAction = $derived(pending?.kind === 'update' ? 'update' : 'install');
 	async function submitVars() {
 		// a required pick whose entity kind the operator owns none of cannot be satisfied
 		// here. say so plainly with the kinds to create, not a cryptic "<name> is required".
@@ -1758,18 +1746,18 @@
 		if (res.success) removePreview = res.data?.preview || null;
 		else removePreviewError = serverError(res, 'Could not check which campaigns use this package');
 	}
-	$: removeCampaigns = removePreview?.campaigns || [];
-	$: removeCampaignCount = removePreview?.campaignCount || 0;
-	$: removeChanged = removePreview?.changed || [];
-	$: removeChangedCount = removePreview?.changedCount || 0;
-	$: removeChangedOpen = removeChanged.some((c) => c.openToEveryone);
-	$: removeUserAssetCount = removePreview?.userAssetCount || 0;
-	$: removePrograms = removePreview?.programs || [];
-	$: removeProgramCount = removePreview?.programCount || removePrograms.length;
-	$: removeProgramsBlock = !!removePreview?.programsBlock || removePrograms.some((p) => p.blocks);
-	$: removeChangedAssets = removePreview?.changedAssets || [];
-	$: removeChangedAssetCount = removePreview?.changedAssetCount || 0;
-	$: removeChangedAssetsOpen = removeChangedAssets.some((a) => a.openToEveryone);
+	let removeCampaigns = $derived(removePreview?.campaigns || []);
+	let removeCampaignCount = $derived(removePreview?.campaignCount || 0);
+	let removeChanged = $derived(removePreview?.changed || []);
+	let removeChangedCount = $derived(removePreview?.changedCount || 0);
+	let removeChangedOpen = $derived(removeChanged.some((c) => c.openToEveryone));
+	let removeUserAssetCount = $derived(removePreview?.userAssetCount || 0);
+	let removePrograms = $derived(removePreview?.programs || []);
+	let removeProgramCount = $derived(removePreview?.programCount || removePrograms.length);
+	let removeProgramsBlock = $derived(!!removePreview?.programsBlock || removePrograms.some((p) => p.blocks));
+	let removeChangedAssets = $derived(removePreview?.changedAssets || []);
+	let removeChangedAssetCount = $derived(removePreview?.changedAssetCount || 0);
+	let removeChangedAssetsOpen = $derived(removeChangedAssets.some((a) => a.openToEveryone));
 	// where an asset is served, its domain and path, or the path for a global asset.
 	function assetWhere(a) {
 		return a.domainName ? `${a.domainName}/${a.path}` : a.path;
@@ -1781,11 +1769,11 @@
 		if (a.unfiltered && !a.openToEveryone) lines.push('No filter left on this asset');
 		return lines;
 	}
-	$: removeEdited = removePreview?.edited || [];
-	$: removeMembers = removePreview?.members || [];
-	$: removeUsedBy = removePreview?.usedBy || [];
-	$: removeKeptLists = removePreview?.keptLists || [];
-	$: removeBlocked = removePreview?.blocked || [];
+	let removeEdited = $derived(removePreview?.edited || []);
+	let removeMembers = $derived(removePreview?.members || []);
+	let removeUsedBy = $derived(removePreview?.usedBy || []);
+	let removeKeptLists = $derived(removePreview?.keptLists || []);
+	let removeBlocked = $derived(removePreview?.blocked || []);
 	// who holds a blocked item, naming the few the preview lists and counting the rest.
 	function blockedUsers(b) {
 		const names = (b.usedBy || []).join(', ');
@@ -1880,11 +1868,11 @@
 		}
 		return bullets;
 	}
-	$: removeInstallList = buildRemoveList(
+	let removeInstallList = $derived(buildRemoveList(
 		$installedResources,
 		removeInstallTarget,
 		removePreview ? removeMembers : null
-	);
+	));
 	// the bullet list for the update confirm: the concrete content updated, and an honest
 	// line about local edits. a local edit is kept unless the new version also changed that
 	// same item, in which case the resolve step asks what to do, so the text must not
@@ -1909,7 +1897,7 @@
 		);
 		return bullets;
 	}
-	$: updateInstallList = buildUpdateList($installedResources, confirmUpdateInst);
+	let updateInstallList = $derived(buildUpdateList($installedResources, confirmUpdateInst));
 	async function confirmRemoveInstall() {
 		if (!removeInstallTarget) return { success: false };
 		const res = await api.registry.uninstall(removeInstallTarget.id);
@@ -1934,6 +1922,26 @@
 		}
 		return { ...res, error: serverError(res, 'Could not remove the Bait Box') };
 	}
+
+	// a namespace or tag the current registry does not hold filters nothing.
+	$effect.pre(() => {
+		if (namespaceFilter && !iaNamespaces.includes(namespaceFilter)) namespaceFilter = '';
+	});
+	$effect.pre(() => {
+		if (tagFilter && !availableTags.includes(tagFilter)) tagFilter = '';
+	});
+	$effect.pre(() => {
+		if (installFilter === 'updates' && !hasUpdates) installFilter = 'all';
+	});
+	// filter the grid whenever a toolbar filter changes. driving recompute from
+	// the state (not only the select callback) makes the filtering apply reliably.
+	$effect.pre(() => {
+		installFilter;
+		typeFilter;
+		namespaceFilter;
+		tagFilter;
+		untrack(recompute);
+	});
 
 	onMount(() => {
 		loadTagColors();
@@ -1993,10 +2001,10 @@
 					>
 						<TableDropDownEllipsis>
 							{#if registryAvailableCount && !browseError}
-								<TableDropDownButton name="Install all" on:click={openInstallAll} />
+								<TableDropDownButton name="Install all" onclick={openInstallAll} />
 							{/if}
-							<TableDropDownButton name="Edit" on:click={openEditRegistry} />
-							<TableDeleteButton name="Remove" on:click={() => (removeRegistryVisible = true)} />
+							<TableDropDownButton name="Edit" onclick={openEditRegistry} />
+							<TableDeleteButton name="Remove" onclick={() => (removeRegistryVisible = true)} />
 						</TableDropDownEllipsis>
 					</div>
 				{/if}
@@ -2005,7 +2013,7 @@
 	</div>
 	{#if registries.length}
 		<!-- adding a Bait Box stays a visible primary action so a second one is discoverable -->
-		<BigButton on:click={openAddRegistry}>Add Bait Box</BigButton>
+		<BigButton onclick={openAddRegistry}>Add Bait Box</BigButton>
 	{/if}
 
 	<nav class="border-b border-gray-200 dark:border-gray-700" class:mt-6={!registries.length}>
@@ -2017,7 +2025,7 @@
 					id={`bb-view-${view.id}`}
 					aria-selected={activeView === view.id}
 					aria-controls={`bb-view-panel-${view.id}`}
-					on:click={() => (activeView = view.id)}
+					onclick={() => (activeView = view.id)}
 					class="px-6 py-3 text-sm font-medium border-b-2 transition-colors
 						{activeView === view.id
 						? 'border-cta-blue dark:border-highlight-blue text-cta-blue dark:text-highlight-blue'
@@ -2039,7 +2047,7 @@
 						<Button
 							size="small"
 							css="!w-auto shrink-0 whitespace-nowrap px-5"
-							on:click={() => openUpdateAll()}>Update all ({updatesCount})</Button
+							onclick={() => openUpdateAll()}>Update all ({updatesCount})</Button
 						>
 					</div>
 				{/if}
@@ -2078,9 +2086,9 @@
 							<TableCellAction>
 								<TableDropDownEllipsis>
 									{#if st.kind === 'updateAvailable' && regName}
-										<TableDropDownButton name="Update" on:click={() => openUpdate(i)} />
+										<TableDropDownButton name="Update" onclick={() => openUpdate(i)} />
 									{/if}
-									<TableDeleteButton name="Uninstall" on:click={() => openRemoveInstall(i)} />
+									<TableDeleteButton name="Uninstall" onclick={() => openRemoveInstall(i)} />
 								</TableDropDownEllipsis>
 							</TableCellAction>
 						</TableRow>
@@ -2130,7 +2138,7 @@
 							Add a Bait Box to browse and install ready made content.
 						</p>
 					</div>
-					<Button on:click={openAddRegistry}>Add Bait Box</Button>
+					<Button onclick={openAddRegistry}>Add Bait Box</Button>
 				</div>
 			{:else}
 				<!-- same layout as the Table toolbar: rows per page and filters on the left,
@@ -2145,7 +2153,7 @@
 							label="Status"
 							options={installFilterOptions}
 							value={installFilter === 'all' ? '' : installFilter}
-							on:change={(e) => onInstallFilterSelect(e.detail)}
+							onchange={(v) => onInstallFilterSelect(v)}
 						/>
 						{#if availableTypes.length}
 							<TableFilterSelect
@@ -2153,7 +2161,7 @@
 								label="Type"
 								options={typeOptions}
 								value={typeFilter === 'all' ? '' : typeFilter}
-								on:change={(e) => onTypeFilterSelect(e.detail)}
+								onchange={(v) => onTypeFilterSelect(v)}
 							/>
 						{/if}
 						{#if iaNamespaces.length > 1}
@@ -2163,7 +2171,7 @@
 								css="max-w-[7.5rem] truncate"
 								options={namespaceOptions}
 								value={namespaceFilter}
-								on:change={(e) => onNamespaceFilterSelect(e.detail)}
+								onchange={(v) => onNamespaceFilterSelect(v)}
 							/>
 						{/if}
 						{#if availableTags.length}
@@ -2173,7 +2181,7 @@
 								css="max-w-[7.5rem] truncate"
 								options={tagOptions}
 								value={tagFilter}
-								on:change={(e) => onTagFilterSelect(e.detail)}
+								onchange={(v) => onTagFilterSelect(v)}
 							/>
 						{/if}
 					</div>
@@ -2182,7 +2190,7 @@
 							<Button
 								size="small"
 								css="!w-auto shrink-0 whitespace-nowrap px-5"
-								on:click={() => openUpdateAll(selectedRegistryId)}
+								onclick={() => openUpdateAll(selectedRegistryId)}
 								>Update all ({registryUpdatesCount})</Button
 							>
 						{/if}
@@ -2222,7 +2230,7 @@
 								</p>
 							{/if}
 						</div>
-						<Button size="small" on:click={loadBrowse}>Retry</Button>
+						<Button size="small" onclick={loadBrowse}>Retry</Button>
 					</div>
 				{:else if visibleRows.length === 0}
 					<div
@@ -2247,7 +2255,7 @@
 										type="button"
 										tabindex="-1"
 										aria-hidden="true"
-										on:click={() => openDetail(p)}
+										onclick={() => openDetail(p)}
 										class="relative block h-36 w-full overflow-hidden border-b-2 border-gray-100 bg-gray-50 focus:outline-none dark:border-gray-800 dark:bg-gray-800/60"
 									>
 										<!-- contain keeps logos and screenshots whole inside the same box -->
@@ -2255,7 +2263,7 @@
 											src={previewSrc(p)}
 											alt={displayName(p)}
 											class="h-full w-full object-contain px-3 pb-2 pt-8 transition-transform duration-200 group-hover:scale-[1.03]"
-											on:error={(e) => (e.currentTarget.style.display = 'none')}
+											onerror={(e) => (e.currentTarget.style.display = 'none')}
 										/>
 										<span
 											class="absolute left-2 top-2 rounded bg-white/90 px-1.5 py-0.5 text-[11px] font-semibold uppercase leading-4 text-gray-700 shadow-sm dark:bg-gray-900/80 dark:text-gray-200"
@@ -2290,7 +2298,7 @@
 										type="button"
 										tabindex="-1"
 										aria-hidden="true"
-										on:click={() => openDetail(p)}
+										onclick={() => openDetail(p)}
 										class="relative flex h-36 w-full items-center justify-center border-b-2 border-gray-100 bg-grayblue-light/50 px-4 text-center focus:outline-none dark:border-gray-800 dark:bg-gray-800/40"
 									>
 										<span
@@ -2311,7 +2319,7 @@
 								<div class="flex flex-1 flex-col p-4">
 									<button
 										type="button"
-										on:click={() => openDetail(p)}
+										onclick={() => openDetail(p)}
 										class="truncate text-left text-base font-semibold text-gray-800 transition-colors duration-200 focus:outline-none focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cta-blue group-hover:text-cta-blue dark:text-gray-100 dark:group-hover:text-highlight-blue dark:focus-visible:outline-highlight-blue"
 										title={displayName(p)}
 										aria-label={`View details of ${displayName(p)}`}>{displayName(p)}</button
@@ -2341,12 +2349,12 @@
 										{#if st.kind === 'update'}
 											<StatusBadge tone="info">Update available</StatusBadge>
 											<div class="flex items-center gap-2">
-												<Button on:click={() => openUpdate(inst)}>Update</Button>
+												<Button onclick={() => openUpdate(inst)}>Update</Button>
 												<!-- remove stays quiet in an overflow menu so update is the only prominent action -->
 												<TableDropDownEllipsis>
 													<TableDeleteButton
 														name="Uninstall"
-														on:click={() => openRemoveInstall(inst)}
+														onclick={() => openRemoveInstall(inst)}
 													/>
 												</TableDropDownEllipsis>
 											</div>
@@ -2356,12 +2364,12 @@
 											<TableDropDownEllipsis>
 												<TableDeleteButton
 													name="Uninstall"
-													on:click={() => openRemoveInstall(inst)}
+													onclick={() => openRemoveInstall(inst)}
 												/>
 											</TableDropDownEllipsis>
 										{:else}
 											<span></span>
-											<Button on:click={() => openInstall(p)}>Install</Button>
+											<Button onclick={() => openInstall(p)}>Install</Button>
 										{/if}
 									</div>
 								</div>
@@ -2393,7 +2401,7 @@
 							id={`bb-tab-${tab.id}`}
 							aria-selected={activeDetailTab === tab.id}
 							aria-controls={`bb-panel-${tab.id}`}
-							on:click={() => (activeDetailTab = tab.id)}
+							onclick={() => (activeDetailTab = tab.id)}
 							class="px-6 py-3 text-sm font-medium border-b-2 transition-colors
 								{activeDetailTab === tab.id
 								? 'border-cta-blue dark:border-highlight-blue text-cta-blue dark:text-highlight-blue'
@@ -2417,7 +2425,7 @@
 								<div class="sm:w-80 sm:shrink-0">
 									<button
 										type="button"
-										on:click={() => openZoom(galleryIndex)}
+										onclick={() => openZoom(galleryIndex)}
 										aria-label="Enlarge preview"
 										class="block w-full cursor-zoom-in"
 									>
@@ -2425,7 +2433,7 @@
 											src={detailPreviews[galleryIndex] || detailPreviews[0]}
 											alt={detail.name}
 											class="max-h-72 w-full rounded-md border-2 border-gray-200 object-contain transition-colors duration-200 hover:border-cta-blue dark:border-gray-700/60 dark:hover:border-highlight-blue"
-											on:error={(e) => (e.currentTarget.style.display = 'none')}
+											onerror={(e) => (e.currentTarget.style.display = 'none')}
 										/>
 									</button>
 									{#if detailPreviews.length > 1}
@@ -2433,7 +2441,7 @@
 											{#each detailPreviews as src, i}
 												<button
 													type="button"
-													on:click={() => {
+													onclick={() => {
 														galleryIndex = i;
 														openZoom(i);
 													}}
@@ -2447,7 +2455,7 @@
 														{src}
 														alt=""
 														class="h-full w-full object-cover"
-														on:error={(e) => (e.currentTarget.style.display = 'none')}
+														onerror={(e) => (e.currentTarget.style.display = 'none')}
 													/>
 												</button>
 											{/each}
@@ -2552,7 +2560,7 @@
 								class="flex flex-col items-start gap-3 rounded-md border-2 border-red-200 bg-red-50/60 p-4 dark:border-red-500/30 dark:bg-red-900/10"
 							>
 								<p class="text-sm text-red-600 dark:text-red-400">{detailError}</p>
-								<Button size="small" on:click={loadDetailFull}>Retry</Button>
+								<Button size="small" onclick={loadDetailFull}>Retry</Button>
 							</div>
 						{:else if detailFull}
 							{#if detailFull.variables && detailFull.variables.length}
@@ -2670,7 +2678,7 @@
 							>
 								<button
 									type="button"
-									on:click={() => toggleFile(f.path)}
+									onclick={() => toggleFile(f.path)}
 									aria-expanded={open}
 									class="flex w-full items-center justify-between gap-3 bg-grayblue-light/50 px-4 py-2.5 text-left text-sm transition-colors duration-200 hover:bg-grayblue-light dark:bg-gray-800/50 dark:hover:bg-gray-800"
 								>
@@ -2761,7 +2769,7 @@
 											>
 												<button
 													type="button"
-													on:click={() => setFileView(f.path, 'source')}
+													onclick={() => setFileView(f.path, 'source')}
 													aria-pressed={view === 'source'}
 													class="rounded px-3 py-1 text-xs font-medium transition-colors duration-200 {view ===
 													'source'
@@ -2771,7 +2779,7 @@
 												>
 												<button
 													type="button"
-													on:click={() => setFileView(f.path, 'preview')}
+													onclick={() => setFileView(f.path, 'preview')}
 													aria-pressed={view === 'preview'}
 													class="rounded px-3 py-1 text-xs font-medium transition-colors duration-200 {view ===
 													'preview'
@@ -2828,12 +2836,12 @@
 				class="mt-6 flex flex-wrap items-center gap-3 border-t-2 border-gray-100 pt-5 dark:border-gray-800"
 			>
 				{#if installFor(detail) && installFor(detail).updateAvailable}
-					<Button on:click={() => openUpdate(installFor(detail))}>Update</Button>
+					<Button onclick={() => openUpdate(installFor(detail))}>Update</Button>
 					<!-- uninstall is a bordered secondary button, clearly a control but quieter than
 					the primary action; the red DeleteAlert does the destructive confirm -->
 					<button
 						type="button"
-						on:click={() => openRemoveInstall(installFor(detail))}
+						onclick={() => openRemoveInstall(installFor(detail))}
 						class="rounded-md border-2 border-gray-200 px-6 py-2 text-sm font-semibold uppercase text-gray-600 transition-colors duration-200 hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-gray-700/60 dark:text-gray-300 dark:hover:border-red-500/40 dark:hover:bg-red-900/20 dark:hover:text-red-400"
 						>Uninstall</button
 					>
@@ -2842,7 +2850,7 @@
 					uninstall action: a bordered secondary button, not a bare text link -->
 					<button
 						type="button"
-						on:click={() => openRemoveInstall(installFor(detail))}
+						onclick={() => openRemoveInstall(installFor(detail))}
 						class="rounded-md border-2 border-gray-200 px-6 py-2 text-sm font-semibold uppercase text-gray-600 transition-colors duration-200 hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-gray-700/60 dark:text-gray-300 dark:hover:border-red-500/40 dark:hover:bg-red-900/20 dark:hover:text-red-400"
 						>Uninstall</button
 					>
@@ -2863,7 +2871,7 @@
 						<Button disabled>Install</Button>
 					</div>
 				{:else}
-					<Button on:click={() => openInstall(detail)}>Install</Button>
+					<Button onclick={() => openInstall(detail)}>Install</Button>
 				{/if}
 			</div>
 		</div>
@@ -2872,10 +2880,10 @@
 		<!-- clicking the backdrop closes; the image and controls stop propagation so they
 		do not. prev and next page through the screenshots, wrapping around. keyboard close
 		and paging are handled by the window key handler below, so the lint is suppressed -->
-		<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+		<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
 		<div
 			role="presentation"
-			on:click={closeZoom}
+			onclick={closeZoom}
 			class="fixed inset-0 z-[60] flex items-center justify-center bg-overlay/80 p-10"
 		>
 			<!-- a click on the screenshot shows it at real size in this scroll box, a
@@ -2886,12 +2894,15 @@
 					? 'overflow-auto'
 					: 'overflow-hidden'}"
 			>
-				<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+				<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 				<img
 					src={detailPreviews[zoomIndex]}
 					alt=""
-					on:load={onZoomImageLoad}
-					on:click|stopPropagation={toggleZoomFull}
+					onload={onZoomImageLoad}
+					onclick={(e) => {
+							e.stopPropagation();
+							toggleZoomFull(e);
+						}}
 					class="block {zoomFull
 						? 'max-w-none cursor-zoom-out'
 						: 'max-h-[calc(90vh-4px)] max-w-[calc(90vw-4px)] object-contain'} {!zoomFull &&
@@ -2903,7 +2914,10 @@
 			{#if detailPreviews.length > 1}
 				<button
 					type="button"
-					on:click|stopPropagation={() => zoomStep(-1)}
+					onclick={(e) => {
+							e.stopPropagation();
+							zoomStep(-1);
+						}}
 					aria-label="Previous preview"
 					class="absolute left-4 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white transition-colors duration-200 hover:bg-black/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-highlight-blue"
 				>
@@ -2919,7 +2933,10 @@
 				</button>
 				<button
 					type="button"
-					on:click|stopPropagation={() => zoomStep(1)}
+					onclick={(e) => {
+							e.stopPropagation();
+							zoomStep(1);
+						}}
 					aria-label="Next preview"
 					class="absolute right-4 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white transition-colors duration-200 hover:bg-black/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-highlight-blue"
 				>
@@ -2940,7 +2957,10 @@
 			{/if}
 			<button
 				type="button"
-				on:click|stopPropagation={closeZoom}
+				onclick={(e) => {
+					e.stopPropagation();
+					closeZoom();
+				}}
 				aria-label="Close enlarged preview"
 				class="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-white transition-colors duration-200 hover:bg-black/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-highlight-blue"
 			>
@@ -2961,7 +2981,7 @@
 <!-- window keys for the enlarged preview; capture so they run before the modal.
 Escape closes, the arrows page through the screenshots -->
 <svelte:window
-	on:keydown|capture={(e) => {
+	onkeydowncapture={(e) => {
 		if (!zoomOpen) return;
 		if (e.key === 'Escape') {
 			closeZoom();
@@ -2983,7 +3003,7 @@ Escape closes, the arrows page through the screenshots -->
 	onClose={() => (showAddRegistry = false)}
 	isSubmitting={addSubmitting}
 >
-	<FormGrid on:submit={submitAddRegistry} bind:bindTo={addForm} isSubmitting={addSubmitting}>
+	<FormGrid onsubmit={submitAddRegistry} bind:bindTo={addForm} isSubmitting={addSubmitting}>
 		<div class="col-span-3 mx-auto w-full max-w-md">
 			<div>
 				<TextField
@@ -3009,7 +3029,7 @@ Escape closes, the arrows page through the screenshots -->
 					id="insecure"
 					inline
 					value={regInsecure === 'true'}
-					on:change={(e) => (regInsecure = e.currentTarget.checked ? 'true' : 'false')}
+					onchange={(e) => (regInsecure = e.currentTarget.checked ? 'true' : 'false')}
 					>Allow self signed TLS</CheckboxField
 				>
 				<CheckboxField
@@ -3037,7 +3057,7 @@ Escape closes, the arrows page through the screenshots -->
 	onClose={() => (showEditRegistry = false)}
 	isSubmitting={editSubmitting}
 >
-	<FormGrid on:submit={submitEditRegistry} bind:bindTo={editForm} isSubmitting={editSubmitting}>
+	<FormGrid onsubmit={submitEditRegistry} bind:bindTo={editForm} isSubmitting={editSubmitting}>
 		<div class="col-span-3 mx-auto w-full max-w-md">
 			<div>
 				<TextField
@@ -3071,7 +3091,7 @@ Escape closes, the arrows page through the screenshots -->
 					id="editInsecure"
 					inline
 					value={editInsecure === 'true'}
-					on:change={(e) => (editInsecure = e.currentTarget.checked ? 'true' : 'false')}
+					onchange={(e) => (editInsecure = e.currentTarget.checked ? 'true' : 'false')}
 					>Allow self signed TLS</CheckboxField
 				>
 				<CheckboxField
@@ -3099,7 +3119,7 @@ Escape closes, the arrows page through the screenshots -->
 	onClose={() => (showVars = false)}
 	isSubmitting={varsSubmitting}
 >
-	<FormGrid on:submit={submitVars} bind:bindTo={varsForm} isSubmitting={varsSubmitting}>
+	<FormGrid onsubmit={submitVars} bind:bindTo={varsForm} isSubmitting={varsSubmitting}>
 		<FormColumns>
 			<FormColumn>
 				{#if installBlockedByMissing}
@@ -3615,7 +3635,7 @@ Escape closes, the arrows page through the screenshots -->
 				Keep this page open. Stop finishes the current package first.
 			</p>
 			<div class="mt-6 flex justify-end">
-				<Button variant="secondary" disabled={iaStop} on:click={() => (iaStop = true)}
+				<Button variant="secondary" disabled={iaStop} onclick={() => (iaStop = true)}
 					>{iaStop ? 'Stopping' : 'Stop'}</Button
 				>
 			</div>
@@ -3666,7 +3686,7 @@ Escape closes, the arrows page through the screenshots -->
 							<button
 								type="button"
 								class="mt-2 text-sm font-medium text-cta-blue hover:underline dark:text-highlight-blue"
-								on:click={() => (iaShowAll = { ...iaShowAll, [g.key]: !iaShowAll[g.key] })}
+								onclick={() => (iaShowAll = { ...iaShowAll, [g.key]: !iaShowAll[g.key] })}
 								>{iaShowAll[g.key] ? 'Show fewer' : `Show all ${g.rows.length}`}</button
 							>
 						{/if}
@@ -3679,11 +3699,11 @@ Escape closes, the arrows page through the screenshots -->
 				{/if}
 			</div>
 			<div class="mt-6 flex justify-end">
-				<Button on:click={closeInstallAll}>Close</Button>
+				<Button onclick={closeInstallAll}>Close</Button>
 			</div>
 		</div>
 	{:else}
-		<FormGrid on:submit={runInstallAll} bind:bindTo={iaForm}>
+		<FormGrid onsubmit={runInstallAll} bind:bindTo={iaForm}>
 			<div class="col-span-3 mx-auto w-full max-w-2xl">
 				<div class="space-y-5 py-2">
 					{#if iaScopeOptions.length > 1}
@@ -3712,7 +3732,7 @@ Escape closes, the arrows page through the screenshots -->
 							<button
 								type="button"
 								class="ml-1 font-medium text-cta-blue hover:underline dark:text-highlight-blue"
-								on:click={loadInstallAllPlan}>Try again</button
+								onclick={loadInstallAllPlan}>Try again</button
 							>
 						</Note>
 					{:else if iaPlan}
@@ -3929,7 +3949,7 @@ Escape closes, the arrows page through the screenshots -->
 															<button
 																type="button"
 																class="font-medium text-cta-blue hover:underline dark:text-highlight-blue"
-																on:click={() => loadPickEntities(iaFields)}>check again</button
+																onclick={() => loadPickEntities(iaFields)}>check again</button
 															>.
 														{/if}
 													{/if}
@@ -3965,7 +3985,7 @@ Escape closes, the arrows page through the screenshots -->
 		isSubmitting={installVarsSubmitting}
 	>
 		<FormGrid
-			on:submit={submitInstall}
+			onsubmit={submitInstall}
 			bind:bindTo={installForm}
 			isSubmitting={installVarsSubmitting}
 		>
@@ -3978,7 +3998,7 @@ Escape closes, the arrows page through the screenshots -->
 								src={previewSrcAt(confirmInstallPkg, 0)}
 								alt=""
 								class="h-16 w-16 shrink-0 rounded-md border-2 border-gray-200 object-cover dark:border-gray-700/60"
-								on:error={(e) => (e.currentTarget.style.display = 'none')}
+								onerror={(e) => (e.currentTarget.style.display = 'none')}
 							/>
 						{:else}
 							<span
@@ -4091,7 +4111,7 @@ Escape closes, the arrows page through the screenshots -->
 								<button
 									type="button"
 									class="ml-1 font-medium text-cta-blue hover:underline dark:text-highlight-blue"
-									on:click={() => loadConfirmInstallFull(confirmInstallPkg)}>Try again</button
+									onclick={() => loadConfirmInstallFull(confirmInstallPkg)}>Try again</button
 								>
 							</p>
 						</div>

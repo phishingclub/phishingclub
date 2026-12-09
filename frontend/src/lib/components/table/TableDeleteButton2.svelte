@@ -1,10 +1,11 @@
 <script>
-	export let disabled = false;
-	export let title = '';
-	export let name = 'Delete';
-	if (disabled && !title) {
-		title = 'Delete is disabled';
-	}
+	import { untrack } from 'svelte';
+	let { disabled = false, title = '', name = 'Delete', onclick = undefined } = $props();
+	untrack(() => {
+		if (disabled && !title) {
+			title = 'Delete is disabled';
+		}
+	});
 
 	const handleKeydown = (e) => {
 		if (e.key === 'Enter' || e.key === ' ') {
@@ -35,8 +36,8 @@
 			type="button"
 			role="menuitem"
 			class="w-full min-h-10 px-4 py-2 text-left text-red-600 dark:text-red-400 hover:bg-red-600 hover:text-white dark:hover:bg-red-600 dark:hover:text-white focus:outline-none focus-visible:bg-red-600 focus-visible:text-white cursor-pointer transition-colors duration-200"
-			on:click
-			on:keydown={handleKeydown}
+			{onclick}
+			onkeydown={handleKeydown}
 			title={title || undefined}
 		>
 			{name}

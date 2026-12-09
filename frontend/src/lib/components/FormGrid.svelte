@@ -1,17 +1,23 @@
 <script>
-	import { createEventDispatcher, onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 
-	export let bindTo = null;
+	let {
+		bindTo = $bindable(),
+		isSubmitting = false,
+		novalidate = false,
+		modalMode = null, // 'create', 'update', 'copy'
+		onsubmit = () => {},
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
 
-	$: if (formElement) {
-		bindTo = formElement;
-	}
-	export let isSubmitting = false;
-	export let novalidate = false;
-	export let modalMode = null; // 'create', 'update', 'copy'
+	let formElement = $state.raw(null);
 
-	const dispatch = createEventDispatcher();
-	let formElement = null;
+	$effect.pre(() => {
+		if (formElement) {
+			bindTo = formElement;
+		}
+	});
 
 	function handleKeydown(event) {
 		if (event.ctrlKey && event.key === 's') {
@@ -25,7 +31,7 @@
 				event.stopPropagation();
 				event.stopImmediatePropagation();
 				// dispatch to our event handler, not native form submit
-				dispatch('submit', { saveOnly: true });
+				onsubmit({ saveOnly: true });
 			}
 		}
 	}
@@ -40,13 +46,16 @@
 </script>
 
 <form
-	on:submit|preventDefault
+	onsubmit={(e) => {
+		e.preventDefault();
+		onsubmit(e);
+	}}
 	class="form-grid flex flex-col w-full h-full min-w-0 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 transition-colors duration-200"
 	class:opacity-70={isSubmitting}
 	bind:this={formElement}
 	{novalidate}
 >
-	<slot />
+	{@render children?.()}
 </form>
 
 <style>

@@ -34,30 +34,30 @@
 	const appStateService = AppStateService.instance;
 
 	// bindings
-	let formValues = {
+	let formValues = $state({
 		emailID: '',
 		attachmentIDs: [],
 		isInline: false
-	};
+	});
 
 	// local state
-	let availableAttachmentMap = new BiMap({});
-	let contextCompanyID = null;
-	let showAddAttachmentModal = false;
-	let addError = '';
+	let availableAttachmentMap = $state.raw(new BiMap({}));
+	let contextCompanyID = $state(null);
+	let showAddAttachmentModal = $state(false);
+	let addError = $state('');
 	let allSelectedAttachments = [];
-	let allSelectedAttachmentsChunk = [];
-	let hasNextPage = true;
-	let emailName = '';
-	let isSubmitting = false;
-	let isTableLoading = false;
+	let allSelectedAttachmentsChunk = $state.raw([]);
+	let hasNextPage = $state(true);
+	let emailName = $state('');
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
 	const tableParams = newTableParams();
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
 	const refreshTablePaginated = () => {
 		allSelectedAttachmentsChunk = getPaginatedChunkWithParams(allSelectedAttachments, {
@@ -223,7 +223,7 @@
 		<span class="uppercase">Attachments:</span>
 		{emailName}
 	</Headline>
-	<BigButton on:click={openModal}>Add attachment</BigButton>
+	<BigButton onclick={openModal}>Add attachment</BigButton>
 	<Table
 		reserveSelect
 		columns={[
@@ -250,7 +250,7 @@
 					<TableDropDownEllipsis>
 						<TableDeleteButton
 							name="Remove"
-							on:click={() => openDeleteAlert(attachment)}
+							onclick={() => openDeleteAlert(attachment)}
 							{...globalButtonDisabledAttributes(attachment, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -264,7 +264,7 @@
 		onClose={closeModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onClickAddAttachment} {isSubmitting}>
+		<FormGrid onsubmit={onClickAddAttachment} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<div class="w-full sm:w-80">

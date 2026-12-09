@@ -28,13 +28,14 @@
 
 	const id = $page.params.id;
 
-	let recipient = null;
-	let notFound = false;
-	let turnedOff = false;
+	let recipient = $state.raw(null);
+	let notFound = $state(false);
+	let turnedOff = $state(false);
 
-	$: policy = $portalSession.policy;
-	$: fields = recipient
-		? [
+	const policy = $derived($portalSession.policy);
+	const fields = $derived(
+		recipient
+			? [
 				['Email', recipient.email],
 				['Phone', recipient.phone],
 				['Department', recipient.department],
@@ -43,15 +44,16 @@
 				['Country', recipient.country],
 				['Miscellaneous', recipient.misc]
 			]
-		: [];
+			: []
+	);
 
-	let historyParams = null;
-	let history = [];
-	let historyNext = false;
-	let historyLoading = false;
-	let historyOff = false;
+	let historyParams = $state.raw(null);
+	let history = $state.raw([]);
+	let historyNext = $state(false);
+	let historyLoading = $state(false);
+	let historyOff = $state(false);
 	// without event times the send time is withheld; rows still come newest first
-	$: showSentAt = policy.showEventTimes;
+	const showSentAt = $derived(policy.showEventTimes);
 	const loadHistory = async () => {
 		historyLoading = true;
 		try {

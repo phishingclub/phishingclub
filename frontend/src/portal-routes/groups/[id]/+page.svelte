@@ -13,9 +13,9 @@
 
 	const id = $page.params.id;
 
-	let group = null;
-	let notFound = false;
-	let turnedOff = false;
+	let group = $state(null);
+	let notFound = $state(false);
+	let turnedOff = $state(false);
 
 	const loadRecipients = (query) => portalApi.groups.recipients(id, query);
 

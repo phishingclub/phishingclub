@@ -1,4 +1,4 @@
-<script context="module">
+<script module>
 	let fieldCounter = 0;
 </script>
 
@@ -24,20 +24,23 @@
 	// was installed from show under the field: their color can be set, they
 	// cannot be removed. A color belongs to the tag name, so it is stored at
 	// once and shows on every entity with that tag.
-	/** @type {string[]} */
-	export let value = [];
-	// tag names to suggest while typing
-	/** @type {string[]} */
-	export let options = [];
-	export let resourceType;
-	// the id of the entity being edited, empty while creating
-	export let resourceId = null;
-	// narrow keeps the field as wide as the other fields of a form section
-	// while the package tags use the whole row
-	export let narrow = false;
-	// disabled shows the field without letting the tags change, used while the
-	// tags of the entity are not read
-	export let disabled = false;
+	let {
+		/** @type {string[]} */
+		value = $bindable(),
+		// tag names to suggest while typing
+		/** @type {string[]} */
+		options = [],
+		resourceType,
+		// the id of the entity being edited, empty while creating
+		resourceId = null,
+		// narrow keeps the field as wide as the other fields of a form section
+		// while the package tags use the whole row
+		narrow = false,
+		// disabled shows the field without letting the tags change, used while the
+		// tags of the entity are not read
+		disabled = false
+	} = $props();
+	if (value === undefined) value = [];
 
 	const inputId = `tag-field-${++fieldCounter}`;
 	const labelId = `${inputId}-label`;
@@ -47,33 +50,35 @@
 		loadTagColors();
 	});
 
-	$: info = installedInfo($installedResources, resourceType, resourceId);
-	$: packageTags = info?.tags || [];
-	$: packageTagNames = new Set(packageTags.map((t) => t.name));
+	let info = $derived(installedInfo($installedResources, resourceType, resourceId));
+	let packageTags = $derived(info?.tags || []);
+	let packageTagNames = $derived(new Set(packageTags.map((t) => t.name)));
 	// a tag the package already gives is not kept a second time
-	$: tags = (value || []).filter((name) => !packageTagNames.has(name));
-	$: isFull = tags.length >= TAG_MAX_COUNT;
+	let tags = $derived((value || []).filter((name) => !packageTagNames.has(name)));
+	let isFull = $derived(tags.length >= TAG_MAX_COUNT);
 
-	let box;
-	let input;
-	let draft = '';
-	let isOpen = false;
-	let activeIndex = -1;
-	let listStyle = '';
+	let box = $state.raw();
+	let input = $state.raw();
+	let draft = $state('');
+	let isOpen = $state(false);
+	let activeIndex = $state(-1);
+	let listStyle = $state('');
 
-	$: query = normalizeTag(draft);
+	let query = $derived(normalizeTag(draft));
 	// tags that hold the typed text and are not on the entity yet, the ones
 	// that start with it first
-	$: suggestions = isFull
-		? []
-		: (options || [])
-				.filter((name) => !tags.includes(name) && !packageTagNames.has(name))
-				.filter((name) => !query || name.includes(query))
-				.sort((a, b) => {
-					const rank = (name) => (query && name.startsWith(query) ? 0 : 1);
-					return rank(a) - rank(b) || a.localeCompare(b);
-				});
-	$: showList = isOpen && suggestions.length > 0;
+	let suggestions = $derived(
+		isFull
+			? []
+			: (options || [])
+					.filter((name) => !tags.includes(name) && !packageTagNames.has(name))
+					.filter((name) => !query || name.includes(query))
+					.sort((a, b) => {
+						const rank = (name) => (query && name.startsWith(query) ? 0 : 1);
+						return rank(a) - rank(b) || a.localeCompare(b);
+					})
+	);
+	let showList = $derived(isOpen && suggestions.length > 0);
 
 	const positionList = () => {
 		if (!box) return;
@@ -168,8 +173,9 @@
 		}
 	};
 	// typed text becomes a tag when the field is left, so it is not lost on save
+	// an empty field has nothing to add, and the blur of a removed field must not read derived values
 	const onBlur = () => {
-		addTag(draft);
+		if (draft) addTag(draft);
 		closeList();
 	};
 	// the save shortcut of a form does not leave the field, so the typed text
@@ -181,8 +187,8 @@
 	};
 
 	// the color popover: the tag it is open for and the chip it hangs under
-	let colorTag = '';
-	let colorAnchor = null;
+	let colorTag = $state('');
+	let colorAnchor = $state.raw(null);
 	const toggleColor = (name, e) => {
 		if (colorTag === name) {
 			colorTag = '';
@@ -208,9 +214,9 @@
 </script>
 
 <svelte:window
-	on:keydown|capture={onWindowKeyDown}
-	on:scroll|capture={() => showList && positionList()}
-	on:resize={() => showList && positionList()}
+	onkeydowncapture={onWindowKeyDown}
+	onscrollcapture={() => showList && positionList()}
+	onresize={() => showList && positionList()}
 />
 
 <div class="flex w-full flex-col py-2">
@@ -223,13 +229,13 @@
 		>
 	</label>
 	<!-- the click on the empty part of the box goes to the text field -->
-	<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
 		bind:this={box}
 		class="flex min-h-[2.625rem] w-full {narrow
 			? 'md:max-w-xs'
 			: ''} cursor-text flex-wrap items-center gap-1.5 rounded-md border border-transparent bg-grayblue-light px-2 py-1.5 transition-colors duration-200 focus-within:border-cta-blue focus-within:ring-2 focus-within:ring-cta-blue/30 dark:border-gray-700 dark:bg-gray-900/60 dark:focus-within:border-highlight-blue dark:focus-within:ring-highlight-blue/30"
-		on:click={(e) => {
+		onclick={(e) => {
 			if (e.target === box) input?.focus();
 		}}
 	>
@@ -247,7 +253,7 @@
 					aria-label={`Set the color of ${name}`}
 					aria-haspopup="dialog"
 					aria-expanded={colorTag === name}
-					on:click={(e) => toggleColor(name, e)}
+					onclick={(e) => toggleColor(name, e)}
 				>
 					<span
 						class="h-2 w-2 shrink-0 rounded-full {tagDotClass(color)}"
@@ -261,7 +267,7 @@
 					title="Remove"
 					aria-label={`Remove ${name}`}
 					{disabled}
-					on:click={() => removeTag(name)}
+					onclick={() => removeTag(name)}
 				>
 					<svg
 						class="h-2.5 w-2.5"
@@ -297,11 +303,11 @@
 				maxlength={TAG_MAX_LENGTH}
 				placeholder={tags.length ? '' : 'Add a tag'}
 				class="min-w-[4rem] flex-1 border-0 bg-transparent p-0 py-0.5 pl-1 font-normal text-slate-800 focus:outline-none focus:ring-0 dark:bg-transparent dark:text-gray-300"
-				on:focus={openList}
-				on:click={() => !isOpen && openList()}
-				on:blur={onBlur}
-				on:input={onInput}
-				on:keydown={onKeyDown}
+				onfocus={openList}
+				onclick={() => !isOpen && openList()}
+				onblur={onBlur}
+				oninput={onInput}
+				onkeydown={onKeyDown}
 			/>
 		{:else}
 			<span class="pl-1 text-sm text-slate-500 dark:text-gray-400">
@@ -330,7 +336,10 @@
 					activeIndex
 						? 'bg-grayblue-dark text-white dark:bg-highlight-blue/40'
 						: 'text-gray-600 hover:bg-grayblue-dark hover:text-white dark:text-gray-300 dark:hover:bg-highlight-blue/40'}"
-					on:mousedown|preventDefault={() => addTag(name)}
+					onmousedown={(e) => {
+						e.preventDefault();
+						addTag(name);
+					}}
 				>
 					<span
 						class="h-2 w-2 shrink-0 rounded-full {tagDotClass(color)}"
@@ -355,7 +364,7 @@
 						aria-label={`Set the color of ${tag.name}`}
 						aria-haspopup="dialog"
 						aria-expanded={colorTag === tag.name}
-						on:click={(e) => toggleColor(tag.name, e)}
+						onclick={(e) => toggleColor(tag.name, e)}
 					>
 						<span
 							class="h-2 w-2 shrink-0 rounded-full {tagDotClass(color)}"
@@ -374,8 +383,8 @@
 				anchor={colorAnchor}
 				tag={colorTag}
 				value={colorOf($tagColors, colorTag)}
-				on:pick={(e) => pickColor(colorTag, e.detail)}
-				on:close={() => {
+				onpick={(color) => pickColor(colorTag, color)}
+				onclose={() => {
 					colorTag = '';
 					colorAnchor?.focus?.({ preventScroll: true });
 				}}

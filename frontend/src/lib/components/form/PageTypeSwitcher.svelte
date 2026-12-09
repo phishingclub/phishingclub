@@ -1,8 +1,9 @@
 <script>
 	import ProxySvgIcon from '$lib/components/ProxySvgIcon.svelte';
 
-	export let value = 'page'; // 'page' or 'proxy'
-	export let disabled = false;
+	// value is 'page' or 'proxy'
+	let { value = $bindable(), disabled = false } = $props();
+	if (value === undefined) value = 'page';
 
 	const options = [
 		{ value: 'page', label: 'Page' },
@@ -26,7 +27,7 @@
 				: 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'} {disabled
 				? 'opacity-50 cursor-not-allowed'
 				: 'cursor-pointer'}"
-			on:click={() => handleChange(option.value)}
+			onclick={() => handleChange(option.value)}
 			{disabled}
 			title={option.label}
 			aria-label={option.label}

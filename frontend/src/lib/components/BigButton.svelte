@@ -1,9 +1,12 @@
 <script>
-	export let disabled = false;
-	/** @type {'button'|'submit'} */
-	export let type = 'button';
-	/** @type {'primary'|'secondary'|'danger'|'danger-outline'} */
-	export let variant = 'primary';
+	/** @type {{ disabled?: boolean, type?: 'button'|'submit', variant?: 'primary'|'secondary'|'danger'|'danger-outline', onclick?: any, children?: any }} */
+	let {
+		disabled = false,
+		type = 'button',
+		variant = 'primary',
+		onclick = undefined,
+		children
+	} = $props();
 
 	const variantClasses = {
 		primary:
@@ -14,14 +17,14 @@
 		'danger-outline':
 			'border-red-600 bg-white hover:bg-red-50 text-red-700 dark:bg-transparent dark:border-red-500 dark:text-red-400 dark:hover:bg-red-900/30'
 	};
-	$: colorClass = variantClasses[variant] || variantClasses.primary;
+	const colorClass = $derived(variantClasses[variant] || variantClasses.primary);
 </script>
 
 <button
 	{disabled}
 	class="pc-focus self-start mt-6 px-4 w-full sm:w-56 py-2 border font-bold uppercase rounded-md mb-10 transition-colors duration-200 disabled:opacity-50 dark:disabled:opacity-60 disabled:cursor-not-allowed {colorClass}"
-	on:click
+	{onclick}
 	{type}
 >
-	<slot />
+	{@render children?.()}
 </button>

@@ -6,8 +6,8 @@
 	import CopyCell from '$lib/components/table/CopyCell.svelte';
 	import CheckboxField from '$lib/components/CheckboxField.svelte';
 
-	export let sections = [];
-	export let showExact = false;
+	let { sections = [], showExact = $bindable(), exact = undefined } = $props();
+	if (showExact === undefined) showExact = false;
 
 	const labelCls = 'text-sm font-semibold text-pc-darkblue dark:text-white';
 </script>
@@ -19,9 +19,11 @@
 			{#each section.hints as hint}
 				<p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{hint}</p>
 			{/each}
-			<slot name="exact">
+			{#if exact}
+				{@render exact()}
+			{:else}
 				<CheckboxField inline plain bind:value={showExact}>Show exact entries</CheckboxField>
-			</slot>
+			{/if}
 		{/if}
 		{#if section.values.length}
 			<ul class="mt-1">

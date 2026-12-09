@@ -1,14 +1,15 @@
 <script>
-	import { createEventDispatcher } from 'svelte';
 	import Button from '../Button.svelte';
 
-	export let count = 0;
-	export let noun = 'item';
-	export let nounPlural = `${noun}s`;
+	let {
+		count = 0,
+		noun = 'item',
+		nounPlural = `${noun}s`,
+		ondelete = undefined,
+		onclear = undefined
+	} = $props();
 
-	const dispatch = createEventDispatcher();
-
-	$: label = `${count} ${count === 1 ? noun : nounPlural} selected`;
+	let label = $derived(`${count} ${count === 1 ? noun : nounPlural} selected`);
 </script>
 
 {#if count > 0}
@@ -19,13 +20,11 @@
 			{label}
 		</span>
 		<div class="flex items-center gap-3 ml-auto">
-			<Button size="small" variant="danger-outline" on:click={() => dispatch('delete')}>
-				Delete
-			</Button>
+			<Button size="small" variant="danger-outline" onclick={() => ondelete?.()}>Delete</Button>
 			<button
 				type="button"
 				class="pc-focus h-10 px-3 rounded-md text-sm font-semibold uppercase text-slate-600 dark:text-gray-300 hover:bg-grayblue-light dark:hover:bg-gray-800 transition-colors duration-200"
-				on:click={() => dispatch('clear')}
+				onclick={() => onclear?.()}
 			>
 				Clear
 			</button>

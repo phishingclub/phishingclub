@@ -4,15 +4,17 @@
 	// oversized upload can never break the layout.
 	import { brandingImageStyle, brandingBoxStyle } from '$lib/store/branding';
 
-	export let src;
-	export let alt = '';
-	export let display = {};
-	// sizing and rounding classes for the box, e.g. 'h-12 w-40 rounded-md'
-	export let boxClass = '';
-	// when false the box reserves its space but the image is not drawn yet. Used
-	// while the branding state loads so a wrong logo never flashes before the
-	// correct one is known.
-	export let ready = true;
+	let {
+		src,
+		alt = '',
+		display = {},
+		// sizing and rounding classes for the box, e.g. 'h-12 w-40 rounded-md'
+		boxClass = '',
+		// when false the box reserves its space but the image is not drawn yet. Used
+		// while the branding state loads so a wrong logo never flashes before the
+		// correct one is known.
+		ready = true
+	} = $props();
 </script>
 
 <div class="flex {boxClass}" style={brandingBoxStyle(display)}>

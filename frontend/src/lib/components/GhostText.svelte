@@ -1,18 +1,19 @@
 <script>
-	export let center = false;
-	export let square = false;
-	// deterministic placeholder width so the skeleton keeps the same calm shape
-	// across reloads instead of reshuffling on every mount
-	export let index = 0;
+	let {
+		center = false,
+		square = false,
+		// deterministic placeholder width so the skeleton keeps the same calm shape
+		// across reloads instead of reshuffling on every mount
+		index = 0
+	} = $props();
 	const widths = ['w-16', 'w-20', 'w-24'];
-	let height = 'h-4';
-	let width = widths[index % widths.length];
-	let gradient = 'from-gray-300 dark:from-gray-600 to-transparent bg-gradient-to-r';
-	if (square) {
-		width = 'h-4';
-		height = 'w-4';
-		gradient = 'bg-gray-300 dark:bg-gray-600';
-	}
+	const height = $derived(square ? 'w-4' : 'h-4');
+	const width = $derived(square ? 'h-4' : widths[index % widths.length]);
+	const gradient = $derived(
+		square
+			? 'bg-gray-300 dark:bg-gray-600'
+			: 'from-gray-300 dark:from-gray-600 to-transparent bg-gradient-to-r'
+	);
 </script>
 
 {#if center}

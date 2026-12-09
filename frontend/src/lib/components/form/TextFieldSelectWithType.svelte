@@ -1,35 +1,44 @@
 <script>
-	import { afterUpdate, onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import FieldLabel from './FieldLabel.svelte';
 	import ProxySvgIcon from '$lib/components/ProxySvgIcon.svelte';
 	import { activeFormElement, activeFormElementSubscribe } from '$lib/store/activeFormElement';
 
-	export let _id = Symbol();
-	export let id;
-	export let bindTo = null;
-	export let defaultValue = '';
-	export let value = defaultValue;
-	export let placeholder = 'Select...';
-	export let required = false;
-	export let pageOptions = [];
-	export let proxyOptions = [];
-	export let type = 'page'; // 'page' or 'proxy'
-	export let toolTipText = '';
-	export let optional = false;
-	export let hidden = false;
-	export let size = 'normal';
-	export let inline = false;
-	export let onSelect = (value) => {};
+	let {
+		_id = Symbol(),
+		id,
+		bindTo = $bindable(),
+		defaultValue = '',
+		value = $bindable(),
+		placeholder = 'Select...',
+		required = false,
+		pageOptions = [],
+		proxyOptions = [],
+		type = $bindable(), // 'page' or 'proxy'
+		toolTipText = '',
+		optional = false,
+		hidden = false,
+		size = 'normal',
+		inline = false,
+		onSelect = (value) => {},
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
+	// the field reads defaultValue once, when it is created
+	// svelte-ignore state_referenced_locally
+	if (value === undefined) value = defaultValue;
+	if (type === undefined) type = 'page';
 
 	// Get current options based on type
-	$: currentOptions = type === 'proxy' ? proxyOptions : pageOptions;
-	$: optionsArray = Array.isArray(currentOptions) ? currentOptions : Array.from(currentOptions);
+	let currentOptions = $derived(type === 'proxy' ? proxyOptions : pageOptions);
+	let optionsArray = $derived(
+		Array.isArray(currentOptions) ? currentOptions : Array.from(currentOptions)
+	);
 
-	let allOptions = [];
-	let showDropdown = false;
-	let inputElement;
-	let dropdownElement;
-	let isFocused = false;
+	let showDropdown = $state(false);
+	let inputElement = $state();
+	let dropdownElement = $state();
+	let isFocused = $state(false);
 
 	// Simple function to filter options based on input
 	const filterOptions = (searchValue) => {
@@ -42,10 +51,10 @@
 	};
 
 	// Track if user has typed (for filtering) vs just focused (show all)
-	let hasTyped = false;
+	let hasTyped = $state(false);
 
 	// Update filtered options - show all on focus, filter only when typed
-	$: allOptions = hasTyped ? filterOptions(value) : [...optionsArray];
+	let allOptions = $derived(hasTyped ? filterOptions(value) : [...optionsArray]);
 
 	// Show dropdown when focused and there are options
 	const handleFocus = () => {
@@ -53,7 +62,6 @@
 		showDropdown = true;
 		isFocused = true;
 		hasTyped = false; // Reset typing flag to show all options
-		allOptions = [...optionsArray]; // Show all options on focus
 	};
 
 	// Handle input changes for filtering
@@ -61,7 +69,6 @@
 		value = e.target.value;
 		showDropdown = true;
 		hasTyped = true; // User has typed, enable filtering
-		allOptions = filterOptions(value);
 	};
 
 	// Select an option
@@ -197,7 +204,7 @@
 		};
 	});
 
-	afterUpdate(() => {
+	$effect(() => {
 		if (inputElement) {
 			bindTo = inputElement;
 		}
@@ -221,13 +228,14 @@
 	});
 
 	// Generate unique IDs for accessibility
+	// svelte-ignore state_referenced_locally
 	const comboboxId = id || `textfield-select-${_id.toString()}`;
 	const listboxId = `${comboboxId}-listbox`;
 	const labelId = `${comboboxId}-label`;
 
 	// Reactive statements for accessibility
-	$: hasValue = value && value !== '';
-	$: ariaExpanded = showDropdown;
+	let hasValue = $derived(value && value !== '');
+	let ariaExpanded = $derived(showDropdown);
 </script>
 
 <div
@@ -239,7 +247,7 @@
 	class:sm:w-auto={!inline && size === 'normal'}
 >
 	<label for={comboboxId} class="flex flex-col relative" class:pr-2={inline}>
-		<FieldLabel id={labelId} {toolTipText} {optional}><slot /></FieldLabel>
+		<FieldLabel id={labelId} {toolTipText} {optional}>{@render children?.()}</FieldLabel>
 	</label>
 	<div class="relative">
 		{#if !isFocused}
@@ -247,7 +255,7 @@
 				<button
 					type="button"
 					class="w-8 h-8 rounded-md border flex items-center justify-center transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue {type === 'page' ? 'border-cta-blue bg-blue-50 text-cta-blue dark:border-highlight-blue dark:bg-highlight-blue/20 dark:text-white' : 'border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800/60 text-gray-600 dark:text-gray-300 hover:border-blue-300 dark:hover:border-highlight-blue/80 hover:bg-blue-50 dark:hover:bg-highlight-blue/20'}"
-					on:click={() => handleTypeChange('page')}
+					onclick={() => handleTypeChange('page')}
 					title="Page"
 					aria-label="Page"
 					aria-pressed={type === 'page'}
@@ -271,7 +279,7 @@
 				<button
 					type="button"
 					class="ml-0.5 w-8 h-8 rounded-md border flex items-center justify-center transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue {type === 'proxy' ? 'border-cta-blue bg-blue-50 text-cta-blue dark:border-highlight-blue dark:bg-highlight-blue/20 dark:text-white' : 'border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800/60 text-gray-600 dark:text-gray-300 hover:border-blue-300 dark:hover:border-highlight-blue/80 hover:bg-blue-50 dark:hover:bg-highlight-blue/20'}"
-					on:click={() => handleTypeChange('proxy')}
+					onclick={() => handleTypeChange('proxy')}
 					title="Proxy"
 					aria-label="Proxy"
 					aria-pressed={type === 'proxy'}
@@ -299,11 +307,11 @@
 				aria-autocomplete="list"
 				aria-haspopup="listbox"
 				bind:value
-				on:focus={handleFocus}
-				on:blur={handleBlur}
-				on:input={handleInput}
-				on:keydown={handleKeyDown}
-				on:click={handleFocus}
+				onfocus={handleFocus}
+				onblur={handleBlur}
+				oninput={handleInput}
+				onkeydown={handleKeyDown}
+				onclick={handleFocus}
 				autocomplete="off"
 				style={optional && hasValue ? 'padding-right: 4rem;' : 'padding-right: 2.5rem;'}
 				class="w-full relative rounded-md py-2 text-slate-800 dark:text-gray-300 border border-transparent focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 bg-grayblue-light dark:bg-gray-900/60 dark:border-gray-700 font-normal cursor-pointer focus:cursor-text transition-colors duration-200 overflow-hidden text-ellipsis whitespace-nowrap"
@@ -329,7 +337,7 @@
 					class="absolute right-8 z-10 hover:opacity-70 transition-opacity"
 					type="button"
 					aria-label="Clear selection"
-					on:click={(e) => {
+					onclick={(e) => {
 						e.stopPropagation();
 						value = '';
 						onSelect('');
@@ -370,13 +378,13 @@
 									role="option"
 									aria-selected={value === option}
 									class="w-full text-left bg-slate-100 dark:bg-gray-900 rounded-md text-gray-600 dark:text-gray-300 hover:bg-grayblue-dark dark:hover:bg-highlight-blue/40 hover:text-white py-2 px-2 cursor-pointer focus:bg-grayblue-dark dark:focus:bg-highlight-blue/40 focus:text-white focus:outline-none transition-colors duration-200"
-									on:click={(e) => {
+									onclick={(e) => {
 										e.preventDefault();
 										e.stopPropagation();
 										selectOption(option);
 									}}
-									on:keydown={(e) => handleOptionKeyDown(e, option)}
-									on:blur={handleBlur}
+									onkeydown={(e) => handleOptionKeyDown(e, option)}
+									onblur={handleBlur}
 								>
 									{option}
 								</button>

@@ -28,11 +28,11 @@
 	import Alert from '$lib/components/Alert.svelte';
 	import DeleteAlert from '$lib/components/modal/DeleteAlert.svelte';
 
-	export let companyId;
+	let { companyId } = $props();
 	// whether the company signs in with SSO only, picks the create default
 	let ssoOnly = false;
 	// the SSO linked column only shows while SSO is on
-	let ssoEnabled = false;
+	let ssoEnabled = $state(false);
 	const loadSSO = async () => {
 		const res = await api.portal.sso.get(companyId);
 		const sso = res?.success ? res.data?.sso : null;
@@ -47,9 +47,9 @@
 		noScroll: true
 	});
 
-	let rows = [];
-	let hasNextPage = false;
-	let isLoading = false;
+	let rows = $state.raw([]);
+	let hasNextPage = $state(false);
+	let isLoading = $state(false);
 
 	const refresh = async () => {
 		try {
@@ -84,13 +84,13 @@
 	const dateTime = (v) => (v ? new Date(v).toLocaleString() : '');
 
 	// create and edit
-	let form = null;
-	let isFormVisible = false;
+	let form = $state.raw(null);
+	let isFormVisible = $state(false);
 	/** @type {'create'|'update'} */
-	let formMode = 'create';
-	let formError = '';
-	let isSubmitting = false;
-	let formValues = emptyForm();
+	let formMode = $state('create');
+	let formError = $state('');
+	let isSubmitting = $state(false);
+	let formValues = $state(emptyForm());
 	function emptyForm() {
 		return { id: null, name: '', username: '', email: '', signIn: 'password' };
 	}
@@ -157,8 +157,8 @@
 	};
 
 	// a temporary password is shown once, right after it is made
-	let isPasswordVisible = false;
-	let revealed = { username: '', password: '' };
+	let isPasswordVisible = $state(false);
+	let revealed = $state({ username: '', password: '' });
 	const showPassword = (username, password) => {
 		revealed = { username, password };
 		isPasswordVisible = true;
@@ -167,7 +167,9 @@
 		isPasswordVisible = false;
 		revealed = { username: '', password: '' };
 	};
-	$: if (!isPasswordVisible && revealed.password) closePassword();
+	$effect.pre(() => {
+		if (!isPasswordVisible && revealed.password) closePassword();
+	});
 	const copyPassword = async () => {
 		try {
 			await navigator.clipboard.writeText(revealed.password);
@@ -216,10 +218,10 @@
 			done: 'Signed out everywhere'
 		}
 	};
-	let isActionVisible = false;
-	let actionKey = 'password';
-	let actionTarget = null;
-	$: action = ACTIONS[actionKey];
+	let isActionVisible = $state(false);
+	let actionKey = $state('password');
+	let actionTarget = $state.raw(null);
+	let action = $derived(ACTIONS[actionKey]);
 	const openAction = (key, a) => {
 		actionKey = key;
 		actionTarget = a;
@@ -252,11 +254,11 @@
 
 	// the live portal sessions of one user
 	const sessionParams = newTableParams();
-	let isSessionsVisible = false;
-	let sessionsTarget = null;
-	let sessionRows = [];
-	let sessionsHasNextPage = false;
-	let isSessionsLoading = false;
+	let isSessionsVisible = $state(false);
+	let sessionsTarget = $state.raw(null);
+	let sessionRows = $state.raw([]);
+	let sessionsHasNextPage = $state(false);
+	let isSessionsLoading = $state(false);
 	const loadSessions = async () => {
 		if (!sessionsTarget) {
 			return;
@@ -299,8 +301,8 @@
 	const methodLabel = (m) => (m === 'sso' ? 'SSO' : 'Password');
 
 	// delete
-	let isDeleteVisible = false;
-	let deleteTarget = null;
+	let isDeleteVisible = $state(false);
+	let deleteTarget = $state.raw(null);
 	const openDelete = (a) => {
 		deleteTarget = a;
 		isDeleteVisible = true;
@@ -315,7 +317,7 @@
 	};
 </script>
 
-<BigButton on:click={openCreate}>New portal user</BigButton>
+<BigButton onclick={openCreate}>New portal user</BigButton>
 
 <Table
 	columns={[
@@ -343,7 +345,7 @@
 					type="button"
 					class="block w-full py-1 text-left"
 					title={a.username}
-					on:click={() => openEdit(a)}>{a.username}</button
+					onclick={() => openEdit(a)}>{a.username}</button
 				>
 			</TableCell>
 			<TableCell value={a.name} />
@@ -371,30 +373,30 @@
 			<TableCellEmpty />
 			<TableCellAction>
 				<TableDropDownEllipsis>
-					<TableUpdateButton on:click={() => openEdit(a)} />
+					<TableUpdateButton onclick={() => openEdit(a)} />
 					{#if a.hasPassword}
-						<TableDropDownButton name="Reset password" on:click={() => openAction('password', a)} />
+						<TableDropDownButton name="Reset password" onclick={() => openAction('password', a)} />
 					{:else}
 						<TableDropDownButton
 							name="Set password"
-							on:click={() => openAction('setpassword', a)}
+							onclick={() => openAction('setpassword', a)}
 						/>
 					{/if}
 					{#if a.totpEnabled}
-						<TableDropDownButton name="Reset TOTP" on:click={() => openAction('totp', a)} />
+						<TableDropDownButton name="Reset TOTP" onclick={() => openAction('totp', a)} />
 					{/if}
 					{#if isLocked(a)}
-						<TableDropDownButton name="Unlock" on:click={() => unlock(a)} />
+						<TableDropDownButton name="Unlock" onclick={() => unlock(a)} />
 					{/if}
 					{#if a.ssoLinked}
-						<TableDropDownButton name="Unlink SSO" on:click={() => openAction('unlink', a)} />
+						<TableDropDownButton name="Unlink SSO" onclick={() => openAction('unlink', a)} />
 					{/if}
-					<TableDropDownButton name="Sessions" on:click={() => openSessions(a)} />
+					<TableDropDownButton name="Sessions" onclick={() => openSessions(a)} />
 					<TableDropDownButton
 						name="Sign out everywhere"
-						on:click={() => openAction('signout', a)}
+						onclick={() => openAction('signout', a)}
 					/>
-					<TableDeleteButton on:click={() => openDelete(a)} />
+					<TableDeleteButton onclick={() => openDelete(a)} />
 				</TableDropDownEllipsis>
 			</TableCellAction>
 		</TableRow>
@@ -407,7 +409,7 @@
 	onClose={closeForm}
 	{isSubmitting}
 >
-	<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+	<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 		<div class="col-span-3 mx-auto w-full max-w-md">
 			<TextField
 				id="portal-admin-name"
@@ -475,12 +477,12 @@
 						value={revealed.password}
 						class="flex-1 min-w-0 px-3 py-2 text-sm rounded-md bg-white dark:bg-gray-900/60 border border-gray-300 dark:border-gray-600 text-gray-800 dark:text-gray-200 font-mono focus:outline-none transition-colors duration-200"
 					/>
-					<Button variant="secondary" size="small" on:click={copyPassword}>Copy</Button>
+					<Button variant="secondary" size="small" onclick={copyPassword}>Copy</Button>
 				</div>
 			</div>
 		</Note>
 		<div class="flex justify-end">
-			<Button size="large" on:click={closePassword}>Done</Button>
+			<Button size="large" onclick={closePassword}>Done</Button>
 		</div>
 	</div>
 </Modal>
@@ -528,11 +530,11 @@
 		</Table>
 		<div class="flex justify-end gap-2">
 			{#if sessionRows.length}
-				<Button variant="secondary" size="large" on:click={signOutFromSessions}
+				<Button variant="secondary" size="large" onclick={signOutFromSessions}
 					>Sign out everywhere</Button
 				>
 			{/if}
-			<Button size="large" on:click={closeSessions}>Done</Button>
+			<Button size="large" onclick={closeSessions}>Done</Button>
 		</div>
 	</div>
 </Modal>

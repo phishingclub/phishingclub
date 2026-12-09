@@ -12,34 +12,41 @@
 	import { formatDate, formatDateTime, plural } from '$lib/utils/programText.js';
 	import { startEndCheck } from '$lib/utils/programSchedule.js';
 
-	export let visible = false;
-	export let name = '';
-	/** @type {number|null} */
-	export let people = null;
-	// the stored program, read for its end and schedule. Without it no end check is made.
-	/** @type {any} */
-	export let program = null;
-	/** @type {() => Promise<any>} */
-	export let onConfirm;
-	// called after the end was moved, so the page can show the new end
-	export let onEndMoved = () => {};
+	let {
+		visible = $bindable(),
+		name = '',
+		/** @type {number|null} */
+		people = null,
+		// the stored program, read for its end and schedule. Without it no end check is made.
+		/** @type {any} */
+		program = null,
+		/** @type {() => Promise<any>} */
+		onConfirm,
+		// called after the end was moved, so the page can show the new end
+		onEndMoved = () => {}
+	} = $props();
+	if (visible === undefined) visible = false;
 
-	let check = null;
 	let isOpen = false;
-	let movedTo = null;
-	let isMoving = false;
-	let moveError = '';
+	let movedTo = $state(null);
+	let isMoving = $state(false);
+	let moveError = $state('');
 	// checked each time the alert opens, from the moment it opens, and again
 	// when the program is read again while it is open
-	$: if (visible && !isOpen) {
-		isOpen = true;
-		movedTo = null;
-		moveError = '';
-	}
-	$: if (!visible) isOpen = false;
-	$: check = visible && program ? startEndCheck(program, new Date()) : null;
-	$: cut = check && (check.count < check.total || check.gap != null) ? check : null;
-	$: noPeople = people === 0;
+	$effect.pre(() => {
+		if (visible && !isOpen) {
+			isOpen = true;
+			movedTo = null;
+			moveError = '';
+		}
+	});
+	$effect.pre(() => {
+		if (!visible) isOpen = false;
+	});
+	// moving the end clears the check until visible or program change again
+	let check = $derived(visible && program ? startEndCheck(program, new Date()) : null);
+	let cut = $derived(check && (check.count < check.total || check.gap != null) ? check : null);
+	let noPeople = $derived(people === 0);
 
 	// a time span in hours under a day, else in days
 	const spanText = (ms) =>
@@ -129,7 +136,7 @@
 					class="mt-2 {moveButtonClass}"
 					title={formatDateTime(cut.fitEnd)}
 					disabled={isMoving}
-					on:click={moveEnd}>Move end to {formatDate(cut.fitEnd)}</button
+					onclick={moveEnd}>Move end to {formatDate(cut.fitEnd)}</button
 				>
 			{/if}
 			{#if moveError}

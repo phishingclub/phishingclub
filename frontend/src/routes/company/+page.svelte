@@ -22,21 +22,21 @@
 	import TableCell from '$lib/components/table/TableCell.svelte';
 
 	// bindings
-	let form = null;
-	const formValues = {
+	let form = $state(null);
+	const formValues = $state({
 		name: null,
 		comment: null
-	};
+	});
 	// data
-	let modalError = '';
-	let companies = [];
-	let companiesHasNextPage = true;
+	let modalError = $state('');
+	let companies = $state.raw([]);
+	let companiesHasNextPage = $state(true);
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = true;
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(true);
 
-	let isExportSharedModalVisible = false;
+	let isExportSharedModalVisible = $state(false);
 
 	// hooks
 	onMount(() => {
@@ -65,7 +65,9 @@
 			watchDeleting(companies);
 		}, deletingRefreshEvery);
 	};
-	$: watchDeleting(companies);
+	$effect(() => {
+		watchDeleting(companies);
+	});
 	onDestroy(() => {
 		isDestroyed = true;
 		clearTimeout(deletingTimer);
@@ -163,8 +165,8 @@
 <main>
 	<Headline docSlug="companies">Companies</Headline>
 	<div class="flex flex-wrap gap-3 mt-6 mb-10 [&>button]:m-0">
-		<BigButton on:click={openCreateModal}>New company</BigButton>
-		<BigButton variant="secondary" on:click={openExportSharedModal}>Export shared</BigButton>
+		<BigButton onclick={openCreateModal}>New company</BigButton>
+		<BigButton variant="secondary" onclick={openExportSharedModal}>Export shared</BigButton>
 	</div>
 	<Table
 		reserveSelect
@@ -214,7 +216,7 @@
 	</Table>
 
 	<Modal headerText="New company" visible={isModalVisible} onClose={closeModal} {isSubmitting}>
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<div class="w-full sm:w-[28rem]">

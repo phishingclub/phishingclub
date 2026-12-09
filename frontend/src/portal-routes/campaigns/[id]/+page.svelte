@@ -54,28 +54,32 @@
 
 	const id = $page.params.id;
 
-	let campaign = null;
-	let notFound = false;
-	let turnedOff = false;
-	let isDownloading = false;
+	let campaign = $state.raw(null);
+	let notFound = $state(false);
+	let turnedOff = $state(false);
+	let isDownloading = $state(false);
 	let allowListingModal;
 
-	$: policy = $portalSession.policy;
-	$: isAnon = !!campaign?.isAnonymous;
-	$: isAnonymized = !!campaign?.isAnonymized;
-	$: hasResults = !!campaign && campaign.state !== 'upcoming' && !!campaign.stats;
-	$: showGroups = hasResults && showsGroups(policy);
-	$: showRecipients = !!recipientParams && hasResults && showsNamed(policy) && !isAnon && !isAnonymized;
-	$: showTimeline = !!eventParams && hasResults && policy.showEventTimes && !isAnon && !isAnonymized;
-	$: showClient = policy.showEventClient;
+	const policy = $derived($portalSession.policy);
+	const isAnon = $derived(!!campaign?.isAnonymous);
+	const isAnonymized = $derived(!!campaign?.isAnonymized);
+	const hasResults = $derived(!!campaign && campaign.state !== 'upcoming' && !!campaign.stats);
+	const showGroups = $derived(hasResults && showsGroups(policy));
+	const showRecipients = $derived(
+		!!recipientParams && hasResults && showsNamed(policy) && !isAnon && !isAnonymized
+	);
+	const showTimeline = $derived(
+		!!eventParams && hasResults && policy.showEventTimes && !isAnon && !isAnonymized
+	);
+	const showClient = $derived(policy.showEventClient);
 	// outcome cells hold Yes or a dash, the time is on hover. The table box is
 	// 1164 px wide at 1280 and at most 1420 px, so Name, Email and the five
 	// outcome columns fit, Department from 2xl
-	$: canDownload = policy.downloadReports && campaign?.state === 'completed';
+	const canDownload = $derived(policy.downloadReports && campaign?.state === 'completed');
 
 	// the result tiles, each share against an earlier step as on the admin page
 	const share = shareOf;
-	$: tiles = (() => {
+	const tiles = $derived.by(() => {
 		const r = campaign?.stats;
 		if (!r) return [];
 		const of = (v, steps) => steps.map(([label, base]) => share(v, base, label));
@@ -101,16 +105,16 @@
 			);
 		}
 		return list;
-	})();
+	});
 
 	// recipient outcomes
 	// created once the campaign shows the table, so a hidden table adds nothing to the URL
-	let recipientParams = null;
+	let recipientParams = $state.raw(null);
 	const recipientSort = { name: 'name', email: 'email', department: 'department' };
-	let recipients = [];
-	let recipientsNext = false;
-	let recipientsLoading = false;
-	let recipientsOff = false;
+	let recipients = $state.raw([]);
+	let recipientsNext = $state(false);
+	let recipientsLoading = $state(false);
+	let recipientsOff = $state(false);
 	const loadRecipients = async () => {
 		recipientsLoading = true;
 		try {
@@ -129,12 +133,12 @@
 	};
 
 	// timeline events
-	let eventParams = null;
+	let eventParams = $state.raw(null);
 	const eventSort = { time: 'created_at' };
-	let events = [];
-	let eventsNext = false;
-	let eventsLoading = false;
-	let eventsOff = false;
+	let events = $state.raw([]);
+	let eventsNext = $state(false);
+	let eventsLoading = $state(false);
+	let eventsOff = $state(false);
 	const loadEvents = async () => {
 		eventsLoading = true;
 		try {
@@ -160,10 +164,10 @@
 
 	// the emails and phishing domains, when the policy shows them for this
 	// campaign
-	let details = null;
+	let details = $state.raw(null);
 	const allowsDetails = (c) =>
 		policy.campaignDetails === 'always' || (policy.campaignDetails === 'afterClose' && !!c.closedAt);
-	$: detailEmails = details?.emails ?? [];
+	const detailEmails = $derived(details?.emails ?? []);
 	const loadDetails = async () => {
 		const res = await portalApi.campaigns.details(id);
 		if (res.success) {
@@ -174,9 +178,9 @@
 	};
 	// the first emails show, the rest on request so a large pool keeps the card short
 	const EMAILS_SHOWN = 4;
-	let allEmails = false;
-	$: shownEmails = allEmails ? detailEmails : detailEmails.slice(0, EMAILS_SHOWN);
-	$: emailGrid = shownEmails.length > 1;
+	let allEmails = $state(false);
+	const shownEmails = $derived(allEmails ? detailEmails : detailEmails.slice(0, EMAILS_SHOWN));
+	const emailGrid = $derived(shownEmails.length > 1);
 	const rowCls = 'flex justify-between gap-4';
 	const labelCls = 'shrink-0 text-gray-600 dark:text-gray-400';
 	const valueCls = 'min-w-0 text-right break-words';
@@ -194,10 +198,10 @@
 		Object.keys(PREVIEW_LABELS)
 			.filter((kind) => e.preview?.[kind])
 			.map((kind) => ({ kind, key: e.preview[kind], label: PREVIEW_LABELS[kind] }));
-	let previewTitle = '';
-	let previewURL = '';
-	let isPreviewVisible = false;
-	let isPreviewExpanded = false;
+	let previewTitle = $state('');
+	let previewURL = $state('');
+	let isPreviewVisible = $state(false);
+	let isPreviewExpanded = $state(false);
 	const openPreview = (p) => {
 		previewTitle = p.label;
 		previewURL = portalApi.campaigns.previewURL(id, p.key);
@@ -273,12 +277,12 @@
 			{#if policy.allowListing || canDownload}
 				<div class="flex flex-wrap gap-2">
 					{#if policy.allowListing}
-						<Button variant="secondary" size="large" on:click={() => allowListingModal.open(id, campaign.name)}
+						<Button variant="secondary" size="large" onclick={() => allowListingModal.open(id, campaign.name)}
 							>Allow listing</Button
 						>
 					{/if}
 					{#if canDownload}
-						<Button backgroundColor={ACCENT_BUTTON} size="large" disabled={isDownloading} on:click={download}
+						<Button backgroundColor={ACCENT_BUTTON} size="large" disabled={isDownloading} onclick={download}
 							>Download report</Button
 						>
 					{/if}
@@ -361,7 +365,7 @@
 												type="button"
 												class="pc-focus portal-link rounded-sm hover:underline"
 												data-preview={p.kind}
-												on:click={() => openPreview(p)}>{p.label}</button
+												onclick={() => openPreview(p)}>{p.label}</button
 											>
 										{/each}
 									</span>
@@ -372,7 +376,7 @@
 					</div>
 					{#if detailEmails.length > EMAILS_SHOWN && !allEmails}
 						<div class="{dividerCls} text-right">
-							<button type="button" class="pc-focus portal-link rounded-sm hover:underline" on:click={() => (allEmails = true)}
+							<button type="button" class="pc-focus portal-link rounded-sm hover:underline" onclick={() => (allEmails = true)}
 								>Show all {detailEmails.length} emails</button
 							>
 						</div>
@@ -396,7 +400,7 @@
 					<Note>Shown with sample recipient data.</Note>
 					<button
 						type="button"
-						on:click={() => (isPreviewExpanded = !isPreviewExpanded)}
+						onclick={() => (isPreviewExpanded = !isPreviewExpanded)}
 						aria-expanded={isPreviewExpanded}
 						aria-label={isPreviewExpanded ? 'Collapse preview' : 'Expand preview'}
 						title={isPreviewExpanded ? 'Collapse preview' : 'Expand preview'}
@@ -428,7 +432,7 @@
 						referrerpolicy="no-referrer"
 						class="block w-full {isPreviewExpanded ? 'flex-1 min-h-0' : 'h-[70vh]'} rounded border border-gray-200 dark:border-gray-700 bg-white"
 						data-preview-frame
-					/>
+					></iframe>
 				{/if}
 			</div>
 		</PortalModal>

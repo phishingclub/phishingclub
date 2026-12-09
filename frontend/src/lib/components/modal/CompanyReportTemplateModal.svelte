@@ -1,4 +1,5 @@
 <script>
+	import { untrack } from 'svelte';
 	import ConditionalDisplay from '$lib/components/ConditionalDisplay.svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { addToast } from '$lib/store/toast';
@@ -17,34 +18,23 @@
 	} from '$lib/utils/programReportSample.js';
 
 	// external
-	export let visible = false;
-	/** @type {{ id: string, name: string } | null} */
-	export let company = null;
+	/** @type {{ visible?: boolean, company?: { id: string, name: string } | null }} */
+	let { visible = $bindable(), company = null } = $props();
+	if (visible === undefined) visible = false;
 
 	// local state
-	let content = '';
-	let templateID = null;
-	let error = '';
-	let isSubmitting = false;
+	let content = $state('');
+	let templateID = $state(null);
+	let error = $state('');
+	let isSubmitting = $state(false);
 	let loadedForCompanyID = null;
 	// the phishing, training and program reports are separate templates; edit one at a time
 	let rows = [];
-	let reportKind = 'phishing'; // 'phishing' | 'training' | 'program'
+	let reportKind = $state('phishing'); // 'phishing' | 'training' | 'program'
 	// unsaved editor content per kind, kept while the modal is open so
 	// switching kind does not lose edits
 	let drafts = {};
-	let reportEditor;
-
-	// reactive: load the company template when the modal opens
-	$: {
-		if (visible && company && loadedForCompanyID !== company.id) {
-			loadedForCompanyID = company.id;
-			load();
-		}
-		if (!visible) {
-			loadedForCompanyID = null;
-		}
-	}
+	let reportEditor = $state.raw();
 
 	const load = async () => {
 		content = '';
@@ -99,7 +89,7 @@
 	};
 
 	const onSubmit = async (event) => {
-		const saveOnly = event?.detail?.saveOnly || false;
+		const saveOnly = event?.saveOnly || false;
 		isSubmitting = true;
 		error = '';
 		try {
@@ -155,11 +145,22 @@
 			isSubmitting = false;
 		}
 	};
+
+	// reactive: load the company template when the modal opens
+	$effect.pre(() => {
+		if (visible && company && loadedForCompanyID !== company.id) {
+			loadedForCompanyID = company.id;
+			untrack(() => load());
+		}
+		if (!visible) {
+			loadedForCompanyID = null;
+		}
+	});
 </script>
 
 {#if visible}
 	<Modal bind:visible headerText="Report template: {company?.name}" onClose={close}>
-		<FormGrid on:submit={onSubmit} {isSubmitting} modalMode="update">
+		<FormGrid onsubmit={onSubmit} {isSubmitting} modalMode="update">
 			<div
 				class="w-80vw max-w-full col-start-1 col-end-4 row-start-1 py-8 px-6 flex flex-col bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 transition-colors duration-200"
 			>
@@ -173,7 +174,7 @@
 							class="px-3 py-1 transition-colors duration-200 {reportKind === 'phishing'
 								? 'bg-cta-blue text-white'
 								: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}"
-							on:click={() => selectReportKind('phishing')}
+							onclick={() => selectReportKind('phishing')}
 						>
 							Phishing
 						</button>
@@ -182,7 +183,7 @@
 							class="px-3 py-1 transition-colors duration-200 {reportKind === 'training'
 								? 'bg-training-completed text-white'
 								: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}"
-							on:click={() => selectReportKind('training')}
+							onclick={() => selectReportKind('training')}
 						>
 							Training
 						</button>
@@ -192,7 +193,7 @@
 								class="px-3 py-1 transition-colors duration-200 {reportKind === 'program'
 									? 'bg-cta-blue text-white'
 									: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}"
-								on:click={() => selectReportKind('program')}
+								onclick={() => selectReportKind('program')}
 							>
 								Program
 							</button>
@@ -220,7 +221,7 @@
 						<button
 							type="button"
 							class="text-sm text-red-600 dark:text-red-400 hover:underline"
-							on:click={onDelete}
+							onclick={onDelete}
 							disabled={isSubmitting}
 						>
 							Delete company template (fall back to global)

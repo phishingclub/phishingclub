@@ -41,43 +41,55 @@
 		email_domain_mismatch: 'Account not in this organization'
 	};
 
-	let step = 'password';
-	let error = '';
-	let notice = '';
-	let isSubmitting = false;
+	let step = $state('password');
+	let error = $state('');
+	let notice = $state('');
+	let isSubmitting = $state(false);
 
-	let username = '';
-	let password = '';
-	let isPasswordShown = false;
-	let code = '';
-	let newPassword = '';
-	let newPasswordRepeat = '';
-	let isNewPasswordShown = false;
-	let isRepeatPasswordShown = false;
+	let username = $state('');
+	let password = $state('');
+	let isPasswordShown = $state(false);
+	let code = $state('');
+	let newPassword = $state('');
+	let newPasswordRepeat = $state('');
+	let isNewPasswordShown = $state(false);
+	let isRepeatPasswordShown = $state(false);
 
-	let setup = null;
-	let setupError = '';
+	let setup = $state.raw(null);
+	let setupError = $state('');
 
-	let firstField;
+	let firstField = $state.raw();
 
 	// email first SSO on the shared login host
-	let ssoEmail = '';
-	let discovered = null;
-	let discoveredFor = '';
-	let isDiscovering = false;
-	let discoverError = '';
+	let ssoEmail = $state('');
+	let discovered = $state.raw(null);
+	let discoveredFor = $state('');
+	let isDiscovering = $state(false);
+	let discoverError = $state('');
 
-	$: branding = $portalBranding;
-	$: sso = branding.sso;
-	$: discovery = sso.enabled && sso.discover;
+	const branding = $derived($portalBranding);
+	const sso = $derived(branding.sso);
+	const discovery = $derived(sso.enabled && sso.discover);
 	// a typed email that differs from the one asked about drops the answer
-	$: if (discovered && ssoEmail.trim().toLowerCase() !== discoveredFor) {
-		discovered = null;
-		discoverError = '';
-	}
-	$: ssoOnlyHere = discovery ? !!discovered?.available && !!discovered?.ssoOnly : sso.ssoOnly;
-	$: loginLogo = slotImage(branding, PORTAL_SLOT.loginLogo);
-	$: sideImage = branding.loginSideImageHidden ? '' : slotImage(branding, PORTAL_SLOT.loginSideImage);
+	$effect.pre(() => {
+		if (discovered && ssoEmail.trim().toLowerCase() !== discoveredFor) {
+			discovered = null;
+			discoverError = '';
+		}
+	});
+	const ssoOnlyHere = $derived(
+		discovery ? !!discovered?.available && !!discovered?.ssoOnly : sso.ssoOnly
+	);
+	const loginLogo = $derived(slotImage(branding, PORTAL_SLOT.loginLogo));
+	const sideImage = $derived(
+		branding.loginSideImageHidden ? '' : slotImage(branding, PORTAL_SLOT.loginSideImage)
+	);
+
+	// submit handlers that stop the browser from posting the form
+	const onSubmit = (handler) => (e) => {
+		e.preventDefault();
+		handler(e);
+	};
 
 	const focusFirst = async () => {
 		await tick();
@@ -241,8 +253,9 @@
 	};
 
 	// only a PNG data URL is drawn as the QR code
-	$: qrSrc =
-		typeof setup?.qr === 'string' && setup.qr.startsWith('data:image/png;base64,') ? setup.qr : '';
+	const qrSrc = $derived(
+		typeof setup?.qr === 'string' && setup.qr.startsWith('data:image/png;base64,') ? setup.qr : ''
+	);
 
 	const startOver = async () => {
 		step = 'password';
@@ -295,7 +308,7 @@
 	const secondaryClass =
 		'pc-focus w-full p-2 text-xl uppercase rounded-lg font-titilium font-bold border border-gray-300 dark:border-gray-500 text-slate-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed';
 
-	$: headings = {
+	const headings = {
 		password: 'Sign in',
 		totp: 'Verify',
 		totp_setup: 'Set up authenticator',
@@ -351,7 +364,7 @@
 
 					{#if step === 'password'}
 						{#if !ssoOnlyHere}
-							<form on:submit|preventDefault={submitPassword} class="flex flex-col gap-4" novalidate>
+							<form onsubmit={onSubmit(submitPassword)} class="flex flex-col gap-4" novalidate>
 								<div class="flex flex-col">
 									<label for="portal-username" class={labelClass}>Username</label>
 									<input
@@ -393,7 +406,7 @@
 											class="pc-focus absolute h-8 w-8 mr-2 p-1 rounded hover:opacity-70"
 											aria-label={isPasswordShown ? 'Hide password' : 'Show password'}
 											aria-pressed={isPasswordShown}
-											on:click={() => (isPasswordShown = !isPasswordShown)}
+											onclick={() => (isPasswordShown = !isPasswordShown)}
 										>
 											<img
 												src={isPasswordShown ? '/toggle-view.svg' : '/view.svg'}
@@ -419,7 +432,7 @@
 									<span class="h-px flex-1 bg-gray-200 dark:bg-gray-700"></span>
 								</div>
 							{/if}
-							<form on:submit|preventDefault={submitDiscover} class="flex flex-col gap-4" novalidate>
+							<form onsubmit={onSubmit(submitDiscover)} class="flex flex-col gap-4" novalidate>
 								<div class="flex flex-col">
 									<span class="flex items-center">
 										<label for="portal-sso-email" class={labelClass}>Work email</label>
@@ -482,7 +495,7 @@
 							{/if}
 						{/if}
 					{:else if step === 'totp'}
-						<form on:submit|preventDefault={submitTOTP} class="flex flex-col gap-4" novalidate>
+						<form onsubmit={onSubmit(submitTOTP)} class="flex flex-col gap-4" novalidate>
 							<div class="flex flex-col">
 								<label for="portal-totp" class={labelClass}>Authenticator code</label>
 								<input
@@ -507,18 +520,18 @@
 								disabled={isSubmitting || !code.trim()}>Verify</button
 							>
 							<div class="text-sm">
-								<button type="button" class="pc-focus portal-link rounded-sm" on:click={startOver}
+								<button type="button" class="pc-focus portal-link rounded-sm" onclick={startOver}
 									>Start over</button
 								>
 							</div>
 						</form>
 					{:else if step === 'totp_setup'}
-						<form on:submit|preventDefault={submitSetup} class="flex flex-col gap-4" novalidate>
+						<form onsubmit={onSubmit(submitSetup)} class="flex flex-col gap-4" novalidate>
 							<p class="text-slate-700 dark:text-gray-200">Scan the QR code or enter the key in an authenticator app</p>
 							{#if setupError}
 								<div class="text-sm text-slate-700 dark:text-gray-200" role="alert">
 									{setupError}
-									<button type="button" class="pc-focus portal-link ml-1 rounded-sm" on:click={loadSetup}
+									<button type="button" class="pc-focus portal-link ml-1 rounded-sm" onclick={loadSetup}
 										>Try again</button
 									>
 								</div>
@@ -538,7 +551,7 @@
 											class="flex-1 min-w-0 select-all break-all rounded-md bg-pleasant-gray dark:bg-gray-800 px-3 py-2 font-mono text-slate-800 dark:text-gray-100"
 											>{setup.secret}</code
 										>
-										<Button variant="secondary" size="small" title="Copy the key" on:click={() => copy(setup.secret)}
+										<Button variant="secondary" size="small" title="Copy the key" onclick={() => copy(setup.secret)}
 											>Copy</Button
 										>
 									</div>
@@ -564,13 +577,13 @@
 								>
 							{/if}
 							<div class="text-sm">
-								<button type="button" class="pc-focus portal-link rounded-sm" on:click={startOver}
+								<button type="button" class="pc-focus portal-link rounded-sm" onclick={startOver}
 									>Start over</button
 								>
 							</div>
 						</form>
 					{:else if step === 'password_renew'}
-						<form on:submit|preventDefault={submitRenew} class="flex flex-col gap-4" novalidate>
+						<form onsubmit={onSubmit(submitRenew)} class="flex flex-col gap-4" novalidate>
 							<p class="text-slate-700 dark:text-gray-200">{MIN_PASSWORD} to {MAX_PASSWORD} characters</p>
 							<div class="flex flex-col">
 								<label for="portal-new-password" class={labelClass}>New password</label>
@@ -605,7 +618,7 @@
 										class="pc-focus absolute h-8 w-8 mr-2 p-1 rounded hover:opacity-70"
 										aria-label={isNewPasswordShown ? 'Hide password' : 'Show password'}
 										aria-pressed={isNewPasswordShown}
-										on:click={() => (isNewPasswordShown = !isNewPasswordShown)}
+										onclick={() => (isNewPasswordShown = !isNewPasswordShown)}
 									>
 										<img
 											src={isNewPasswordShown ? '/toggle-view.svg' : '/view.svg'}
@@ -642,7 +655,7 @@
 										class="pc-focus absolute h-8 w-8 mr-2 p-1 rounded hover:opacity-70"
 										aria-label={isRepeatPasswordShown ? 'Hide password' : 'Show password'}
 										aria-pressed={isRepeatPasswordShown}
-										on:click={() => (isRepeatPasswordShown = !isRepeatPasswordShown)}
+										onclick={() => (isRepeatPasswordShown = !isRepeatPasswordShown)}
 									>
 										<img
 											src={isRepeatPasswordShown ? '/toggle-view.svg' : '/view.svg'}
@@ -659,7 +672,7 @@
 								disabled={isSubmitting || !newPassword || !newPasswordRepeat}>Save password</button
 							>
 							<div class="text-sm">
-								<button type="button" class="pc-focus portal-link rounded-sm" on:click={startOver}
+								<button type="button" class="pc-focus portal-link rounded-sm" onclick={startOver}
 									>Start over</button
 								>
 							</div>

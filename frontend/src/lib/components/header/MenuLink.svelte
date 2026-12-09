@@ -1,7 +1,6 @@
 <script>
 	import { page } from '$app/stores';
-	export let href = '#';
-	export let hidden = false;
+	let { href = '#', hidden = false, onclick, children } = $props();
 </script>
 
 <a
@@ -14,7 +13,7 @@
 	class:shadow-md={$page.url.pathname === href}
 	class:hidden
 	{href}
-	on:click
+	{onclick}
 >
-	<slot />
+	{@render children?.()}
 </a>

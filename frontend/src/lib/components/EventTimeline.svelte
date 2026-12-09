@@ -1,13 +1,11 @@
 <script>
 	import { parseUserAgent } from '$lib/utils/userAgent.js';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import * as d3 from 'd3';
 	import { toEvent } from '$lib/utils/events';
 
 	// props
-	export let events = [];
-	export let isGhost = false;
-	export let refreshInterval = 60000;
+	let { events = [], isGhost = false, refreshInterval = 60000 } = $props();
 
 	// hoisted constant lookup tables (created once, not per-call)
 	const EVENT_COLORS = Object.freeze({
@@ -103,9 +101,9 @@
 	let isDarkMode = false;
 
 	// dom references
-	let svg;
-	let container;
-	let timelineGroup;
+	let svg = $state.raw();
+	let container = $state.raw();
+	let timelineGroup = $state.raw();
 	let currentTimeIndicator;
 	let currentTimeWindow;
 	let circlesGroup;
@@ -115,25 +113,29 @@
 	let width = 800;
 
 	// timeline state
-	let currentCenterDate = new Date();
-	let zoom;
+	let currentCenterDate = $state(new Date());
+	let zoom = $state.raw();
 	let currentTransform = null;
-	let xScale;
-	let use24Hour = true;
-	let initialized = false;
-	let showFilterDropdown = false;
-	let followCurrentTime = false;
+	// counts the changes of currentTransform, so the axes follow every zoom event
+	let transformVersion = $state(0);
+	// set while the axes effect runs, a change it causes itself does not run it again
+	let axisEffectRunning = false;
+	let xScale = $state.raw();
+	let use24Hour = $state(true);
+	let initialized = $state(false);
+	let showFilterDropdown = $state(false);
+	let followCurrentTime = $state(false);
 	let previousFollowCurrentTime = false;
 	let isFollowUpdating = false;
 
 	// tooltip state (reactive for svelte template)
-	let tooltipVisible = false;
-	let tooltipX = 0;
-	let tooltipY = 0;
-	let tooltipEvent = null;
+	let tooltipVisible = $state(false);
+	let tooltipX = $state(0);
+	let tooltipY = $state(0);
+	let tooltipEvent = $state.raw(null);
 
 	// filter state
-	let eventFilters = {
+	let eventFilters = $state({
 		campaign_recipient_scheduled: true,
 		campaign_recipient_cancelled: true,
 		campaign_recipient_message_sent: true,
@@ -149,10 +151,10 @@
 		campaign_recipient_training_started: true,
 		campaign_recipient_training_completed: true,
 		campaign_recipient_info: true
-	};
+	});
 
 	// caching - pre-processed events with timestamps
-	let processedEvents = [];
+	let processedEvents = $state.raw([]);
 	let filteredEventsCache = null;
 	let lastFilterHash = '';
 	let lastEventsHash = '';
@@ -518,17 +520,24 @@
 		});
 	}
 
+	function setTransform(transform) {
+		currentTransform = transform;
+		if (!axisEffectRunning) {
+			transformVersion++;
+		}
+	}
+
 	function handleZoom(event) {
 		if (!xScale) return;
 
 		// skip all processing if this is a follow mode update
 		if (isFollowUpdating) {
-			currentTransform = event.transform;
+			setTransform(event.transform);
 			pendingScale = currentTransform.rescaleX(xScale);
 			return;
 		}
 
-		currentTransform = event.transform;
+		setTransform(event.transform);
 		pendingScale = currentTransform.rescaleX(xScale);
 
 		// schedule RAF update for circle positions
@@ -626,7 +635,7 @@
 		if (!currentTransform) {
 			const optimalScale = calculateOptimalScale(domainStart, domainEnd);
 			const initialTranslate = (width - width * optimalScale) / 2;
-			currentTransform = d3.zoomIdentity.translate(initialTranslate, 0).scale(optimalScale);
+			setTransform(d3.zoomIdentity.translate(initialTranslate, 0).scale(optimalScale));
 			d3.select(svg).call(zoom.transform, currentTransform);
 		}
 	}
@@ -852,6 +861,20 @@
 		}
 	}
 
+	// a click on the filter button does not reach the outside click listener on window
+	function toggleFilterOnClick(node) {
+		const handler = (event) => {
+			event.stopPropagation();
+			showFilterDropdown = !showFilterDropdown;
+		};
+		node.addEventListener('click', handler);
+		return {
+			destroy() {
+				node.removeEventListener('click', handler);
+			}
+		};
+	}
+
 	function invalidateCacheAndUpdate() {
 		filteredEventsCache = null;
 		if (!isGhost && initialized) {
@@ -860,18 +883,19 @@
 	}
 
 	// computed tooltip values
-	$: tooltipColor = tooltipEvent ? getEventColor(tooltipEvent.eventName) : DEFAULT_COLOR;
-	$: tooltipIcon = tooltipEvent ? getEventIcon(tooltipEvent.eventName) : DEFAULT_ICON;
-	$: tooltipInfo = tooltipEvent ? toEvent(tooltipEvent.eventName) : null;
-	$: tooltipDate = tooltipEvent ? new Date(tooltipEvent.createdAt) : null;
-	$: tooltipFormattedDate = tooltipDate?.toLocaleDateString() || '';
-	$: tooltipFormattedTime =
+	const tooltipColor = $derived(tooltipEvent ? getEventColor(tooltipEvent.eventName) : DEFAULT_COLOR);
+	const tooltipIcon = $derived(tooltipEvent ? getEventIcon(tooltipEvent.eventName) : DEFAULT_ICON);
+	const tooltipInfo = $derived(tooltipEvent ? toEvent(tooltipEvent.eventName) : null);
+	const tooltipDate = $derived(tooltipEvent ? new Date(tooltipEvent.createdAt) : null);
+	const tooltipFormattedDate = $derived(tooltipDate?.toLocaleDateString() || '');
+	const tooltipFormattedTime = $derived(
 		tooltipDate?.toLocaleTimeString([], {
 			hour12: !use24Hour,
 			hour: '2-digit',
 			minute: '2-digit',
 			second: '2-digit'
-		}) || '';
+		}) || ''
+	);
 
 	// lifecycle
 	onMount(() => {
@@ -889,76 +913,101 @@
 		window.removeEventListener('click', handleClickOutside);
 	});
 
-	// reactive: count of events passing current filter (for display)
-	$: filteredCount = processedEvents.filter((event) => {
-		if (event.eventName.startsWith('campaign_') && !event.eventName.startsWith('campaign_recipient_'))
-			return true;
-		return eventFilters[event.eventName] === true;
-	}).length;
+	// count of events passing current filter (for display)
+	const filteredCount = $derived(
+		processedEvents.filter((event) => {
+			if (event.eventName.startsWith('campaign_') && !event.eventName.startsWith('campaign_recipient_'))
+				return true;
+			return eventFilters[event.eventName] === true;
+		}).length
+	);
 
-	// reactive: process events when they change
 	// length + last id is O(1) and sufficient since events only accumulate
-	$: eventsHash = events ? `${events.length}_${events[events.length - 1]?.id ?? ''}` : '';
-	$: if (eventsHash !== lastEventsHash) {
-		lastEventsHash = eventsHash;
-		processedEvents = processEvents(events);
-		filteredEventsCache = null;
-		circleNodes = [];
-		circleData = [];
-		if (initialized && !isGhost) {
-			updateTimeline();
+	const eventsHash = $derived(
+		events ? `${events.length}_${events[events.length - 1]?.id ?? ''}` : ''
+	);
+
+	// process events when they change
+	$effect.pre(() => {
+		eventsHash;
+		untrack(() => {
+			if (eventsHash !== lastEventsHash) {
+				lastEventsHash = eventsHash;
+				processedEvents = processEvents(events);
+				filteredEventsCache = null;
+				circleNodes = [];
+				circleData = [];
+				if (initialized && !isGhost) {
+					updateTimeline();
+				}
+			}
+		});
+	});
+
+	// initialize timeline
+	$effect(() => {
+		if (container && svg && !initialized) {
+			untrack(() => initializeTimeline());
 		}
-	}
+	});
 
-	// reactive: initialize timeline
-	$: if (container && svg && !initialized) {
-		initializeTimeline();
-	}
-
-	// reactive: update interval for now indicator (same rate whether following or not)
-	$: if (initialized && xScale) {
-		if (currentTimeIntervalId) clearInterval(currentTimeIntervalId);
-		currentTimeIntervalId = setInterval(() => {
-			updateCurrentTimeIndicatorImmediate();
-		}, CURRENT_TIME_UPDATE_MS);
-	}
-
-	// reactive: ghost mode
-	$: if (initialized && timelineGroup) {
-		handleGhost();
-	}
-
-	// reactive: time format changed
-	$: if (initialized && xScale && use24Hour !== undefined) {
-		const scale = currentTransform ? currentTransform.rescaleX(xScale) : xScale;
-		updateAxesImmediate(scale);
-	}
-
-	// reactive: follow mode toggled on
-	$: {
-		if (
-			followCurrentTime !== previousFollowCurrentTime &&
-			followCurrentTime &&
-			initialized &&
-			xScale &&
-			zoom &&
-			svg
-		) {
-			previousFollowCurrentTime = followCurrentTime;
-			// when follow mode is enabled, immediately center on current time
-			const now = new Date();
-			centerOnTime(now);
-		} else if (!followCurrentTime && previousFollowCurrentTime !== followCurrentTime) {
-			previousFollowCurrentTime = followCurrentTime;
+	// update interval for now indicator (same rate whether following or not)
+	$effect(() => {
+		if (initialized && xScale) {
+			if (currentTimeIntervalId) clearInterval(currentTimeIntervalId);
+			currentTimeIntervalId = setInterval(() => {
+				updateCurrentTimeIndicatorImmediate();
+			}, CURRENT_TIME_UPDATE_MS);
 		}
-	}
+	});
 
-	// reactive: filter dropdown click outside
-	$: if (showFilterDropdown) {
-		window.addEventListener('click', handleClickOutside);
-	} else {
-		window.removeEventListener('click', handleClickOutside);
-	}
+	// ghost mode
+	$effect(() => {
+		if (initialized && timelineGroup) {
+			untrack(() => handleGhost());
+		}
+	});
+
+	// time format or zoom changed
+	$effect(() => {
+		transformVersion;
+		if (initialized && xScale && use24Hour !== undefined) {
+			untrack(() => {
+				axisEffectRunning = true;
+				try {
+					const scale = currentTransform ? currentTransform.rescaleX(xScale) : xScale;
+					updateAxesImmediate(scale);
+				} finally {
+					axisEffectRunning = false;
+				}
+			});
+		}
+	});
+
+	// follow mode toggled on
+	$effect(() => {
+		const follow = followCurrentTime;
+		const ready = initialized && xScale && zoom && svg;
+		untrack(() => {
+			if (follow !== previousFollowCurrentTime && follow && ready) {
+				previousFollowCurrentTime = follow;
+				// when follow mode is enabled, immediately center on current time
+				const now = new Date();
+				centerOnTime(now);
+			} else if (!follow && previousFollowCurrentTime !== follow) {
+				previousFollowCurrentTime = follow;
+			}
+		});
+	});
+
+	// filter dropdown click outside
+	$effect(() => {
+		if (showFilterDropdown) {
+			window.addEventListener('click', handleClickOutside);
+		} else {
+			window.removeEventListener('click', handleClickOutside);
+		}
+	});
 </script>
 
 <div class="relative cursor-move" bind:this={container}>
@@ -1097,7 +1146,7 @@
 						aria-label="Filter events"
 						title="Filter events"
 						aria-expanded={showFilterDropdown}
-						on:click|stopPropagation={() => (showFilterDropdown = !showFilterDropdown)}
+						use:toggleFilterOnClick
 						class="inline-flex items-center px-2 py-1 border border-slate-300 dark:border-gray-700/60 rounded-md text-xs font-medium text-slate-600 dark:text-gray-300 bg-grayblue-light dark:bg-gray-900/60 hover:bg-gray-100 dark:hover:bg-gray-700/60 focus:outline-none focus:border-slate-400 dark:focus:border-highlight-blue/80 transition-colors duration-200"
 					>
 						<svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -1129,7 +1178,7 @@
 													<input
 														type="checkbox"
 														bind:checked={eventFilters[key]}
-														on:change={invalidateCacheAndUpdate}
+														onchange={invalidateCacheAndUpdate}
 														class="pc-checkbox"
 													/>
 													<span
@@ -1147,7 +1196,7 @@
 
 								<div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-600 flex gap-2">
 									<button
-										on:click={() => {
+										onclick={() => {
 											Object.keys(eventFilters).forEach((k) => (eventFilters[k] = true));
 											invalidateCacheAndUpdate();
 										}}
@@ -1156,7 +1205,7 @@
 										Select All
 									</button>
 									<button
-										on:click={() => {
+										onclick={() => {
 											Object.keys(eventFilters).forEach((k) => (eventFilters[k] = false));
 											invalidateCacheAndUpdate();
 										}}
@@ -1165,7 +1214,7 @@
 										Clear All
 									</button>
 									<button
-										on:click={() => (showFilterDropdown = false)}
+										onclick={() => (showFilterDropdown = false)}
 										class="px-2 py-1 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
 									>
 										<span aria-hidden="true">✕</span>
@@ -1185,13 +1234,13 @@
 					<input type="checkbox" bind:checked={followCurrentTime} class="pc-checkbox" />
 				</label>
 				<button
-					on:click={resetZoom}
+					onclick={resetZoom}
 					class="inline-flex items-center px-2 py-1 border border-slate-300 dark:border-gray-700/60 rounded-md text-xs font-medium text-slate-600 dark:text-gray-300 bg-grayblue-light dark:bg-gray-900/60 hover:bg-gray-100 dark:hover:bg-gray-700/60 focus:outline-none focus:border-slate-400 dark:focus:border-highlight-blue/80 transition-colors duration-200"
 				>
 					Reset Zoom
 				</button>
 				<button
-					on:click={() => (use24Hour = !use24Hour)}
+					onclick={() => (use24Hour = !use24Hour)}
 					class="inline-flex items-center px-2 py-1 border border-slate-300 dark:border-gray-700/60 rounded-md text-xs font-medium text-slate-600 dark:text-gray-300 bg-grayblue-light dark:bg-gray-900/60 hover:bg-gray-100 dark:hover:bg-gray-700/60 focus:outline-none focus:border-slate-400 dark:focus:border-highlight-blue/80 transition-colors duration-200"
 				>
 					{use24Hour ? '12H' : '24H'}

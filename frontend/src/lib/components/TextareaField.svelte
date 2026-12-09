@@ -1,43 +1,51 @@
-<script context="module">
+<script module>
 	let fieldCounter = 0;
 </script>
 
 <script>
-	import { afterUpdate, onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import FieldLabel from './form/FieldLabel.svelte';
 
-	// bind a element to this component input field
-	// use like <Textarea bind:bindTo={varYouWantToBindTheInputFieldTo} />
-	export let bindTo = null;
-	// placeholder
-	export let placeholder = '';
-	export let defaultValue = ''; // default checkbox value
-	export let value = defaultValue; // for binding value
-	export let toolTipText = '';
-	export let readonly = false;
-	export let resize = true;
-	export let required = false;
-	export let minLength = null;
-	export let maxLength = null;
-	export let id = null;
+	let {
+		// bind a element to this component input field
+		// use like <Textarea bind:bindTo={varYouWantToBindTheInputFieldTo} />
+		bindTo = $bindable(),
+		// placeholder
+		placeholder = '',
+		defaultValue = '', // default checkbox value
+		value = $bindable(), // for binding value
+		toolTipText = '',
+		readonly = false,
+		resize = true,
+		required = false,
+		minLength = null,
+		maxLength = null,
+		id = null,
+		fullWidth = false,
+		height = 'small',
+		optional = false,
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
+	// the field reads defaultValue once, when it is created
+	// svelte-ignore state_referenced_locally
+	if (value === undefined) value = defaultValue;
+
 	// the label points at the field, else a click on the label text goes to
 	// the first button inside it, the ToolTip
 	const fallbackId = `textarea-field-${++fieldCounter}`;
-	$: inputId = id ?? fallbackId;
-	export let fullWidth = false;
-	export let height = 'small';
+	let inputId = $derived(id ?? fallbackId);
 
 	// bind to parent form element, if there is one
 	let parentForm = null;
 	// listen to parent form reset event, if one exists
 	let parentFormResetListener = null;
-	export let optional = false;
 
 	onMount(() => {
 		value = value ?? defaultValue;
 	});
 
-	afterUpdate(() => {
+	$effect(() => {
 		if (!parentForm) {
 			parentForm = bindTo.closest('form');
 			if (!parentForm) {
@@ -58,7 +66,7 @@
 </script>
 
 <label for={inputId} class="flex flex-col py-2 w-full" class:sm:w-60={!fullWidth}>
-	<FieldLabel {toolTipText} {optional}><slot /></FieldLabel>
+	<FieldLabel {toolTipText} {optional}>{@render children?.()}</FieldLabel>
 	<textarea
 		id={inputId}
 		bind:this={bindTo}
@@ -75,5 +83,5 @@
 		class:h-28={height === 'medium'}
 		class:h-48={height === 'large'}
 		class:resize-none={!resize}
-	/>
+	></textarea>
 </label>

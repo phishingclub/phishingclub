@@ -92,7 +92,7 @@
 		valueMap
 	} from '$lib/utils/languageRouting.js';
 
-	let currentStep = 1;
+	let currentStep = $state(1);
 
 	const campaignSteps = [
 		{ name: 'Info' },
@@ -209,83 +209,86 @@
 		return webhookEventDisplayNames[eventValue] || eventValue;
 	};
 
-	let deleteValues = {
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
-	let speedIndex = 0; // This will correspond to SPREAD_MANUAL initially
+	let speedIndex = $state(0); // This will correspond to SPREAD_MANUAL initially
 
 	const appStateService = AppStateService.instance;
-	let contextCompanyID = null;
-	let campaigns = [];
-	let includeTestCampaigns = true;
+	let contextCompanyID = $state(null);
+	let campaigns = $state.raw([]);
+	let includeTestCampaigns = $state(true);
 
 	// handler for when include test campaigns toggle changes
 	const handleIncludeTestToggleChange = async () => {
 		await tick();
 		await refreshCampaigns();
 	};
-	let campaignsHasNextPage = false;
+	let campaignsHasNextPage = $state(false);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (c) => globalButtonDisabledAttributes(c, contextCompanyID).disabled;
-	$: selectablePageIds = (campaigns ?? [])
-		.filter((c) => !globalButtonDisabledAttributes(c, contextCompanyID).disabled)
-		.map((c) => c.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = (campaigns ?? []).length > 0;
+	let selectablePageIds = $derived(
+		(campaigns ?? [])
+			.filter((c) => !globalButtonDisabledAttributes(c, contextCompanyID).disabled)
+			.map((c) => c.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived((campaigns ?? []).length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({ ids: [...$selection], deleteFn: api.campaign.delete, noun: 'campaign' });
 		await refreshCampaigns();
 		return { success: true };
 	};
-	let templateMap = new BiMap({});
+	let templateMap = $state.raw(new BiMap({}));
 	// template rows by id, used to compare the lure settings of a pool
-	let templateRowsByID = {};
+	let templateRowsByID = $state.raw({});
 	// names of pool templates that are no longer usable when editing or copying
-	let missingPoolTemplates = [];
+	let missingPoolTemplates = $state([]);
 	// the template language and the language rows of each listed template by
 	// id, taken from the template list rows
-	let poolTemplateLanguages = {};
-	$: poolTemplateLanguages = Object.fromEntries(
-		Object.values(templateRowsByID)
-			.map((row) => [row.id, languageInfoOf(row)])
-			.filter(([, info]) => info)
+	let poolTemplateLanguages = $derived(
+		Object.fromEntries(
+			Object.values(templateRowsByID)
+				.map((row) => [row.id, languageInfoOf(row)])
+				.filter(([, info]) => info)
+		)
 	);
 	// Language by errors by field: routeBy, default, routes
-	let languageErrors = {};
+	let languageErrors = $state({});
 	// recipients per language code from the Recipients step, null when not known
-	let languageCounts = null;
-	let recipientGroupsByID = {};
-	let recipientGroupMap = new BiMap({});
-	let recipientGroupRecipients = {}; // stores actual recipients for each group
-	let isRecipientModalVisible = false;
+	let languageCounts = $state(null);
+	let recipientGroupsByID = $state.raw({});
+	let recipientGroupMap = $state.raw(new BiMap({}));
+	let recipientGroupRecipients = $state.raw({}); // stores actual recipients for each group
+	let isRecipientModalVisible = $state(false);
 	let denyPages = [];
-	let denyPageMap = new BiMap({});
-	let allowDenyMap = new BiMap({});
-	let webhookMap = new BiMap({});
+	let denyPageMap = $state.raw(new BiMap({}));
+	let allowDenyMap = $state.raw(new BiMap({}));
+	let webhookMap = $state.raw(new BiMap({}));
 	// scripts reuse the webhook event bit map and data levels. The feature is
 	// only shown when the server has it enabled (the list endpoint returns 404
 	// otherwise).
-	let scriptMap = new BiMap({});
-	let scriptsEnabled = false;
-	let modalMode = null;
-	let scheduleType = 'basic';
-	let allowDenyType = 'none';
+	let scriptMap = $state.raw(new BiMap({}));
+	let scriptsEnabled = $state(false);
+	let modalMode = $state(null);
+	let scheduleType = $state('basic');
+	let allowDenyType = $state('none');
 	let allAllowDeny = [];
-	let showSecurityOptions = false;
-	let lateScheduleEnabled = false;
-	let showAdvancedOptionsStep3 = false;
-	let showAdvancedOptionsStep4 = false;
+	let showSecurityOptions = $state(false);
+	let lateScheduleEnabled = $state(false);
+	let showAdvancedOptionsStep3 = $state(false);
+	let showAdvancedOptionsStep4 = $state(false);
 
 	// campaign defaults of the company in context, company values first then
 	// global. Only loaded for a new or copied campaign, null otherwise.
-	let campaignDefaults = null;
+	let campaignDefaults = $state.raw(null);
 	// a date follows its default until the user sets or clears it
-	let followsDefault = { closeAt: false, anonymizeAt: false, dataAnonymizeAt: false };
+	let followsDefault = $state({ closeAt: false, anonymizeAt: false, dataAnonymizeAt: false });
 	const dateDefaultKey = {
 		closeAt: 'closeAfterDays',
 		anonymizeAt: 'anonymizeAfterDays',
@@ -387,15 +390,6 @@
 		}
 	};
 
-	$: syncDefaultDates(
-		campaignDefaults,
-		followsDefault,
-		formValues.sendStartAt,
-		formValues.sendEndAt,
-		formValues.closeAt,
-		formValues.isAnonymous
-	);
-
 	const daysText = (n) => (n === 1 ? '1 day' : `${n} days`);
 
 	// the line under a date that has a default: what it follows, or that the
@@ -420,74 +414,39 @@
 		return `${daysText(days)} after ${after} (${source} default).`;
 	};
 	// true when the company context provisions recipients via SCIM
-	let companyHasScim = false;
+	let companyHasScim = $state(false);
 	// true while the current late schedule checkbox state came from the SCIM default
 	// (drives the explanatory tooltip)
-	let lateScheduleAutoSelected = false;
+	let lateScheduleAutoSelected = $state(false);
 	// tracks the previous "eligible for the SCIM default" state so the default is
 	// applied only on the transition into eligibility (an edge), never continuously
 	let prevLateScheduleEligible = false;
 
 	// self managed with a pool, which an anonymous campaign can not have
-	$: selfManagedPool = scheduleType === 'self-managed' && formValues.templates.length > 1;
+	let selfManagedPool = $derived(
+		scheduleType === 'self-managed' && formValues.templates.length > 1
+	);
 	// self managed with Language by picking more than one language, which an
 	// anonymous campaign can not have either
-	$: selfManagedLanguages =
+	let selfManagedLanguages = $derived(
 		scheduleType === 'self-managed' &&
-		(routedCodes.length > 1 || formValues.languageRouteBy === LANGUAGE_FIELD);
-	$: anonymousSelfManaged = formValues.isAnonymous && scheduleType === 'self-managed';
+			(routedCodes.length > 1 || formValues.languageRouteBy === LANGUAGE_FIELD)
+	);
+	let anonymousSelfManaged = $derived(formValues.isAnonymous && scheduleType === 'self-managed');
 	// reactive: true when at least one selected recipient group is dynamic
-	$: hasDynamicGroup = formValues.recipientGroups.some((label) => {
-		const id = recipientGroupMap.byValue(label);
-		return recipientGroupsByID[id]?.isDynamic === true;
-	});
-
-	// reset distribution speed to manual when a dynamic group is selected,
-	// we don't know the final recipient count so automatic spreading is meaningless
-	$: if (hasDynamicGroup) {
-		spreadOption = SPREAD_MANUAL;
-	}
+	let hasDynamicGroup = $derived(
+		formValues.recipientGroups.some((label) => {
+			const id = recipientGroupMap.byValue(label);
+			return recipientGroupsByID[id]?.isDynamic === true;
+		})
+	);
 
 	// Daily Slots: the delivery window shown in the review step and the fields sent
 	// to the backend, which builds the same windows in the same zone. sendStartAt and
 	// sendEndAt follow the window, so late schedule and the other send time checks
 	// work the same as for Time Box.
-	let dailySlotPreview = null;
-	let dailySlotData = null;
-	$: if (scheduleType === 'schedule') {
-		const slot = {
-			startDate: formValues.scheduledStartAt,
-			endDate: formValues.scheduledEndAt,
-			weekDays: formValues.constraintWeekDays,
-			startTime: formValues.contraintStartTime,
-			endTime: formValues.contraintEndTime,
-			timeZone: formValues.constraintTimeZone
-		};
-		dailySlotData = dailySlotsPayload(slot);
-		dailySlotPreview = dailySlotData && !dailySlotData.error ? dailySlotWindow(slot) : null;
-		const start = dailySlotData?.sendStartAt ?? null;
-		const end = dailySlotData?.sendEndAt ?? null;
-		if (formValues.sendStartAt !== start || formValues.sendEndAt !== end) {
-			formValues.sendStartAt = start;
-			formValues.sendEndAt = end;
-		}
-	} else {
-		dailySlotPreview = null;
-		dailySlotData = null;
-	}
-
-	// reactive statement to keep scheduleAt in sync when sendStartAt changes while late scheduling is enabled.
-	// if sendStartAt is now within 24h, late scheduling is no longer valid, disable it and clear scheduleAt.
-	$: if (lateScheduleEnabled) {
-		if (!formValues.sendStartAt || !lateScheduleAvailable(formValues.sendStartAt)) {
-			lateScheduleEnabled = false;
-			formValues.scheduleAt = null;
-		} else {
-			formValues.scheduleAt = new Date(
-				new Date(formValues.sendStartAt).getTime() - 24 * 60 * 60 * 1000
-			).toISOString();
-		}
-	}
+	let dailySlotPreview = $state.raw(null);
+	let dailySlotData = $state.raw(null);
 
 	// returns true if sendStartAt is more than 24h in the future (late scheduling is meaningful)
 	const lateScheduleAvailable = (sendStartAt) => {
@@ -495,57 +454,15 @@
 		return new Date(sendStartAt).getTime() - Date.now() > 24 * 60 * 60 * 1000;
 	};
 
-	// when the company provisions recipients via SCIM, default the scheduling step to
-	// late scheduling so the recipient group is resolved at send time (picking up
-	// people added or moved in the identity provider after creation) instead of being
-	// frozen at creation. Applied once, visibly (the advanced section is expanded) and
-	// left overridable, never forced if the admin unchecks it.
-	$: {
-		const eligible =
-			companyHasScim &&
-			(modalMode === 'create' || modalMode === 'copy') &&
-			scheduleType !== 'self-managed' &&
-			lateScheduleAvailable(formValues.sendStartAt);
-		// apply the default only when eligibility flips from false to true (e.g. a valid
-		// send start is first chosen, or chosen again after dipping under 24h). Because
-		// it fires on the edge and not continuously, a manual uncheck while still
-		// eligible is respected instead of being immediately reasserted.
-		if (eligible && !prevLateScheduleEligible && !lateScheduleEnabled) {
-			showAdvancedOptionsStep3 = true;
-			lateScheduleEnabled = true;
-			lateScheduleAutoSelected = true;
-			// the late schedule block has already run in this update, so set the
-			// schedule time here or it stays empty until the next form change
-			formValues.scheduleAt = new Date(
-				new Date(formValues.sendStartAt).getTime() - 24 * 60 * 60 * 1000
-			).toISOString();
-		}
-		prevLateScheduleEligible = eligible;
-	}
-
 	// tooltip for the late schedule checkbox, explains the SCIM auto-selection while
 	// it is in effect, otherwise the normal availability/behavior hint
-	$: lateScheduleToolTip = !lateScheduleAvailable(formValues.sendStartAt)
-		? 'Send start must be more than 24 hours in the future to use late scheduling.'
-		: lateScheduleAutoSelected && lateScheduleEnabled
-			? 'Auto-selected: this company uses SCIM, so recipients are resolved at send time. Uncheck to use the group as it is now.'
-			: 'When enabled, recipients are resolved and the campaign is scheduled 24 hours before send start, not at creation.';
-
-	// reactive statement to enable security options when deny page is set
-	$: if (formValues.denyPageValue && formValues.denyPageValue.trim() !== '') {
-		showSecurityOptions = true;
-	}
-
-	// reactive statement to clear evasion page and filtering when deny page is cleared
-	$: if (!formValues.denyPageValue) {
-		if (formValues.evasionPageValue) {
-			formValues.evasionPageValue = null;
-		}
-		if (allowDenyType !== 'none') {
-			allowDenyType = 'none';
-			formValues.allowDeny = [];
-		}
-	}
+	let lateScheduleToolTip = $derived(
+		!lateScheduleAvailable(formValues.sendStartAt)
+			? 'Send start must be more than 24 hours in the future to use late scheduling.'
+			: lateScheduleAutoSelected && lateScheduleEnabled
+				? 'Auto-selected: this company uses SCIM, so recipients are resolved at send time. Uncheck to use the group as it is now.'
+				: 'When enabled, recipients are resolved and the campaign is scheduled 24 hours before send start, not at creation.'
+	);
 
 	const defaultSendField = 'Email';
 	const defaultSendOrder = 'Random';
@@ -618,7 +535,7 @@
 		'24 hours': SPREAD_24HOUR
 	});
 
-	let spreadOption = SPREAD_MANUAL;
+	let spreadOption = $state(SPREAD_MANUAL);
 
 	const getSpreadMilliseconds = (spreadOption) => {
 		switch (spreadOption) {
@@ -651,10 +568,10 @@
 		}
 	};
 
-	let form = null;
+	let form = $state.raw(null);
 	// Language by routes and default set aside while the wizard is open
-	let languageKept = {};
-	let formValues = {
+	let languageKept = $state({});
+	let formValues = $state({
 		name: null,
 		sendStartAt: null,
 		sendEndAt: null,
@@ -688,26 +605,26 @@
 		scripts: [], // array of {id, includeData, events}
 		jitterMin: 0,
 		jitterMax: 0
-	};
+	});
 
-	let modalError = '';
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = false;
-	let modalText = '';
-	let isValidatingName = false;
-	let weekDaysAvailable = [];
-	let isDeleteAlertVisible = false;
+	let modalError = $state('');
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
+	let modalText = $derived(getModalText('campaign', modalMode));
+	let isValidatingName = $state(false);
+	let weekDaysAvailable = $derived(
+		formValues.scheduledStartAt && formValues.scheduledEndAt
+			? weekDaysAvailableBetween(formValues.scheduledStartAt, formValues.scheduledEndAt)
+			: []
+	);
+	let isDeleteAlertVisible = $state(false);
 	let allowListingModal;
-	let isClearDeviceCodesAlertVisible = false;
-	let clearDeviceCodesValues = {
+	let isClearDeviceCodesAlertVisible = $state(false);
+	let clearDeviceCodesValues = $state({
 		id: null,
 		name: null
-	};
-
-	$: {
-		modalText = getModalText('campaign', modalMode);
-	}
+	});
 
 	// full template details for the review step, fetched at most once per template
 	// and cleared when the templates are loaded again
@@ -721,11 +638,6 @@
 		}
 		failedTemplateDetailIDs.clear();
 	};
-	// leaving the review step, or the wizard opening again on step 1, lets the
-	// next visit retry a failed fetch
-	$: if (currentStep !== 5) {
-		dropFailedTemplateDetails();
-	}
 
 	/**
 	 * gives the template row when it already has the email or api sender, else one
@@ -825,7 +737,7 @@
 	});
 
 	// relative dates tick every minute, the full date is in the title
-	let relativeNow = Date.now();
+	let relativeNow = $state(Date.now());
 	onMount(() => {
 		const id = setInterval(() => (relativeNow = Date.now()), 60000);
 		return () => clearInterval(id);
@@ -1083,34 +995,25 @@
 		row && Array.isArray(row.languages)
 			? { name: row.name, language: row.language || '', languages: row.languages }
 			: null;
-	$: poolIDs = formValues.templates.map((name) => templateMap.byValue(name)).filter(Boolean);
-	$: poolInfos = poolIDs.map((id) => poolTemplateLanguages[id]).filter(Boolean);
+	let poolIDs = $derived(
+		formValues.templates.map((name) => templateMap.byValue(name)).filter(Boolean)
+	);
+	let poolInfos = $derived(poolIDs.map((id) => poolTemplateLanguages[id]).filter(Boolean));
 	// true when the languages of every pool template are known
-	$: poolInfosKnown = poolInfos.length > 0 && poolInfos.length === poolIDs.length;
+	let poolInfosKnown = $derived(poolInfos.length > 0 && poolInfos.length === poolIDs.length);
 	// the languages every pool template can send, in the order of the fixed list
-	$: poolLanguages = poolInfosKnown ? commonLanguages(poolInfos) : [];
+	let poolLanguages = $derived(poolInfosKnown ? commonLanguages(poolInfos) : []);
 	// Language by shows once a pool template has more languages, or when it is set
-	$: showLanguageBy = !!formValues.languageRouteBy || poolInfos.some(hasLanguageRows);
+	let showLanguageBy = $derived(!!formValues.languageRouteBy || poolInfos.some(hasLanguageRows));
 	// what recipients get with Language by None on a pool with languages
-	$: poolMainLanguage = poolInfosKnown ? sharedMainLanguage(poolInfos) : '';
-	// an error goes once its field changes
+	let poolMainLanguage = $derived(poolInfosKnown ? sharedMainLanguage(poolInfos) : '');
 	let languageErrorValues = '';
-	$: {
-		const values = JSON.stringify([
-			formValues.languageRouteBy,
-			formValues.languageDefault,
-			formValues.languageRoutes,
-			formValues.templates
-		]);
-		if (values !== languageErrorValues) {
-			languageErrorValues = values;
-			languageErrors = {};
-		}
-	}
 	// the codes Language by can pick: the default and every route
-	$: routedCodes = formValues.languageRouteBy
-		? routedCodesOf(formValues.languageDefault, formValues.languageRoutes)
-		: [];
+	let routedCodes = $derived(
+		formValues.languageRouteBy
+			? routedCodesOf(formValues.languageDefault, formValues.languageRoutes)
+			: []
+	);
 
 	/** @returns {Object|null} the Language by error by field, null when it is fine */
 	const languageRoutingError = () => {
@@ -1199,15 +1102,17 @@
 	// the languages the campaign sends, default first, then by name, with how
 	// many recipients of the picked groups get each when that is known.
 	// Languages no recipient gets are left out.
-	$: reviewLanguages = formValues.languageRouteBy
-		? sentLanguages(
-				formValues.languageDefault,
-				formValues.languageRoutes,
-				lateScheduleEnabled ? null : languageCounts,
-				formValues.languageRouteBy === LANGUAGE_FIELD ? poolLanguages : null
-			)
-		: [];
-	$: reviewLanguageText = sentLanguagesText(reviewLanguages);
+	let reviewLanguages = $derived(
+		formValues.languageRouteBy
+			? sentLanguages(
+					formValues.languageDefault,
+					formValues.languageRoutes,
+					lateScheduleEnabled ? null : languageCounts,
+					formValues.languageRouteBy === LANGUAGE_FIELD ? poolLanguages : null
+				)
+			: []
+	);
+	let reviewLanguageText = $derived(sentLanguagesText(reviewLanguages));
 	// the languages of a pool template the campaign sends, the main language
 	// with the template's own email and the others with their email ids
 	const deliveryLanguagesOf = (templateName, _languages, _infos) => {
@@ -1982,7 +1887,7 @@
 				console.log('successfully loaded', res.data.rows.length, 'recipients for group:', groupID);
 				recipientGroupRecipients[groupID] = res.data.rows;
 				// trigger reactivity
-				recipientGroupRecipients = recipientGroupRecipients;
+				recipientGroupRecipients = { ...recipientGroupRecipients };
 			} else {
 				console.warn('api call succeeded but no data returned for group:', groupID);
 				recipientGroupRecipients[groupID] = [];
@@ -2165,16 +2070,137 @@
 		return { disabled: false, title: '' };
 	};
 
-	$: {
-		if (formValues.scheduledStartAt && formValues.scheduledEndAt) {
-			weekDaysAvailable = weekDaysAvailableBetween(
-				formValues.scheduledStartAt,
-				formValues.scheduledEndAt
-			);
-		} else {
-			weekDaysAvailable = [];
+	// the reactions below run in this order, after everything they use is declared
+
+	// the dates that follow a default stay in step with the schedule
+	$effect.pre(() => {
+		syncDefaultDates(
+			campaignDefaults,
+			followsDefault,
+			formValues.sendStartAt,
+			formValues.sendEndAt,
+			formValues.closeAt,
+			formValues.isAnonymous
+		);
+	});
+
+	// reset distribution speed to manual when a dynamic group is selected,
+	// we don't know the final recipient count so automatic spreading is meaningless
+	$effect.pre(() => {
+		if (hasDynamicGroup) {
+			spreadOption = SPREAD_MANUAL;
 		}
-	}
+	});
+
+	$effect.pre(() => {
+		if (scheduleType === 'schedule') {
+			const slot = {
+				startDate: formValues.scheduledStartAt,
+				endDate: formValues.scheduledEndAt,
+				weekDays: formValues.constraintWeekDays,
+				startTime: formValues.contraintStartTime,
+				endTime: formValues.contraintEndTime,
+				timeZone: formValues.constraintTimeZone
+			};
+			const data = dailySlotsPayload(slot);
+			dailySlotData = data;
+			dailySlotPreview = data && !data.error ? dailySlotWindow(slot) : null;
+			const start = data?.sendStartAt ?? null;
+			const end = data?.sendEndAt ?? null;
+			if (formValues.sendStartAt !== start || formValues.sendEndAt !== end) {
+				formValues.sendStartAt = start;
+				formValues.sendEndAt = end;
+			}
+		} else {
+			dailySlotPreview = null;
+			dailySlotData = null;
+		}
+	});
+
+	// keep scheduleAt in sync when sendStartAt changes while late scheduling is enabled.
+	// if sendStartAt is now within 24h, late scheduling is no longer valid, disable it and clear scheduleAt.
+	$effect.pre(() => {
+		if (lateScheduleEnabled) {
+			if (!formValues.sendStartAt || !lateScheduleAvailable(formValues.sendStartAt)) {
+				lateScheduleEnabled = false;
+				formValues.scheduleAt = null;
+			} else {
+				formValues.scheduleAt = new Date(
+					new Date(formValues.sendStartAt).getTime() - 24 * 60 * 60 * 1000
+				).toISOString();
+			}
+		}
+	});
+
+	// when the company provisions recipients via SCIM, default the scheduling step to
+	// late scheduling so the recipient group is resolved at send time (picking up
+	// people added or moved in the identity provider after creation) instead of being
+	// frozen at creation. Applied once, visibly (the advanced section is expanded) and
+	// left overridable, never forced if the admin unchecks it.
+	$effect.pre(() => {
+		const eligible =
+			companyHasScim &&
+			(modalMode === 'create' || modalMode === 'copy') &&
+			scheduleType !== 'self-managed' &&
+			lateScheduleAvailable(formValues.sendStartAt);
+		// apply the default only when eligibility flips from false to true (e.g. a valid
+		// send start is first chosen, or chosen again after dipping under 24h). Because
+		// it fires on the edge and not continuously, a manual uncheck while still
+		// eligible is respected instead of being immediately reasserted.
+		if (eligible && !prevLateScheduleEligible && !lateScheduleEnabled) {
+			showAdvancedOptionsStep3 = true;
+			lateScheduleEnabled = true;
+			lateScheduleAutoSelected = true;
+			// the late schedule block has already run in this update, so set the
+			// schedule time here or it stays empty until the next form change
+			formValues.scheduleAt = new Date(
+				new Date(formValues.sendStartAt).getTime() - 24 * 60 * 60 * 1000
+			).toISOString();
+		}
+		prevLateScheduleEligible = eligible;
+	});
+
+	// enable security options when a deny page is set
+	$effect.pre(() => {
+		if (formValues.denyPageValue && formValues.denyPageValue.trim() !== '') {
+			showSecurityOptions = true;
+		}
+	});
+
+	// clear evasion page and filtering when the deny page is cleared
+	$effect.pre(() => {
+		if (!formValues.denyPageValue) {
+			if (formValues.evasionPageValue) {
+				formValues.evasionPageValue = null;
+			}
+			if (allowDenyType !== 'none') {
+				allowDenyType = 'none';
+				formValues.allowDeny = [];
+			}
+		}
+	});
+
+	// leaving the review step, or the wizard opening again on step 1, lets the
+	// next visit retry a failed fetch
+	$effect.pre(() => {
+		if (currentStep !== 5) {
+			dropFailedTemplateDetails();
+		}
+	});
+
+	// an error goes once its field changes
+	$effect.pre(() => {
+		const values = JSON.stringify([
+			formValues.languageRouteBy,
+			formValues.languageDefault,
+			formValues.languageRoutes,
+			formValues.templates
+		]);
+		if (values !== languageErrorValues) {
+			languageErrorValues = values;
+			languageErrors = {};
+		}
+	});
 </script>
 
 <HeadTitle title="Campaigns" />
@@ -2186,7 +2212,7 @@
 		<div class="flex flex-wrap items-center gap-x-6 gap-y-2 [&>label]:py-0">
 			<CheckboxField
 				bind:value={includeTestCampaigns}
-				on:change={handleIncludeTestToggleChange}
+				onchange={handleIncludeTestToggleChange}
 				id="includeTestCampaigns"
 				inline={true}
 			>
@@ -2200,17 +2226,17 @@
 			/>
 		</div>
 	</div>
-	<BigButton on:click={openCreateModal}>New Campaign</BigButton>
+	<BigButton onclick={openCreateModal}>New Campaign</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="campaign"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(checked) => selection.setPageSelection(selectablePageIds, checked)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			{ column: 'Status', size: 'medium' },
@@ -2232,7 +2258,7 @@
 					<TableCellCheckbox
 						checked={$selection.has(campaign.id)}
 						disabled={isRowDisabled(campaign)}
-						on:change={() => selection.toggle(campaign.id)}
+						onchange={() => selection.toggle(campaign.id)}
 					/>
 				{/if}
 				<TableCellLink href={`/campaign/${campaign.id}`} title={campaign.name}>
@@ -2323,32 +2349,32 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableViewButton
-							on:click={() => onClickViewCampaign(campaign.id)}
+							onclick={() => onClickViewCampaign(campaign.id)}
 							{...globalButtonDisabledAttributes(campaign, contextCompanyID)}
 						/>
 						<TableUpdateButton
-							on:click={() => openUpdateModal(campaign.id)}
+							onclick={() => openUpdateModal(campaign.id)}
 							{...campaignUpdateDisabledAndTitle(campaign)}
 						/>
 						<TableCopyButton
 							title="Copy"
-							on:click={() => openCopyModal(campaign.id)}
+							onclick={() => openCopyModal(campaign.id)}
 							{...globalButtonDisabledAttributes(campaign, contextCompanyID)}
 						/>
 						<TableDropDownButton
 							name="Allow listing"
-							on:click={() => allowListingModal.open(campaign.id, campaign.name)}
+							onclick={() => allowListingModal.open(campaign.id, campaign.name)}
 							{...globalButtonDisabledAttributes(campaign, contextCompanyID)}
 						/>
 						<ConditionalDisplay show="blackbox">
 							<TableDropDownButton
 								name="Clear device codes"
-								on:click={() => openClearDeviceCodesAlert(campaign)}
+								onclick={() => openClearDeviceCodesAlert(campaign)}
 								{...globalButtonDisabledAttributes(campaign, contextCompanyID)}
 							/>
 						</ConditionalDisplay>
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(campaign)}
+							onclick={() => openDeleteAlert(campaign)}
 							{...globalButtonDisabledAttributes(campaign, contextCompanyID)}
 						/>
 					</TableDropDownEllipsis>
@@ -2385,7 +2411,7 @@
 									class="absolute top-4 left-[calc(50%+1.25rem)] right-[calc(-50%+1.25rem)] h-0.5 -translate-y-1/2 rounded-full transition-colors duration-200 {isDone
 										? 'bg-cta-blue dark:bg-highlight-blue'
 										: 'bg-gray-200 dark:bg-gray-600'}"
-								/>
+								></span>
 							{/if}
 							<span
 								class="relative z-10 w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold transition-colors duration-200 {isDone
@@ -2430,7 +2456,7 @@
 					{/each}
 				</ol>
 			</nav>
-			<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+			<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 				{#if currentStep === 1}
 					<!-- Basic Information Step -->
 					<FormColumns id={'step-1'}>
@@ -2443,7 +2469,7 @@
 									maxLength={64}
 									width="full"
 									bind:value={formValues.name}
-									on:keydown={(e) => {
+									onkeydown={(e) => {
 										/** @type {HTMLInputElement}  */
 										const ele = document.querySelector('#campaignName');
 										ele.setCustomValidity('');
@@ -2511,7 +2537,7 @@
 									<button
 										type="button"
 										class="pc-focus inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
-										on:click={() => {
+										onclick={() => {
 											loadAllSelectedRecipients();
 											isRecipientModalVisible = true;
 										}}
@@ -2599,24 +2625,30 @@
 											<button
 												type="button"
 												class={quickTimeButtonClass}
-												on:click|preventDefault={() =>
-													(formValues.sendStartAt = new Date().toISOString())}
+												onclick={(e) => {
+													e.preventDefault();
+													formValues.sendStartAt = new Date().toISOString();
+												}}
 											>
 												Now
 											</button>
 											<button
 												type="button"
 												class={quickTimeButtonClass}
-												on:click|preventDefault={() =>
-													(formValues.sendStartAt = new Date(Date.now() + 86400000).toISOString())}
+												onclick={(e) => {
+													e.preventDefault();
+													formValues.sendStartAt = new Date(Date.now() + 86400000).toISOString();
+												}}
 											>
 												+1 Day
 											</button>
 											<button
 												type="button"
 												class={quickTimeButtonClass}
-												on:click|preventDefault={() =>
-													(formValues.sendStartAt = new Date(Date.now() + 604800000).toISOString())}
+												onclick={(e) => {
+													e.preventDefault();
+													formValues.sendStartAt = new Date(Date.now() + 604800000).toISOString();
+												}}
 											>
 												+1 Week
 											</button>
@@ -2669,7 +2701,7 @@
 														aria-label="Distribution speed"
 														bind:value={speedIndex}
 														class="w-full max-w-sm h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-blue-600 [&::-webkit-slider-thumb]:cursor-pointer hover:[&::-webkit-slider-thumb]:bg-blue-700 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-blue-600 [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:cursor-pointer hover:[&::-moz-range-thumb]:bg-blue-700 transition-colors duration-200"
-														on:input={(event) => {
+														oninput={(event) => {
 															const index = parseInt(event.currentTarget.value);
 															const speeds = [
 																SPREAD_MANUAL,
@@ -2714,24 +2746,30 @@
 												<button
 													type="button"
 													class={quickTimeButtonClass}
-													on:click|preventDefault={() =>
-														(formValues.sendEndAt = new Date().toISOString())}
+													onclick={(e) => {
+														e.preventDefault();
+														formValues.sendEndAt = new Date().toISOString();
+													}}
 												>
 													Now
 												</button>
 												<button
 													type="button"
 													class={quickTimeButtonClass}
-													on:click|preventDefault={() =>
-														(formValues.sendEndAt = new Date(Date.now() + 86400000).toISOString())}
+													onclick={(e) => {
+														e.preventDefault();
+														formValues.sendEndAt = new Date(Date.now() + 86400000).toISOString();
+													}}
 												>
 													+1 Day
 												</button>
 												<button
 													type="button"
 													class={quickTimeButtonClass}
-													on:click|preventDefault={() =>
-														(formValues.sendEndAt = new Date(Date.now() + 604800000).toISOString())}
+													onclick={(e) => {
+														e.preventDefault();
+														formValues.sendEndAt = new Date(Date.now() + 604800000).toISOString();
+													}}
 												>
 													+1 Week
 												</button>
@@ -2794,13 +2832,13 @@
 													<input
 														type="checkbox"
 														class="pc-checkbox disabled:cursor-not-allowed"
-														on:invalid={(e) => {
+														oninvalid={(e) => {
 															const t = e.currentTarget;
 															t.setCustomValidity('Please select at least one day for delivery.');
 														}}
 														required={!formValues.sendEndAt &&
 															!formValues.constraintWeekDays.length}
-														on:change={() => {
+														onchange={() => {
 															if (formValues.constraintWeekDays.includes(dayInt)) {
 																formValues.constraintWeekDays =
 																	formValues.constraintWeekDays.filter((d) => d !== dayInt);
@@ -2838,7 +2876,7 @@
 											required
 											autocomplete="off"
 											aria-label="Delivery hours start"
-											on:change={() => {
+											onchange={() => {
 												validateConstraintTimes(document.querySelector('#constraintStartTime'));
 											}}
 											bind:value={formValues.contraintStartTime}
@@ -2851,7 +2889,7 @@
 											required
 											autocomplete="off"
 											aria-label="Delivery hours end"
-											on:change={() => {
+											onchange={() => {
 												validateConstraintTimes(document.querySelector('#constraintEndTime'));
 											}}
 											bind:value={formValues.contraintEndTime}
@@ -2875,7 +2913,7 @@
 												type="button"
 												class="pc-focus inline-flex items-center gap-1 rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 												aria-expanded={false}
-												on:click={() => (showAdvancedOptionsStep3 = true)}
+												onclick={() => (showAdvancedOptionsStep3 = true)}
 											>
 												Show advanced options
 												<svg
@@ -2900,7 +2938,7 @@
 											bind:value={lateScheduleEnabled}
 											disabled={!lateScheduleAvailable(formValues.sendStartAt)}
 											toolTipText={lateScheduleToolTip}
-											on:change={(e) => {
+											onchange={(e) => {
 												// read the new state from the event target, the component binding to
 												// lateScheduleEnabled has not propagated yet when this handler runs
 												const checked = e.target?.checked ?? lateScheduleEnabled;
@@ -3151,7 +3189,7 @@
 										type="button"
 										class="pc-focus inline-flex items-center gap-1 rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 										aria-expanded={false}
-										on:click={() => (showAdvancedOptionsStep4 = true)}
+										onclick={() => (showAdvancedOptionsStep4 = true)}
 									>
 										Show advanced options
 										<svg
@@ -3201,7 +3239,7 @@
 															<button
 																type="button"
 																class="p-1 hover:bg-gray-200 dark:hover:bg-gray-700/80 rounded-md transition-colors duration-200"
-																on:click={() => removeWebhook(index)}
+																onclick={() => removeWebhook(index)}
 																title="Remove this webhook"
 																aria-label="Remove webhook"
 															>
@@ -3236,7 +3274,7 @@
 																{@const isSelected = webhook.events.includes(eventOption.value)}
 																<button
 																	type="button"
-																	on:click={() => toggleWebhookEvent(index, eventOption.value)}
+																	onclick={() => toggleWebhookEvent(index, eventOption.value)}
 																	aria-pressed={isSelected}
 																	class="px-2.5 py-1 rounded-md text-xs font-medium transition-colors duration-200 {isSelected
 																		? 'bg-blue-50 dark:bg-highlight-blue/20 text-cta-blue dark:text-white border border-cta-blue dark:border-highlight-blue hover:bg-blue-100 dark:hover:bg-highlight-blue/30'
@@ -3252,7 +3290,7 @@
 											<button
 												type="button"
 												class="pc-focus inline-flex items-center px-4 py-2 rounded-md border border-cta-blue text-cta-blue bg-white hover:bg-blue-50 dark:bg-gray-800 dark:border-highlight-blue dark:text-blue-200 dark:hover:bg-highlight-blue/20 text-sm font-semibold transition-colors duration-200"
-												on:click={addWebhook}
+												onclick={addWebhook}
 											>
 												+ Add Webhook
 											</button>
@@ -3291,7 +3329,7 @@
 																	<button
 																		type="button"
 																		class="p-1 hover:bg-gray-200 dark:hover:bg-gray-700/80 rounded-md transition-colors duration-200"
-																		on:click={() => removeScript(index)}
+																		onclick={() => removeScript(index)}
 																		title="Remove this script"
 																		aria-label="Remove script"
 																	>
@@ -3326,7 +3364,7 @@
 																		{@const isSelected = script.events.includes(eventOption.value)}
 																		<button
 																			type="button"
-																			on:click={() => toggleScriptEvent(index, eventOption.value)}
+																			onclick={() => toggleScriptEvent(index, eventOption.value)}
 																			aria-pressed={isSelected}
 																			class="px-2.5 py-1 rounded-md text-xs font-medium transition-colors duration-200 {isSelected
 																				? 'bg-blue-50 dark:bg-highlight-blue/20 text-cta-blue dark:text-white border border-cta-blue dark:border-highlight-blue hover:bg-blue-100 dark:hover:bg-highlight-blue/30'
@@ -3342,7 +3380,7 @@
 													<button
 														type="button"
 														class="pc-focus inline-flex items-center px-4 py-2 rounded-md border border-cta-blue text-cta-blue bg-white hover:bg-blue-50 dark:bg-gray-800 dark:border-highlight-blue dark:text-blue-200 dark:hover:bg-highlight-blue/20 text-sm font-semibold transition-colors duration-200"
-														on:click={addScript}
+														onclick={addScript}
 													>
 														+ Add Script
 													</button>
@@ -3583,7 +3621,7 @@
 												<button
 													type="button"
 													class="pc-focus inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
-													on:click={() => {
+													onclick={() => {
 														loadAllSelectedRecipients();
 														isRecipientModalVisible = true;
 													}}
@@ -4133,7 +4171,7 @@
 						<button
 							type="button"
 							class="{wizardSecondaryButtonClass} max-sm:min-w-0 max-sm:px-3"
-							on:click={previousStep}
+							onclick={previousStep}
 						>
 							<svg
 								class="h-4 w-4"
@@ -4161,17 +4199,12 @@
 							type="button"
 							class="{wizardSecondaryButtonClass} max-sm:min-w-0 max-sm:px-3"
 							disabled={isSubmitting}
-							on:click={closeModal}
+							onclick={closeModal}
 						>
 							Cancel
 						</button>
 						{#if currentStep < 5}
-							<FormButton
-								type="button"
-								size="large"
-								disabled={isValidatingName}
-								on:click={nextStep}
-							>
+							<FormButton type="button" size="large" disabled={isValidatingName} onclick={nextStep}>
 								{#if isValidatingName}
 									Checking...
 								{:else}

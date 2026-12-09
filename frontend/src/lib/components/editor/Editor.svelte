@@ -1,4 +1,4 @@
-<script context="module">
+<script module>
 	import * as monacoModule from 'monaco-editor';
 
 	// Registered once for the whole app. The providers are global to the html
@@ -168,24 +168,28 @@
 	} from '$lib/utils/vimClipboard.js';
 	import { displayMode, showsRedTeam } from '$lib/store/displayMode';
 
-	/** @type {'domain'|'page'|'email'|'report'} */
-	export let contentType;
-	export let value;
-	export let baseURL = 'example.test';
-	export let domainMap = new BiMap({});
-	export let selectedDomain = '';
-	export let externalVimMode = null; // allow external control of vim mode
-	export let attachments = []; // array of email attachments for inline image preview
-	// for a report, the sample data the preview renders and the variables the
-	// insert menu offers, the campaign report ones when not set. Read on mount
-	export let reportSample = null;
-	export let reportVariables = null;
-	// for a campaign report, true previews with the training sample data
-	export let reportTraining = false;
-	// height of the editor and preview area when not expanded, any CSS length
-	export let height = 'max(16rem, min(55vh, calc(100dvh - 20rem)))';
-	let localVimMode = externalVimMode !== null ? externalVimMode : $vimModeEnabled;
-	let editor = null;
+	let {
+		/** @type {'domain'|'page'|'email'|'report'} */
+		contentType,
+		value = $bindable(),
+		baseURL = 'example.test',
+		domainMap = new BiMap({}),
+		selectedDomain = $bindable(),
+		externalVimMode = null, // allow external control of vim mode
+		attachments = [], // array of email attachments for inline image preview
+		// for a report, the sample data the preview renders and the variables the
+		// insert menu offers, the campaign report ones when not set. Read on mount
+		reportSample = null,
+		reportVariables = null,
+		// for a campaign report, true previews with the training sample data
+		reportTraining = false,
+		// height of the editor and preview area when not expanded, any CSS length
+		height = 'max(16rem, min(55vh, calc(100dvh - 20rem)))',
+		children
+	} = $props();
+	if (selectedDomain === undefined) selectedDomain = '';
+	let localVimMode = $derived(externalVimMode !== null ? externalVimMode : $vimModeEnabled);
+	let editor = $state.raw(null);
 	let previewFrame = null;
 	// the next preview loads into a hidden frame and replaces the shown one once
 	// it is ready, so an edit does not flash the preview back to the top
@@ -202,29 +206,30 @@
 	let previousQRCode = '';
 	let previousQRHash = 0;
 
-	let isPreviewVisible = false;
-	let fileInputRef;
-	let shadowContainer = null;
-	let vimStatusBar = null;
-	let isDestroyed = false;
-	let editorContainer = null;
-	let isExpanded = false;
+	let isPreviewVisible = $state(false);
+	let fileInputRef = $state();
+	let shadowContainer = $state(null);
+	let vimStatusBar = $state(null);
+	let isDestroyed = $state(false);
+	let editorContainer = $state(null);
+	let isExpanded = $state(false);
 
 	// reports are printed by Chromium on A4 portrait with no margins, laid out
 	// at 794px wide (210mm at 96 dpi). the report preview lays the document out
 	// at that width and scales it to fit the pane, so lines wrap like in the PDF.
 	// page breaks are not drawn because only Chromium knows where they fall.
 	const A4_WIDTH_PX = 794;
-	$: isA4Preview = contentType === 'report';
-	let pageViewWidth = 0;
-	let pageViewHeight = 0;
-	$: pageGap = pageViewWidth < 480 ? 8 : 16;
-	$: pageScale =
+	let isA4Preview = $derived(contentType === 'report');
+	let pageViewWidth = $state(0);
+	let pageViewHeight = $state(0);
+	let pageGap = $derived(pageViewWidth < 480 ? 8 : 16);
+	let pageScale = $derived(
 		pageViewWidth > 0
 			? Math.min(1.5, Math.max(0.1, (pageViewWidth - pageGap * 2) / A4_WIDTH_PX))
-			: 1;
-	$: pageShownWidth = A4_WIDTH_PX * pageScale;
-	$: pageShownHeight = Math.max(0, pageViewHeight - pageGap * 2);
+			: 1
+	);
+	let pageShownWidth = $derived(A4_WIDTH_PX * pageScale);
+	let pageShownHeight = $derived(Math.max(0, pageViewHeight - pageGap * 2));
 
 	const apiTemplates = [
 		{ label: 'Custom Field 1', text: '{{.CustomField1}}' },
@@ -283,18 +288,20 @@
 		{ label: 'Captured', text: '{{DeviceCodeCaptured}}' }
 	];
 
-	$: computedTemplates = (() => {
-		const result = { ...templates };
-		if (showsRedTeam($displayMode) && contentType !== 'report') {
-			result['Device Code'] = deviceCodeTemplates;
-		}
-		if (showsRedTeam($displayMode) && contentType === 'page') {
-			result['Remote Browser'] = [
-				{ label: 'Script', text: '{{RemoteBrowserScript "remote_browser_name"}}' }
-			];
-		}
-		return result;
-	})();
+	let computedTemplates = $derived(
+		(() => {
+			const result = { ...templates };
+			if (showsRedTeam($displayMode) && contentType !== 'report') {
+				result['Device Code'] = deviceCodeTemplates;
+			}
+			if (showsRedTeam($displayMode) && contentType === 'page') {
+				result['Remote Browser'] = [
+					{ label: 'Script', text: '{{RemoteBrowserScript "remote_browser_name"}}' }
+				];
+			}
+			return result;
+		})()
+	);
 
 	const reportCategories = {
 		// one naming scheme: "(count)" is a number of people, "% of targets" is
@@ -930,6 +937,8 @@
 		}
 	}
 
+	// the menu groups are built once from the type and the variables at mount
+	// svelte-ignore state_referenced_locally
 	switch (contentType) {
 		case 'domain': {
 			delete templates['Email'];
@@ -948,6 +957,7 @@
 			// report variables grouped into meaningful categories; keep Functions last
 			const reportFunctions = templates['Functions'];
 			delete templates['Functions'];
+			// svelte-ignore state_referenced_locally
 			Object.assign(templates, reportVariables ?? reportCategories);
 			templates['Functions'] = reportFunctions;
 			break;
@@ -1066,7 +1076,7 @@
 	});
 
 	// track vim mode state to prevent duplicate initialization
-	let vimModeInstance = null;
+	let vimModeInstance = $state.raw(null);
 
 	const initializeVimMode = () => {
 		if (localVimMode && editor && !vimModeInstance && !isDestroyed) {
@@ -1098,26 +1108,21 @@
 		}
 	};
 
-	// sync with external vim mode control
-	$: if (externalVimMode !== null) {
-		localVimMode = externalVimMode;
-	} else {
-		localVimMode = $vimModeEnabled;
-	}
-
 	// Watch for vim mode changes
-	$: if (editor && !isDestroyed && typeof localVimMode === 'boolean') {
-		if (localVimMode && !vimModeInstance) {
-			// Wait for DOM updates to complete
-			tick().then(() => {
-				if (localVimMode && !vimModeInstance && !isDestroyed) {
-					initializeVimMode();
-				}
-			});
-		} else if (!localVimMode && vimModeInstance) {
-			destroyVimMode();
+	$effect.pre(() => {
+		if (editor && !isDestroyed && typeof localVimMode === 'boolean') {
+			if (localVimMode && !vimModeInstance) {
+				// Wait for DOM updates to complete
+				tick().then(() => {
+					if (localVimMode && !vimModeInstance && !isDestroyed) {
+						initializeVimMode();
+					}
+				});
+			} else if (!localVimMode && vimModeInstance) {
+				destroyVimMode();
+			}
 		}
-	}
+	});
 
 	const selectPreviewDomain = () => {
 		baseURL = selectedDomain ? selectedDomain : baseURL;
@@ -1529,7 +1534,7 @@
 		role={isExpanded ? 'dialog' : undefined}
 		aria-modal={isExpanded ? 'true' : undefined}
 		aria-label={isExpanded ? 'Editor' : undefined}
-		on:keydown={(e) => {
+		onkeydown={(e) => {
 			if (isExpanded && e.key === 'Escape') {
 				e.stopPropagation();
 				isExpanded = false;
@@ -1541,7 +1546,7 @@
 			<div
 				class="flex flex-col lg:flex-row lg:items-center h-auto w-full justify-between mb-4 bg-white dark:bg-gray-800 transition-colors duration-200"
 			>
-				<slot />
+				{@render children?.()}
 			</div>
 		{/if}
 		<!-- editor controls -->
@@ -1552,7 +1557,7 @@
 				<!-- custom file upload button -->
 				<button
 					type="button"
-					on:click={triggerFileInput}
+					onclick={triggerFileInput}
 					class="h-8 inline-flex items-center justify-center gap-2 px-3 rounded-md border text-sm whitespace-nowrap cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
 				>
 					<svg
@@ -1572,7 +1577,7 @@
 				<input
 					bind:this={fileInputRef}
 					type="file"
-					on:change={onSetFile}
+					onchange={onSetFile}
 					accept=".html,.htm,.txt"
 					class="hidden"
 				/>
@@ -1581,7 +1586,7 @@
 				<select
 					aria-label="Insert template"
 					class="pc-select h-8 flex-1 sm:flex-none min-w-0 max-w-full text-sm dark:bg-gray-700"
-					on:change={(e) => {
+					onchange={(e) => {
 						const t = /** @type {HTMLSelectElement} */ (e.target);
 						if (t.value) {
 							insertTemplate(t.value);
@@ -1603,7 +1608,10 @@
 				{#if contentType !== 'report'}
 					<select
 						bind:value={selectedDomain}
-						on:change={selectPreviewDomain}
+						onchange={(e) => {
+							selectedDomain = e.currentTarget.value;
+							selectPreviewDomain();
+						}}
 						aria-label="Preview domain"
 						class="pc-select h-8 min-w-0 max-w-full text-sm dark:bg-gray-700 w-full sm:w-64 text-ellipsis"
 					>
@@ -1624,7 +1632,7 @@
 					type="button"
 					title="Toggle vim mode (Ctrl+Alt+V)"
 					aria-pressed={localVimMode}
-					on:click={() => {
+					onclick={() => {
 						vimModeEnabled.update((v) => !v);
 					}}
 					class="h-8 inline-flex items-center justify-center gap-2 px-3 rounded-md border text-sm whitespace-nowrap cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue {localVimMode ? 'bg-cta-blue text-white border-cta-blue font-semibold hover:bg-active-blue' : 'bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600'}"
@@ -1643,7 +1651,7 @@
 				<!-- custom preview toggle button -->
 				<button
 					type="button"
-					on:click={async () => {
+					onclick={async () => {
 						isPreviewVisible = !isPreviewVisible;
 						previewFrame = null;
 						pendingPreviewFrame = null;
@@ -1676,7 +1684,7 @@
 				<!-- open in new window button -->
 				<button
 					type="button"
-					on:click={openFullPagePreview}
+					onclick={openFullPagePreview}
 					aria-label="Open preview in new window"
 					title="Open preview in new window"
 					class="h-8 inline-flex items-center justify-center gap-2 px-3 rounded-md border text-sm whitespace-nowrap cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
@@ -1700,7 +1708,7 @@
 				</button>
 				<button
 					type="button"
-					on:click={() => (isExpanded = !isExpanded)}
+					onclick={() => (isExpanded = !isExpanded)}
 					aria-expanded={isExpanded}
 					aria-label={isExpanded ? 'Collapse editor' : 'Expand editor'}
 					title={isExpanded ? 'Collapse editor' : 'Expand editor'}

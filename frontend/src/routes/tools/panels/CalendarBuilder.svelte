@@ -1,6 +1,6 @@
 <script>
 	import Button from '$lib/components/Button.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import TextField from '$lib/components/TextField.svelte';
 	import TextareaField from '$lib/components/TextareaField.svelte';
 	import CheckboxField from '$lib/components/CheckboxField.svelte';
@@ -9,31 +9,31 @@
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 	import FieldLabel from '$lib/components/form/FieldLabel.svelte';
 
-	let icsSummary = 'IT Portal Access Validation';
-	let icsOrganizerName = 'IT Department';
-	let icsOrganizerEmail = 'it@example.com';
-	let icsAttendee = '{{.Email}}';
-	let icsLocation = '{{.URL}}';
-	let icsDescription = 'Please review your account details here: {{.URL}}';
-	let icsDate = '';
-	let icsTime = '09:00';
-	let icsDuration = '30';
-	let icsTimezone = 'UTC';
+	let icsSummary = $state('IT Portal Access Validation');
+	let icsOrganizerName = $state('IT Department');
+	let icsOrganizerEmail = $state('it@example.com');
+	let icsAttendee = $state('{{.Email}}');
+	let icsLocation = $state('{{.URL}}');
+	let icsDescription = $state('Please review your account details here: {{.URL}}');
+	let icsDate = $state('');
+	let icsTime = $state('09:00');
+	let icsDuration = $state('30');
+	let icsTimezone = $state('UTC');
 	// below xl the preview sits under the long form, so a link jumps to it
-	let previewEl = null;
-	let icsAddReminder = false;
-	let icsReminder = '15';
+	let previewEl = $state(null);
+	let icsAddReminder = $state(false);
+	let icsReminder = $state('15');
 	// uid stays stable while editing; regenerate explicitly with the button
-	let icsUID = '';
-	let icsResult = '';
-	let icsClass = 'PUBLIC';
-	let icsSequence = '0';
-	let icsAttendeePartstat = 'NEEDS-ACTION';
-	let icsMsTeamsUrl = '';
-	let icsMsSuppressRsvp = true;
-	let icsMsBusyStatus = '';
-	let icsMsDisallowCounter = true;
-	let icsGoogleConference = '';
+	let icsUID = $state('');
+	let icsResult = $state('');
+	let icsClass = $state('PUBLIC');
+	let icsSequence = $state('0');
+	let icsAttendeePartstat = $state('NEEDS-ACTION');
+	let icsMsTeamsUrl = $state('');
+	let icsMsSuppressRsvp = $state(true);
+	let icsMsBusyStatus = $state('');
+	let icsMsDisallowCounter = $state(true);
+	let icsGoogleConference = $state('');
 
 	const durationOptions = [
 		{ value: '15', label: '15 minutes' },
@@ -241,11 +241,30 @@
 		URL.revokeObjectURL(url);
 	}
 
-	$: icsSummary, icsOrganizerName, icsOrganizerEmail, icsAttendee, icsAttendeePartstat,
-		icsLocation, icsDescription, icsDate, icsTime, icsDuration, icsTimezone,
-		icsAddReminder, icsReminder, icsUID, icsClass, icsSequence,
-		icsMsTeamsUrl, icsMsSuppressRsvp, icsMsBusyStatus, icsMsDisallowCounter,
-		icsGoogleConference, buildICS();
+	$effect.pre(() => {
+		icsSummary;
+		icsOrganizerName;
+		icsOrganizerEmail;
+		icsAttendee;
+		icsAttendeePartstat;
+		icsLocation;
+		icsDescription;
+		icsDate;
+		icsTime;
+		icsDuration;
+		icsTimezone;
+		icsAddReminder;
+		icsReminder;
+		icsUID;
+		icsClass;
+		icsSequence;
+		icsMsTeamsUrl;
+		icsMsSuppressRsvp;
+		icsMsBusyStatus;
+		icsMsDisallowCounter;
+		icsGoogleConference;
+		untrack(() => buildICS());
+	});
 
 	onMount(() => {
 		newICSUID();
@@ -263,7 +282,7 @@
 				<button
 					type="button"
 					class="pc-focus rounded-sm inline-flex items-center min-h-10 sm:min-h-0 text-xs text-cta-blue dark:text-highlight-blue hover:underline"
-					on:click={() => previewEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+					onclick={() => previewEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
 				>
 					Jump to preview
 				</button>
@@ -410,18 +429,18 @@
 				Pick a start date and time to generate the invitation.
 			</p>
 		{/if}
-		<svelte:fragment slot="footer">
+		{#snippet footer()}
 			{#if icsResult}
 				<div class="grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap sm:justify-end sm:items-center">
-					<Button variant="secondary" type="button" size="large" css="col-span-2" on:click={newICSUID}
+					<Button variant="secondary" type="button" size="large" css="col-span-2" onclick={newICSUID}
 						>Regenerate UID</Button
 					>
-					<Button variant="secondary" type="button" size="large" on:click={copyICS}>Copy</Button>
-					<Button type="button" size="large" on:click={downloadICS}
+					<Button variant="secondary" type="button" size="large" onclick={copyICS}>Copy</Button>
+					<Button type="button" size="large" onclick={downloadICS}
 						>Download</Button
 					>
 				</div>
 			{/if}
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 </div>

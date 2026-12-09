@@ -2,7 +2,7 @@
 	import { displayMode, showsSimulation } from '$lib/store/displayMode';
 	import { page } from '$app/stores';
 	import { api } from '$lib/api/apiProxy.js';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { newTableURLParams } from '$lib/service/tableURLParams.js';
 	import { globalButtonDisabledAttributes } from '$lib/utils/form.js';
@@ -68,11 +68,11 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let contextCompanyID = null;
-	let form = null;
-	let sendTestForm = null;
+	let contextCompanyID = $state(null);
+	let form = $state.raw(null);
+	let sendTestForm = $state.raw(null);
 
-	let formValues = {
+	let formValues = $state({
 		id: null,
 		name: null,
 		content: null,
@@ -81,36 +81,38 @@
 		mailHeaderSubject: null,
 		addTrackingPixel: false,
 		attachments: []
-	};
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	});
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
-	let smtpMap = new BiMap({});
-	let domainMap = new BiMap({});
-	let selectedTestSMTPValue = null;
+	});
+	let smtpMap = $state.raw(new BiMap({}));
+	let domainMap = $state.raw(new BiMap({}));
+	let selectedTestSMTPValue = $state(null);
 	let selectedTestEmailID = null;
-	let selectedTestDomainID = null;
+	let selectedTestDomainID = $state(null);
 	// recipient is searched on demand instead of preloading every recipient
-	let recipientSearch = '';
-	let recipientSearchOptions = [];
-	let recipientSearchMap = new BiMap({});
+	let recipientSearch = $state('');
+	let recipientSearchOptions = $state([]);
+	let recipientSearchMap = $state.raw(new BiMap({}));
 	let selectedTestRecipientID = null;
-	let modalError = '';
-	let sendTestModalError = '';
-	let emails = [];
-	let emailsHasNextPage = true;
+	let modalError = $state('');
+	let sendTestModalError = $state('');
+	let emails = $state.raw([]);
+	let emailsHasNextPage = $state(true);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (e) => globalButtonDisabledAttributes(e, contextCompanyID).disabled;
-	$: selectablePageIds = emails
-		.filter((e) => !globalButtonDisabledAttributes(e, contextCompanyID).disabled)
-		.map((e) => e.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = emails.length > 0;
+	let selectablePageIds = $derived(
+		emails
+			.filter((e) => !globalButtonDisabledAttributes(e, contextCompanyID).disabled)
+			.map((e) => e.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(emails.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({ ids: [...$selection], deleteFn: api.email.delete, noun: 'email' });
 		await refreshEmails();
@@ -119,13 +121,13 @@
 	const tableURLParams = newTableURLParams();
 
 	// the tag filter keeps the rows that carry the tag
-	let tagFilter = readTagFilter();
+	let tagFilter = $state(readTagFilter());
 	// the tags come with the installed resources, loaded here so the filter
 	// shows on an empty list too
 	loadInstalledResources();
 	// the tags admins gave the rows, by row id, and the ones in use on the list
-	let ownTags = {};
-	let ownTagNames = [];
+	let ownTags = $state.raw({});
+	let ownTagNames = $state.raw([]);
 	let ownTagSeq = 0;
 	const refreshOwnTags = async (rows) => {
 		const seq = ++ownTagSeq;
@@ -135,17 +137,18 @@
 		ownTags = res.tags;
 		ownTagNames = res.names;
 	};
-	$: refreshOwnTags(emails);
-	$: tagOptions = mergeTagOptions(
-		tagOptionsFor($installedResources, 'email'),
-		ownTagNames,
-		tagFilter
+	$effect(() => {
+		const rows = emails;
+		untrack(() => refreshOwnTags(rows));
+	});
+	let tagOptions = $derived(
+		mergeTagOptions(tagOptionsFor($installedResources, 'email'), ownTagNames, tagFilter)
 	);
 	// the tags in the form of the entity being created or edited
-	let formTags = [];
+	let formTags = $state([]);
 	// false while the tags of the edited entity are not read, they are then
 	// neither edited nor saved
-	let formTagsReady = true;
+	let formTagsReady = $state(true);
 	const formTagLoader = newFormTagLoader('email');
 	const resetFormTags = () => {
 		formTagLoader.reset();
@@ -169,17 +172,13 @@
 			refreshEmails();
 		}
 	};
-	let isModalVisible = false;
-	let isSendTestModalVisible = false;
-	let isTableLoading = false;
+	let isModalVisible = $state(false);
+	let isSendTestModalVisible = $state(false);
+	let isTableLoading = $state(false);
 	// @type {null|'create'|'update'}
-	let modalMode = null;
-	let modalText = '';
-	let isSubmitting = false;
-
-	$: {
-		modalText = getModalText('email', modalMode);
-	}
+	let modalMode = $state(null);
+	let modalText = $derived(getModalText('email', modalMode));
+	let isSubmitting = $state(false);
 
 	// hooks
 	onMount(() => {
@@ -242,7 +241,7 @@
 
 	const onSubmit = async (event) => {
 		try {
-			const saveOnly = event?.detail?.saveOnly || false;
+			const saveOnly = event?.saveOnly || false;
 			isSubmitting = true;
 			if (modalMode === 'create' || modalMode === 'copy') {
 				await onClickCreate();
@@ -524,23 +523,23 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="Emails" />
 <main>
 	<Headline docSlug="emails">Emails</Headline>
-	<BigButton on:click={async () => await openCreateModal()}>New Email</BigButton>
+	<BigButton onclick={async () => await openCreateModal()}>New Email</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="email"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(detail) => selection.setPageSelection(selectablePageIds, detail)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			{ column: 'From', size: 'large' },
@@ -555,28 +554,28 @@
 		pagination={tableURLParams}
 		isGhost={isTableLoading}
 	>
-		<svelte:fragment slot="toolbar">
+		{#snippet toolbar()}
 			{#if tagOptions.length}
 				<TableFilterSelect
 					label="Tag"
 					options={tagOptions}
 					bind:value={tagFilter}
-					on:change={onTagFilterChange}
+					onchange={onTagFilterChange}
 				/>
 			{/if}
-		</svelte:fragment>
+		{/snippet}
 		{#each emails as email}
 			<TableRow>
 				{#if showMultiSelect}
 					<TableCellCheckbox
 						checked={$selection.has(email.id)}
 						disabled={isRowDisabled(email)}
-						on:change={() => selection.toggle(email.id)}
+						onchange={() => selection.toggle(email.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openUpdateModal(email.id);
 						}}
 						{...globalButtonDisabledAttributes(email, contextCompanyID)}
@@ -601,15 +600,15 @@
 				<TableCellEmpty />
 				<TableCellAction>
 					<TableDropDownEllipsis>
-						<TableDropDownButton name="Attachments" on:click={() => gotoAttachments(email.id)} />
+						<TableDropDownButton name="Attachments" onclick={() => gotoAttachments(email.id)} />
 						<TableUpdateButton
-							on:click={() => openUpdateModal(email.id)}
+							onclick={() => openUpdateModal(email.id)}
 							{...globalButtonDisabledAttributes(email, contextCompanyID)}
 						/>
-						<TableCopyButton title={'Copy'} on:click={() => openCopyModal(email.id)} />
-						<TableViewButton name="Send test" on:click={() => openSendTestModal(email.id)} />
+						<TableCopyButton title={'Copy'} onclick={() => openCopyModal(email.id)} />
+						<TableViewButton name="Send test" onclick={() => openSendTestModal(email.id)} />
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(email)}
+							onclick={() => openDeleteAlert(email)}
 							{...globalButtonDisabledAttributes(email, contextCompanyID)}
 						/>
 					</TableDropDownEllipsis>
@@ -621,7 +620,7 @@
 		{#if modalMode === 'update'}
 			<InstalledResourceBadge resourceType="email" resourceId={formValues.id} variant="notice" />
 		{/if}
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
 			<Editor
 				contentType="email"
 				{domainMap}
@@ -702,7 +701,7 @@
 		onClose={closeSendTestModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={sendPreview} bind:bindTo={sendTestForm} {isSubmitting}>
+		<FormGrid onsubmit={sendPreview} bind:bindTo={sendTestForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextFieldSelect

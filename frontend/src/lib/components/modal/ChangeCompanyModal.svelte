@@ -4,7 +4,7 @@
 	import { fetchAllRows } from '$lib/utils/api-utils';
 	import { AppStateService } from '$lib/service/appState';
 	import { API } from '$lib/api/api';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import TextFieldSelect from '../TextFieldSelect.svelte';
 	import { showIsLoading } from '$lib/store/loading';
 
@@ -13,15 +13,16 @@
 	const api = API.instance;
 
 	// external
-	export let visible = false;
+	let { visible = $bindable() } = $props();
+	if (visible === undefined) visible = false;
 
 	// local
 	let context = null;
-	let selectedCompany = null;
-	let inContext = false;
-	let companies = [];
-	let companyNameList = [];
-	let isLoadingCompanies = false;
+	let selectedCompany = $state(null);
+	let inContext = $state(false);
+	let companies = $state.raw([]);
+	let companyNameList = $state.raw([]);
+	let isLoadingCompanies = $state(false);
 
 	onMount(() => {
 		const appStateUnsubscribe = appState.subscribe((s) => {
@@ -110,11 +111,11 @@
 		location.reload();
 	};
 
-	$: {
+	$effect.pre(() => {
 		if (visible) {
-			refreshContexts();
+			untrack(() => refreshContexts());
 		}
-	}
+	});
 </script>
 
 <Modal headerText={'Change company'} bind:visible>
@@ -137,7 +138,7 @@
 					<a
 						href="/company/"
 						class="pc-focus bg-cta-blue hover:bg-active-blue text-sm uppercase font-bold px-4 py-2 text-white rounded-md transition-colors duration-200"
-						on:click={() => {
+						onclick={() => {
 							visible = false;
 						}}
 					>
@@ -160,7 +161,7 @@
 					type="button"
 					class="pc-focus bg-transparent hover:bg-gray-100 border border-gray-300 text-slate-700 dark:bg-gray-700 dark:hover:bg-gray-600 dark:border-gray-500 dark:text-gray-100 text-sm uppercase font-bold px-4 py-2 rounded-md disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
 					disabled={isLoadingCompanies}
-					on:click={onClickSwitchToAdministratorContext}
+					onclick={onClickSwitchToAdministratorContext}
 				>
 					Shared view
 				</button>
@@ -170,7 +171,7 @@
 				type="submit"
 				class="pc-focus min-w-[8rem] bg-cta-blue hover:bg-active-blue dark:hover:bg-highlight-blue text-sm uppercase font-bold px-6 py-2 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
 				disabled={isLoadingCompanies || !selectedCompany}
-				on:click={onClickSwitch}
+				onclick={onClickSwitch}
 			>
 				Switch
 			</button>

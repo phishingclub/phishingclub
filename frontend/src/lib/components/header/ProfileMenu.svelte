@@ -8,14 +8,13 @@
 	import ConditionalDisplay from '../ConditionalDisplay.svelte';
 	import { showFor } from '$lib/store/displayMode';
 	import BetaTag from '../BetaTag.svelte';
-	export let logout;
-	export let visible = false;
-	export let toggleChangeCompanyModal;
+	let { logout, visible = $bindable(), toggleChangeCompanyModal } = $props();
+	if (visible === undefined) visible = false;
 
 	// show a link to the current company's settings when in company view mode
 	const appState = AppStateService.instance;
-	let isCompanyContext = false;
-	let companyID = null;
+	let isCompanyContext = $state(false);
+	let companyID = $state(null);
 	const unsubscribeContext = appState.subscribe((s) => {
 		isCompanyContext = s.context.current === AppStateService.CONTEXT.COMPANY;
 		companyID = s.context.companyID;
@@ -88,7 +87,7 @@
 		}
 	};
 
-	$: {
+	$effect(() => {
 		if (visible) {
 			// add event listener to listen for a click outside the nav element
 			document.addEventListener('click', handleClickOutsideNavigation);
@@ -96,7 +95,8 @@
 			// remove event listener
 			document.removeEventListener('click', handleClickOutsideNavigation);
 		}
-	}
+		return () => document.removeEventListener('click', handleClickOutsideNavigation);
+	});
 
 	// Custom transition that only fades in
 	function fadeIn(node, { duration = 150 }) {
@@ -108,7 +108,7 @@
 </script>
 
 <svelte:window
-	on:keydown={(e) => {
+	onkeydown={(e) => {
 		if (visible && e.key === 'Escape') {
 			visible = false;
 			document.getElementById('toggle-profile-menu')?.focus();
@@ -130,7 +130,7 @@
 			<button
 				type="button"
 				class="pc-focus-dark flex items-center pl-5 py-3 text-white bg-active-blue dark:bg-slate-800 first:rounded-t-md transition-colors duration-200 hover:bg-active-blue/80 dark:hover:bg-slate-700 border-b border-active-blue/50 dark:border-slate-700"
-				on:click={() => {
+				onclick={() => {
 					visible = false;
 					toggleChangeCompanyModal();
 				}}
@@ -153,7 +153,7 @@
 						target={item.external ? '_blank' : undefined}
 						rel={item.external ? 'noreferrer' : undefined}
 						draggable="false"
-						on:click={() => {
+						onclick={() => {
 							visible = false;
 						}}
 						href={item.route}
@@ -175,7 +175,7 @@
 							? 'bg-active-blue shadow-md dark:bg-active-blue'
 							: 'hover:shadow-md hover:bg-highlight-blue/80 dark:hover:bg-highlight-blue/20'}"
 						draggable="false"
-						on:click={() => {
+						onclick={() => {
 							visible = false;
 						}}
 						href={`/company/${companyID}`}
@@ -189,7 +189,7 @@
 			{/each}
 			<button
 				type="button"
-				on:click={logout}
+				onclick={logout}
 				class="pc-focus-dark bg-white dark:bg-gray-800 dark:border dark:border-highlight-blue/40 uppercase font-bold hover:bg-cta-blue/10 dark:hover:bg-highlight-blue/20 py-2 mx-4 my-4 rounded-md transition-colors duration-200"
 			>
 				<p class="text-cta-blue dark:text-highlight-blue px-8 transition-colors duration-200">

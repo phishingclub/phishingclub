@@ -3,13 +3,16 @@
 	// position. Uses the app's TextFieldSelect so the dropdowns match the rest of
 	// the settings UI. Emits 'input' live while dragging the size slider so the
 	// preview updates, and 'change' when a value is committed so it can be saved.
-	import { createEventDispatcher } from 'svelte';
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 
-	export let display = {};
-	export let disabled = false;
+	let {
+		display = {},
+		disabled = false,
+		oninput = undefined,
+		onchange = undefined,
+		onreset = undefined
+	} = $props();
 
-	const dispatch = createEventDispatcher();
 	// unique id prefix so several instances on the page do not clash
 	const uid = Math.random().toString(36).slice(2, 8);
 
@@ -34,14 +37,16 @@
 		{ value: 'bottom', label: 'Bottom' }
 	];
 
-	let fit = 'contain';
-	let scale = 100;
-	let background = 'none';
-	let positionX = 'center';
-	let positionY = 'center';
+	let fit = $state('contain');
+	let scale = $state(100);
+	let background = $state('none');
+	let positionX = $state('center');
+	let positionY = $state('center');
 
 	// keep the controls in sync with the incoming settings
-	$: sync(display);
+	$effect.pre(() => {
+		sync(display);
+	});
 	function sync(d) {
 		fit = d.fit || 'contain';
 		scale = d.scale ?? 100;
@@ -51,8 +56,8 @@
 	}
 
 	const current = () => ({ fit, scale: Number(scale), background, positionX, positionY });
-	const live = () => dispatch('input', current());
-	const commit = () => dispatch('change', current());
+	const live = () => oninput?.(current());
+	const commit = () => onchange?.(current());
 	const selectChanged = () => {
 		live();
 		commit();
@@ -106,8 +111,8 @@
 			max="200"
 			step="5"
 			bind:value={scale}
-			on:input={live}
-			on:change={commit}
+			oninput={live}
+			onchange={commit}
 			{disabled}
 			class="w-full accent-cta-blue dark:accent-highlight-blue"
 		/>
@@ -117,7 +122,7 @@
 		<button
 			type="button"
 			{disabled}
-			on:click={() => dispatch('reset')}
+			onclick={() => onreset?.()}
 			class="text-sm font-semibold text-cta-blue dark:text-highlight-blue hover:underline disabled:opacity-50 transition-colors duration-200"
 		>
 			Reset adjustments

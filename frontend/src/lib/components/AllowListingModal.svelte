@@ -13,12 +13,14 @@
 	import { languageName } from '$lib/utils/languages.js';
 	import { allowListingSections, allowListingCopyText } from '$lib/utils/allowListing.js';
 
-	/** @type {'template'|'campaign'|'program'} */
-	export let kind = 'template';
-	// when set, a template note calls this with the template id instead of linking
-	// to the templates page, for the templates page itself
-	/** @type {((id: string) => void)|null} */
-	export let onEditTemplate = null;
+	let {
+		/** @type {'template'|'campaign'|'program'} */
+		kind = 'template',
+		// when set, a template note calls this with the template id instead of linking
+		// to the templates page, for the templates page itself
+		/** @type {((id: string) => void)|null} */
+		onEditTemplate = null
+	} = $props();
 
 	const loaders = {
 		template: (id, companyID) => api.campaignTemplate.getAllowListing(id, companyID),
@@ -27,13 +29,13 @@
 	};
 	const nouns = { template: 'template', campaign: 'campaign', program: 'program' };
 
-	let visible = false;
-	let isLoading = false;
-	let error = '';
-	let name = '';
-	let data = null;
-	let showBreakdown = false;
-	let showExact = false;
+	let visible = $state(false);
+	let isLoading = $state(false);
+	let error = $state('');
+	let name = $state('');
+	let data = $state.raw(null);
+	let showBreakdown = $state(false);
+	let showExact = $state(false);
 	// ignores a slow answer for an earlier open
 	let loadToken = 0;
 
@@ -145,8 +147,8 @@
 		return notes;
 	};
 
-	$: notes = buildNotes(data);
-	$: sections = allowListingSections(data, showExact, ' See the notes below.');
+	const notes = $derived(buildNotes(data));
+	const sections = $derived(allowListingSections(data, showExact, ' See the notes below.'));
 
 	const breakdownRows = (t) => [
 		{ label: 'Domain', value: [t.domain, ...t.proxyDomains].filter(Boolean).join(', ') },
@@ -182,8 +184,9 @@
 		);
 	};
 	// whether any template sends more than one email
-	$: manyEmails =
-		kind !== 'template' || !!data?.templates?.some((t) => (t.languages ?? []).length > 0);
+	const manyEmails = $derived(
+		kind !== 'template' || !!data?.templates?.some((t) => (t.languages ?? []).length > 0)
+	);
 	const breakdownSender = (t) => {
 		if (t.senderType === 'smtp') return `SMTP: ${t.senderName}`;
 		if (t.senderType === 'apiSender') return `API sender: ${t.senderName}`;
@@ -252,7 +255,7 @@
 											<button
 												type="button"
 												class="ml-1 {linkCls}"
-												on:click={() => {
+												onclick={() => {
 													const id = note.link.templateID;
 													close();
 													onEditTemplate(id);
@@ -262,7 +265,7 @@
 											<a
 												class="ml-1 {linkCls}"
 												href={note.link.href || `/campaign-template?edit=${note.link.templateID}`}
-												on:click={close}>{note.link.label}</a
+												onclick={close}>{note.link.label}</a
 											>
 										{/if}
 									{/if}
@@ -279,7 +282,7 @@
 						type="button"
 						class="pc-focus inline-flex items-center gap-1 rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 						aria-expanded={showBreakdown}
-						on:click={() => (showBreakdown = !showBreakdown)}
+						onclick={() => (showBreakdown = !showBreakdown)}
 					>
 						{showBreakdown ? 'Hide details per template' : 'Show details per template'}
 						<svg
@@ -327,7 +330,7 @@
 	<div
 		class="sticky bottom-0 -mx-4 sm:-mx-8 px-4 sm:px-8 py-4 border-t-2 border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex flex-wrap justify-end gap-2 transition-colors duration-200"
 	>
-		<Button variant="secondary" size="small" on:click={close}>Close</Button>
-		<Button size="medium" disabled={!data} on:click={copyAll}>Copy All</Button>
+		<Button variant="secondary" size="small" onclick={close}>Close</Button>
+		<Button size="medium" disabled={!data} onclick={copyAll}>Copy All</Button>
 	</div>
 </Modal>

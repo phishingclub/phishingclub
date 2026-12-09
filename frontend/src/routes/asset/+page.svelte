@@ -15,10 +15,10 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let domains = [];
-	let domainsHasNextPage = true;
-	let contextCompanyID = '';
-	let isTableLoading = false;
+	let domains = $state.raw([]);
+	let domainsHasNextPage = $state(true);
+	let contextCompanyID = $state('');
+	let isTableLoading = $state(false);
 	const tableURLParams = newTableURLParams();
 
 	// hooks
@@ -57,14 +57,14 @@
 	{#if !contextCompanyID}
 		<BigButton
 			variant="secondary"
-			on:click={() => {
+			onclick={() => {
 				goto('/asset/shared/');
 			}}>Open shared assets</BigButton
 		>
 	{:else}
 		<BigButton
 			variant="secondary"
-			on:click={() => {
+			onclick={() => {
 				goto('/asset/company/');
 			}}>Open company assets</BigButton
 		>

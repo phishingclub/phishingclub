@@ -11,17 +11,21 @@
 	import SimpleCodeEditor from '../editor/SimpleCodeEditor.svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { fetchAllRows } from '$lib/utils/api-utils.js';
+	import { untrack } from 'svelte';
 
 	// external
-	export let visible = false;
-	/** @type {{ id: string, name: string } | null} */
-	export let company = null;
-	// when true the modal edits the global default config (no company)
-	export let isGlobal = false;
+	/** @type {{ visible?: boolean, company?: { id: string, name: string } | null, isGlobal?: boolean }} */
+	let {
+		visible = $bindable(),
+		company = null,
+		// when true the modal edits the global default config (no company)
+		isGlobal = false
+	} = $props();
+	if (visible === undefined) visible = false;
 
 	// the scope id passed to the api: a company id, or null for the global default
-	$: companyId = isGlobal ? null : (company?.id ?? null);
-	$: ready = isGlobal || !!company;
+	const companyId = $derived(isGlobal ? null : (company?.id ?? null));
+	const ready = $derived(isGlobal || !!company);
 
 	// defaults used by the server when no subject or body is set; mirrored here so
 	// the editor shows what will actually be sent. keep in sync with the backend
@@ -31,20 +35,20 @@
 		'<p>Hi,</p><p>The report for <strong>{{.CampaignName}}</strong> is ready and attached.</p>';
 
 	// local state
-	let config = null;
-	let pdfEnabled = false;
-	let recipientGroupOptions = [];
-	let smtpOptions = [];
+	let config = $state.raw(null);
+	let pdfEnabled = $state(false);
+	let recipientGroupOptions = $state.raw([]);
+	let smtpOptions = $state.raw([]);
 	// full smtp rows kept so the From hint can show host and username
 	let smtpByID = {};
 
-	let isLoading = false;
-	let isSaving = false;
-	let isDeleting = false;
-	let isDeleteAlertVisible = false;
+	let isLoading = $state(false);
+	let isSaving = $state(false);
+	let isDeleting = $state(false);
+	let isDeleteAlertVisible = $state(false);
 
 	// form values
-	let form = {
+	let form = $state({
 		enabled: false,
 		sendOnFinish: false,
 		recipientGroupID: '',
@@ -52,21 +56,7 @@
 		senderEmail: '',
 		emailSubject: '',
 		emailBody: ''
-	};
-
-	// reactive: reload when modal opens
-	$: {
-		if (visible && ready) {
-			loadAll();
-		}
-	}
-
-	// reactive: clean up when modal closes
-	$: {
-		if (!visible) {
-			resetState();
-		}
-	}
+	});
 
 	const resetState = () => {
 		config = null;
@@ -219,10 +209,24 @@
 		}
 	};
 
-	$: isBusy = isSaving || isDeleting;
+	const isBusy = $derived(isSaving || isDeleting);
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	const showPrograms = $derived(showsSimulation($displayMode));
+
+	// reactive: reload when modal opens
+	$effect.pre(() => {
+		if (visible && ready) {
+			untrack(() => loadAll());
+		}
+	});
+
+	// reactive: clean up when modal closes
+	$effect.pre(() => {
+		if (!visible) {
+			untrack(() => resetState());
+		}
+	});
 </script>
 
 <Modal headerText={isGlobal ? 'Default report delivery' : 'Report delivery'} bind:visible>
@@ -270,14 +274,14 @@
 						role="switch"
 						aria-checked={form.enabled}
 						disabled={isBusy}
-						on:click={() => (form.enabled = !form.enabled)}
+						onclick={() => (form.enabled = !form.enabled)}
 						class="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50
 							{form.enabled ? 'bg-cta-blue dark:bg-highlight-blue/80' : 'bg-gray-300 dark:bg-gray-600'}"
 					>
 						<span
 							class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200
 								{form.enabled ? 'translate-x-5' : 'translate-x-0'}"
-						/>
+						></span>
 					</button>
 				</div>
 
@@ -297,14 +301,14 @@
 						role="switch"
 						aria-checked={form.sendOnFinish}
 						disabled={isBusy || !form.enabled}
-						on:click={() => (form.sendOnFinish = !form.sendOnFinish)}
+						onclick={() => (form.sendOnFinish = !form.sendOnFinish)}
 						class="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed
 							{form.sendOnFinish ? 'bg-cta-blue dark:bg-highlight-blue/80' : 'bg-gray-300 dark:bg-gray-600'}"
 					>
 						<span
 							class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200
 								{form.sendOnFinish ? 'translate-x-5' : 'translate-x-0'}"
-						/>
+						></span>
 					</button>
 				</div>
 			{/if}
@@ -363,12 +367,12 @@
 						size="medium"
 						variant="danger-outline"
 						disabled={isBusy}
-						on:click={() => (isDeleteAlertVisible = true)}
+						onclick={() => (isDeleteAlertVisible = true)}
 					>
 						Delete
 					</Button>
 				{/if}
-				<FormButton size="medium" isSubmitting={isSaving} on:click={onSave}>Save</FormButton>
+				<FormButton size="medium" isSubmitting={isSaving} onclick={onSave}>Save</FormButton>
 			</div>
 		{/if}
 	</div>

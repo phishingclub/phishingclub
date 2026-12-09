@@ -10,17 +10,21 @@
 	import Button from '../Button.svelte';
 	import Note from '../Note.svelte';
 	import { api } from '$lib/api/apiProxy.js';
+	import { untrack } from 'svelte';
 
 	// external
-	export let visible = false;
-	/** @type {{ id: string, name: string } | null} */
-	export let company = null;
-	// when true the modal edits the global defaults (no company)
-	export let isGlobal = false;
+	/** @type {{ visible?: boolean, company?: { id: string, name: string } | null, isGlobal?: boolean }} */
+	let {
+		visible = $bindable(),
+		company = null,
+		// when true the modal edits the global defaults (no company)
+		isGlobal = false
+	} = $props();
+	if (visible === undefined) visible = false;
 
 	// the scope id passed to the api: a company id, or null for the global defaults
-	$: companyId = isGlobal ? null : (company?.id ?? null);
-	$: ready = isGlobal || !!company;
+	const companyId = $derived(isGlobal ? null : (company?.id ?? null));
+	const ready = $derived(isGlobal || !!company);
 
 	// the values the new campaign form starts with when nothing is set
 	const BUILT_IN = {
@@ -30,17 +34,17 @@
 	const MAX_DAYS = 3650;
 
 	// local state
-	let config = null;
+	let config = $state.raw(null);
 	// the stored global row, used on a company to show what an unset field uses
-	let globalConfig = null;
-	let isLoading = false;
-	let isSaving = false;
-	let isDeleting = false;
-	let isDeleteAlertVisible = false;
-	let formError = '';
+	let globalConfig = $state.raw(null);
+	let isLoading = $state(false);
+	let isSaving = $state(false);
+	let isDeleting = $state(false);
+	let isDeleteAlertVisible = $state(false);
+	let formError = $state('');
 
 	// day fields hold text from the inputs, empty means not set
-	let form = emptyForm();
+	let form = $state(emptyForm());
 
 	function emptyForm() {
 		return {
@@ -52,33 +56,17 @@
 		};
 	}
 
-	// reactive: reload when modal opens
-	$: {
-		if (visible && ready) {
-			loadAll();
-		}
-	}
-
-	// reactive: clean up when modal closes
-	$: {
-		if (!visible) {
-			resetState();
-		}
-	}
-
 	// an anonymous campaign never saves submitted data. this level is anonymous when it
 	// says Yes itself, or when it follows a default that says Yes
-	$: ownAnonymous = form.isAnonymous === true;
-	$: effectiveAnonymous = form.isAnonymous ?? inheritedValue('isAnonymous', globalConfig);
-	$: saveDataLocked = effectiveAnonymous === true;
+	const ownAnonymous = $derived(form.isAnonymous === true);
+	const effectiveAnonymous = $derived(
+		form.isAnonymous ?? inheritedValue('isAnonymous', globalConfig)
+	);
+	const saveDataLocked = $derived(effectiveAnonymous === true);
 
 	// the Yes or No shown on each choice: this level's own value, else the value it follows
-	let anonymousChoice = false;
-	let saveDataChoice = true;
-	$: anonymousChoice = form.isAnonymous ?? inheritedValue('isAnonymous', globalConfig);
-	$: saveDataChoice = saveDataLocked
-		? false
-		: (form.saveSubmittedData ?? inheritedValue('saveSubmittedData', globalConfig));
+	let anonymousChoice = $state(false);
+	let saveDataChoice = $state(true);
 
 	const resetState = () => {
 		config = null;
@@ -151,8 +139,8 @@
 	const linkClass =
 		'pc-focus rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline';
 
-	$: anonymousSource = inheritedSource('isAnonymous', globalConfig);
-	$: saveDataSource = inheritedSource('saveSubmittedData', globalConfig);
+	const anonymousSource = $derived(inheritedSource('isAnonymous', globalConfig));
+	const saveDataSource = $derived(inheritedSource('saveSubmittedData', globalConfig));
 
 	// parse a day field, returns undefined when the text is not a valid number of days
 	const parseDays = (text) => {
@@ -226,7 +214,31 @@
 		}
 	};
 
-	$: isBusy = isSaving || isDeleting;
+	const isBusy = $derived(isSaving || isDeleting);
+
+	// reactive: reload when modal opens
+	$effect.pre(() => {
+		if (visible && ready) {
+			untrack(() => loadAll());
+		}
+	});
+
+	// reactive: clean up when modal closes
+	$effect.pre(() => {
+		if (!visible) {
+			untrack(() => resetState());
+		}
+	});
+
+	$effect.pre(() => {
+		anonymousChoice = form.isAnonymous ?? inheritedValue('isAnonymous', globalConfig);
+	});
+
+	$effect.pre(() => {
+		saveDataChoice = saveDataLocked
+			? false
+			: (form.saveSubmittedData ?? inheritedValue('saveSubmittedData', globalConfig));
+	});
 </script>
 
 <Modal headerText={isGlobal ? 'Default campaign settings' : 'Campaign defaults'} bind:visible>
@@ -315,7 +327,7 @@
 								inheritedValue('isAnonymous', globalConfig)
 							)})</span
 						>
-						<button type="button" class={linkClass} on:click={() => (form.isAnonymous = null)}
+						<button type="button" class={linkClass} onclick={() => (form.isAnonymous = null)}
 							>Use {anonymousSource}</button
 						>
 					{/if}
@@ -353,7 +365,7 @@
 							<button
 								type="button"
 								class={linkClass}
-								on:click={() => (form.saveSubmittedData = null)}>Use {saveDataSource}</button
+								onclick={() => (form.saveSubmittedData = null)}>Use {saveDataSource}</button
 							>
 						{/if}
 					</div>
@@ -371,12 +383,12 @@
 						size="medium"
 						variant="danger-outline"
 						disabled={isBusy}
-						on:click={() => (isDeleteAlertVisible = true)}
+						onclick={() => (isDeleteAlertVisible = true)}
 					>
 						Delete
 					</Button>
 				{/if}
-				<FormButton size="medium" isSubmitting={isSaving} on:click={onSave}>Save</FormButton>
+				<FormButton size="medium" isSubmitting={isSaving} onclick={onSave}>Save</FormButton>
 			</div>
 		{/if}
 	</div>

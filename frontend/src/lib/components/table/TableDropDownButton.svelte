@@ -1,10 +1,11 @@
 <script>
-	export let disabled = false;
-	export let title = '';
-	export let name;
-	if (disabled && !title) {
-		title = 'Disabled';
-	}
+	import { untrack } from 'svelte';
+	let { disabled = false, title = '', name, onclick = undefined } = $props();
+	untrack(() => {
+		if (disabled && !title) {
+			title = 'Disabled';
+		}
+	});
 
 	const handleKeydown = (e) => {
 		if (e.key === 'Enter' || e.key === ' ') {
@@ -32,8 +33,8 @@
 			type="button"
 			role="menuitem"
 			class="w-full min-h-10 px-4 py-2 text-left text-slate-700 dark:text-gray-100 hover:bg-cta-light-blue dark:hover:bg-highlight-blue/30 focus:outline-none focus-visible:bg-cta-light-blue dark:focus-visible:bg-highlight-blue/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue cursor-pointer transition-colors duration-200"
-			on:click
-			on:keydown={handleKeydown}
+			{onclick}
+			onkeydown={handleKeydown}
 			title={title || undefined}
 		>
 			{name}

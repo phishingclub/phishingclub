@@ -8,31 +8,34 @@
 	import { onMount } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 
-	export let isPinned = false;
+	let { isPinned = false, onpinToggle, children } = $props();
 
-	let isExpanded = false;
+	let isExpanded = $state(false);
 
 	// expose collapseMenu for parent to collapse menu on unpin
 	export function collapseMenu() {
 		isExpanded = false;
 	}
 
-	$: isExpanded = isPinned ? true : isExpanded;
+	// a pinned menu is always expanded
+	$effect.pre(() => {
+		if (isPinned && !isExpanded) {
+			isExpanded = true;
+		}
+	});
 	let menuElement;
-	let menuItemsElement;
-	let hasScrollbar = false;
-	let atBottom = true;
-	let instantCollapse = false;
-	let context = {
+	let menuItemsElement = $state();
+	let hasScrollbar = $state(false);
+	let atBottom = $state(true);
+	let instantCollapse = $state(false);
+	let context = $state({
 		current: '',
 		companyName: ''
-	};
+	});
 
 	const appState = AppStateService.instance;
-	import { createEventDispatcher } from 'svelte';
 	import ConditionalDisplay from '../ConditionalDisplay.svelte';
 	import { showFor } from '$lib/store/displayMode';
-	const dispatch = createEventDispatcher();
 
 	// check if scrollbar is present
 	const checkScrollbar = () => {
@@ -44,10 +47,12 @@
 		}
 	};
 
-	$: if (menuItemsElement) {
-		isExpanded, isPinned;
-		checkScrollbar();
-	}
+	$effect.pre(() => {
+		if (menuItemsElement) {
+			isExpanded, isPinned;
+			checkScrollbar();
+		}
+	});
 
 	onMount(() => {
 		const unsub = appState.subscribe((s) => {
@@ -94,8 +99,9 @@
 		}
 	});
 
-	$: hasCompanySelected =
-		context.current === AppStateService.CONTEXT.COMPANY && context.companyName;
+	let hasCompanySelected = $derived(
+		context.current === AppStateService.CONTEXT.COMPANY && context.companyName
+	);
 
 	const getIconForRoute = (route) => {
 		const iconMap = {
@@ -142,7 +148,7 @@
 				<div class="flex items-center w-full">
 					<button
 						class="flex items-center justify-center rounded-md hover:bg-blue-600/30 dark:hover:bg-highlight-blue/20 transition-colors group px-3 py-2 pc-focus-dark"
-						on:click={() => (isExpanded = !isExpanded)}
+						onclick={() => (isExpanded = !isExpanded)}
 						type="button"
 						aria-label={isExpanded ? 'Collapse menu' : 'Expand menu'}
 						aria-expanded={isExpanded}
@@ -169,7 +175,7 @@
 							title={isPinned ? 'Unpin menu' : 'Pin menu'}
 							aria-label={isPinned ? 'Unpin menu' : 'Pin menu'}
 							aria-pressed={isPinned}
-							on:click={() => dispatch('pinToggle')}
+							onclick={() => onpinToggle?.()}
 							type="button"
 						>
 							{#if isPinned}
@@ -215,7 +221,7 @@
 				title="Unpin menu"
 				aria-label="Unpin menu"
 				aria-pressed="true"
-				on:click={() => dispatch('pinToggle')}
+				onclick={() => onpinToggle?.()}
 				type="button"
 			>
 				<svg
@@ -243,7 +249,7 @@
 			class="flex flex-col flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] {scrollBarClassesVertical} [&::-webkit-scrollbar-track]:bg-cta-blue dark:[&::-webkit-scrollbar-track]:bg-gray-800"
 			class:py-4={!isPinned}
 			class:menu-fade={hasScrollbar && !atBottom}
-			on:scroll={checkScrollbar}
+			onscroll={checkScrollbar}
 		>
 			{#each menu as link}
 				{#if link.type === 'submenu'}
@@ -353,7 +359,7 @@
 
 	<!-- Main Content -->
 	<div class="flex-1">
-		<slot />
+		{@render children?.()}
 	</div>
 </div>
 

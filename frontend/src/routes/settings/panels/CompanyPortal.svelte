@@ -12,17 +12,17 @@
 	import SubHeadline from '$lib/components/SubHeadline.svelte';
 	import ToolTip from '$lib/components/ToolTip.svelte';
 
-	let loaded = false;
-	let row = null;
-	let isPolicyModalVisible = false;
+	let loaded = $state(false);
+	let row = $state(null);
+	let isPolicyModalVisible = $state(false);
 
 	// the shared login host, domainID null when none is set
-	let sharedHost = { domainID: null, name: '', companies: 0 };
+	let sharedHost = $state({ domainID: null, name: '', companies: 0 });
 	// global portal domains that no company uses as its own host
-	let sharedChoices = [];
-	let sharedName = '';
-	let sharedError = '';
-	let isSavingShared = false;
+	let sharedChoices = $state([]);
+	let sharedName = $state('');
+	let sharedError = $state('');
+	let isSavingShared = $state(false);
 
 	// at most this many domains are read to find the portal domains; the list
 	// is sorted by type, so portal domains come first
@@ -73,10 +73,12 @@
 
 	onMount(load);
 
-	$: sharedOptions = [{ value: '', label: 'None' }, ...sharedChoices.map((d) => d.name)];
-	$: sharedPickedID = sharedChoices.find((d) => d.name === sharedName)?.id ?? null;
-	$: sharedUnknown = !!sharedName && !sharedPickedID;
-	$: sharedDirty = !sharedUnknown && (sharedPickedID ?? null) !== (sharedHost.domainID ?? null);
+	let sharedOptions = $derived([{ value: '', label: 'None' }, ...sharedChoices.map((d) => d.name)]);
+	let sharedPickedID = $derived(sharedChoices.find((d) => d.name === sharedName)?.id ?? null);
+	let sharedUnknown = $derived(!!sharedName && !sharedPickedID);
+	let sharedDirty = $derived(
+		!sharedUnknown && (sharedPickedID ?? null) !== (sharedHost.domainID ?? null)
+	);
 
 	const onSaveShared = async () => {
 		sharedError = '';
@@ -111,15 +113,18 @@
 			<div class="mt-2">
 				<PortalPolicyStatus {row} />
 			</div>
-			<svelte:fragment slot="footer">
-				<Button size="medium" on:click={() => (isPolicyModalVisible = true)}
+			{#snippet footer()}
+				<Button size="medium" onclick={() => (isPolicyModalVisible = true)}
 					>Configure</Button
 				>
-			</svelte:fragment>
+			{/snippet}
 		</SettingsCard>
 
 		<SettingsCard title="Shared Login Host">
-			<form class="flex flex-col flex-1" on:submit|preventDefault={onSaveShared} id="portal-shared-host">
+			<form class="flex flex-col flex-1" onsubmit={(e) => {
+					e.preventDefault();
+					onSaveShared(e);
+				}} id="portal-shared-host">
 				<TextFieldSelect
 					id="portal-shared-host-domain"
 					size="full"
@@ -159,5 +164,5 @@
 		</div>
 		<PortalBranding companyId={null} />
 	</div>
-	<PortalPolicyModal bind:visible={isPolicyModalVisible} isGlobal on:saved={loadPolicy} />
+	<PortalPolicyModal bind:visible={isPolicyModalVisible} isGlobal onsaved={loadPolicy} />
 {/if}

@@ -1,6 +1,6 @@
 <script>
 	import { AppStateService } from '$lib/service/appState';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { showIsLoading } from '$lib/store/loading';
 	import { resourceContext } from '$lib/store/resourceContext';
@@ -9,16 +9,16 @@
 	// default banner color, matches the active-blue tailwind token
 	const DEFAULT_COLOR = '#1e3fa8';
 
-	let context = {
+	let context = $state({
 		current: '',
 		companyName: '',
 		companyID: null
-	};
+	});
 
 	// custom color of the company currently being viewed, null when none
-	let companyColor = null;
+	let companyColor = $state(null);
 	// company id the color was last loaded for, avoids refetching on every update
-	let loadedColorForID = null;
+	let loadedColorForID = $state(null);
 
 	// load the company custom color so the banner and frame can be tinted
 	async function loadCompanyColor(companyID) {
@@ -54,12 +54,12 @@
 		return luminance > 0.6 ? '#111827' : '#ffffff';
 	}
 
-	let resource = {
+	let resource = $state({
 		resourceType: null,
 		resourceCompanyID: null,
 		resourceCompanyName: null,
 		isActive: false
-	};
+	});
 
 	const appState = AppStateService.instance;
 
@@ -112,39 +112,47 @@
 	}
 
 	// load the color whenever the viewed company changes, clear it in global context
-	$: if (context.companyID && context.companyID !== loadedColorForID) {
-		loadCompanyColor(context.companyID);
-	} else if (!context.companyID) {
-		companyColor = null;
-		loadedColorForID = null;
-	}
+	$effect.pre(() => {
+		if (context.companyID && context.companyID !== loadedColorForID) {
+			const companyID = context.companyID;
+			untrack(() => loadCompanyColor(companyID));
+		} else if (!context.companyID) {
+			companyColor = null;
+			loadedColorForID = null;
+		}
+	});
 
-	$: isCompanyView = context.current === AppStateService.CONTEXT.COMPANY && context.companyName;
-	$: isResourceActive = resource.isActive;
-	$: isResourceGlobal = isResourceActive && !resource.resourceCompanyID;
-	$: isResourceInDifferentCompany =
+	let isCompanyView = $derived(
+		context.current === AppStateService.CONTEXT.COMPANY && context.companyName
+	);
+	let isResourceActive = $derived(resource.isActive);
+	let isResourceGlobal = $derived(isResourceActive && !resource.resourceCompanyID);
+	let isResourceInDifferentCompany = $derived(
 		isResourceActive &&
-		resource.resourceCompanyID &&
-		context.companyID !== resource.resourceCompanyID;
-	$: hasContextMismatch =
+			resource.resourceCompanyID &&
+			context.companyID !== resource.resourceCompanyID
+	);
+	let hasContextMismatch = $derived(
 		isResourceActive &&
-		((isCompanyView && isResourceGlobal) ||
-			(!isCompanyView && resource.resourceCompanyID) ||
-			isResourceInDifferentCompany);
+			((isCompanyView && isResourceGlobal) ||
+				(!isCompanyView && resource.resourceCompanyID) ||
+				isResourceInDifferentCompany)
+	);
 
 	// a live override from company settings takes precedence over the fetched
 	// color so edits show instantly and saved values do not need a page reload
-	$: effectiveColor =
+	let effectiveColor = $derived(
 		$companyColorOverride && $companyColorOverride.companyID === context.companyID
 			? $companyColorOverride.color
-			: companyColor;
+			: companyColor
+	);
 	// the effective color used for the banner and frame
-	$: activeColor = effectiveColor || DEFAULT_COLOR;
+	let activeColor = $derived(effectiveColor || DEFAULT_COLOR);
 	// foreground used for banner text so it stays readable on any color
-	$: bannerForeground = readableTextColor(activeColor);
+	let bannerForeground = $derived(readableTextColor(activeColor));
 	// inline styles so a custom company color can override the default
-	$: bannerStyle = `background-color: ${activeColor}; color: ${bannerForeground};`;
-	$: frameStyle = `border-color: ${activeColor};`;
+	let bannerStyle = $derived(`background-color: ${activeColor}; color: ${bannerForeground};`);
+	let frameStyle = $derived(`border-color: ${activeColor};`);
 </script>
 
 {#if isCompanyView || hasContextMismatch}
@@ -182,7 +190,7 @@
 
 						<!-- switch button -->
 						<button
-							on:click={switchToResourceContext}
+							onclick={switchToResourceContext}
 							class="flex items-center gap-1.5 px-3 py-1 bg-white/20 hover:bg-white/30 rounded text-xs font-semibold transition-colors duration-200"
 							title="Switch to {isResourceGlobal
 								? 'global'
@@ -210,7 +218,7 @@
 
 					<!-- exit button -->
 					<button
-						on:click={exitCompanyView}
+						onclick={exitCompanyView}
 						class="flex items-center gap-1 px-2 py-0.5 opacity-50 hover:opacity-80 text-xs transition-opacity duration-200"
 						title="Exit company view"
 					>

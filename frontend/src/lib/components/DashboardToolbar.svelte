@@ -1,24 +1,26 @@
 <script>
-	import { createEventDispatcher, tick } from 'svelte';
+	import { tick } from 'svelte';
 	import CheckboxField from './CheckboxField.svelte';
 	import AutoRefresh from './AutoRefresh.svelte';
 	import { dashboardIncludeTest } from '$lib/store/dashboardIncludeTest.js';
 
 	// the controls under the dashboard tab bar, the same on every tab
-	export let isLoading = false;
-	export let pageId;
-	export let onRefresh;
-	// no company selected, so every figure covers all companies. A selected
-	// company is named in the banner.
-	export let allCompanies = false;
-	// the test campaign switch, left out on a tab it does not change
-	export let includeTest = true;
+	let {
+		isLoading = false,
+		pageId,
+		onRefresh,
+		// no company selected, so every figure covers all companies. A selected
+		// company is named in the banner.
+		allCompanies = false,
+		// the test campaign switch, left out on a tab it does not change
+		includeTest = true,
+		onchange = () => {}
+	} = $props();
 
-	const dispatch = createEventDispatcher();
 	// the store has the new value once the binding settled
-	const onChange = async () => {
+	const settled = async () => {
 		await tick();
-		dispatch('change');
+		onchange();
 	};
 </script>
 
@@ -31,7 +33,7 @@
 			<div class="[&>label]:w-auto">
 				<CheckboxField
 					bind:value={$dashboardIncludeTest}
-					on:change={onChange}
+					onchange={settled}
 					id="includeTestCampaigns"
 					inline={true}
 					plain={true}

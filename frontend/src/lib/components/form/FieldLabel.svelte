@@ -1,12 +1,15 @@
 <script>
 	import ToolTip from '../ToolTip.svelte';
 
-	export let toolTipText = '';
-	export let optional = false;
-	// id of the label text, for aria-labelledby on controls the label does not wrap
-	export let id = undefined;
-	// a small normal weight label, for a toolbar
-	export let plain = false;
+	let {
+		toolTipText = '',
+		optional = false,
+		// id of the label text, for aria-labelledby on controls the label does not wrap
+		id = undefined,
+		// a small normal weight label, for a toolbar
+		plain = false,
+		children
+	} = $props();
 </script>
 
 <span class="flex flex-wrap items-center gap-y-1 py-2">
@@ -16,7 +19,7 @@
 			? 'font-normal text-sm dark:text-gray-300'
 			: 'font-semibold dark:text-gray-400'} text-slate-600 leading-6 transition-colors duration-200"
 	>
-		<slot />
+		{@render children?.()}
 	</span>
 	{#if optional === true}
 		<span

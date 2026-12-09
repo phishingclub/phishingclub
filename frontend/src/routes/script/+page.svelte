@@ -33,37 +33,33 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let contextCompanyID = null;
-	let formValues = {
+	let contextCompanyID = $state(null);
+	let formValues = $state({
 		id: '',
 		name: '',
 		companyID: '',
 		script: ''
-	};
-	let scripts = [];
-	let scriptsHasNextPage = true;
+	});
+	let scripts = $state([]);
+	let scriptsHasNextPage = $state(true);
 	// the backend returns 404 on every script endpoint when the feature is off
-	let featureDisabled = false;
+	let featureDisabled = $state(false);
 
-	let modalError = '';
+	let modalError = $state('');
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = false;
-	let modalMode = null;
-	let modalText = '';
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
+	let modalMode = $state(null);
+	let modalText = $derived(getModalText('script', modalMode));
 	// bumped each time the modal opens so the editor remounts with fresh content
-	let editorKey = 0;
+	let editorKey = $state(0);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
-
-	$: {
-		modalText = getModalText('script', modalMode);
-	}
+	});
 
 	onMount(() => {
 		if (appStateService.getContext()) {
@@ -118,7 +114,7 @@
 	const onSubmit = async (event) => {
 		// FormGrid dispatches saveOnly:true on ctrl/cmd+s so the editor saves
 		// without closing the modal, matching the remote browser editor
-		const saveOnly = event?.detail?.saveOnly || false;
+		const saveOnly = event?.saveOnly || false;
 		try {
 			isSubmitting = true;
 			if (modalMode === 'create' || modalMode === 'copy') {
@@ -288,7 +284,7 @@
 			</p>
 		</div>
 	{:else}
-		<BigButton on:click={openCreateModal}>New script</BigButton>
+		<BigButton onclick={openCreateModal}>New script</BigButton>
 		<Table
 		reserveSelect
 		columns={[
@@ -306,7 +302,7 @@
 			<TableRow>
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openEditModal(script.id);
 						}}
 						{...globalButtonDisabledAttributes(script, contextCompanyID)}
@@ -323,16 +319,16 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openEditModal(script.id)}
+							onclick={() => openEditModal(script.id)}
 							{...globalButtonDisabledAttributes(script, contextCompanyID)}
 						/>
 						<TableCopyButton
 							title={'Copy'}
-							on:click={() => openCopyModal(script.id)}
+							onclick={() => openCopyModal(script.id)}
 							{...globalButtonDisabledAttributes(script, contextCompanyID)}
 						/>
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(script)}
+							onclick={() => openDeleteAlert(script)}
 							{...globalButtonDisabledAttributes(script, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -349,7 +345,7 @@
 		onClose={closeModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onSubmit} {isSubmitting} {modalMode}>
+		<FormGrid onsubmit={onSubmit} {isSubmitting} {modalMode}>
 			<div class="flex flex-col min-h-0 overflow-hidden py-4">
 				{#if modalMode === 'update'}
 					<div class="flex-none mb-3">

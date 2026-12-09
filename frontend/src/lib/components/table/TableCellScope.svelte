@@ -25,7 +25,7 @@
 	 * The company ID of the item. If null/undefined, item is considered shared/global.
 	 * @type {string | null | undefined}
 	 */
-	export let companyID;
+	let { companyID } = $props();
 </script>
 
 <TableCell value={companyID ? 'Company' : 'Shared'} />

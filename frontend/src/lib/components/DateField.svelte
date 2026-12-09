@@ -1,30 +1,36 @@
-<script context="module">
+<script module>
 	let instanceCount = 0;
 </script>
 
 <script>
-	import { afterUpdate, onDestroy } from 'svelte';
 	import FieldLabel from './form/FieldLabel.svelte';
 	import { addToast } from '$lib/store/toast';
 	import { utc_yyyy_mm_dd } from '$lib/utils/api-utils';
 
 	// bind a element to this component input field
 	// use like <DateField bind:bindToDate={varYouWantToBindTheInputFieldTo} />
-	export let bindTo = null;
-	export let defaultValue = null; // default checkbox value
-	export let value = defaultValue; // for binding value - this will contain the ISO string
-	export let resets = true; // reset value on parent form reset
-	export let onChange = (value) => {};
-	export let toolTipText = '';
-	export let optional = false;
-	export let disabled = false;
-	export let required = false;
-	export let min = '';
-	export let noLabel = false;
-	export let labelWidth = 'large';
-	export let inputWidth = 'medium';
-	export let textAlign = 'left';
-	export let id = null;
+	let {
+		bindTo = $bindable(),
+		defaultValue = null, // default checkbox value
+		value = $bindable(), // for binding value - this will contain the ISO string
+		resets = true, // reset value on parent form reset
+		onChange = (value) => {},
+		toolTipText = '',
+		optional = false,
+		disabled = false,
+		required = false,
+		min = '',
+		noLabel = false,
+		labelWidth = 'large',
+		inputWidth = 'medium',
+		textAlign = 'left',
+		id = null,
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
+	// the field reads defaultValue once, when it is created
+	// svelte-ignore state_referenced_locally
+	if (value === undefined) value = defaultValue;
 
 	const labelId = `date-label-${++instanceCount}`;
 
@@ -37,24 +43,25 @@
 		value = utc_yyyy_mm_dd(value);
 	}
 
-	afterUpdate(() => {
+	$effect(() => {
 		// handle reset
-		if (!parentForm && resets) {
-			parentForm = bindTo.closest('form');
-			if (!parentForm) {
-				return;
-			}
-			parentFormResetListener = parentForm.addEventListener('reset', (event) => {
-				event.preventDefault();
-				value = defaultValue;
-			});
+		if (!bindTo || parentForm || !resets) {
+			return;
 		}
-	});
-
-	onDestroy(() => {
-		if (parentFormResetListener && resets) {
-			parentForm.removeEventListener('reset', parentFormResetListener);
+		const form = bindTo.closest('form');
+		if (!form) {
+			return;
 		}
+		parentForm = form;
+		parentFormResetListener = (event) => {
+			event.preventDefault();
+			value = defaultValue;
+		};
+		form.addEventListener('reset', parentFormResetListener);
+		return () => {
+			form.removeEventListener('reset', parentFormResetListener);
+			parentForm = null;
+		};
 	});
 </script>
 
@@ -65,10 +72,10 @@
 		class:w-32={labelWidth === 'medium'}
 		class:w-60={labelWidth === 'large'}
 	>
-		<FieldLabel id={labelId} {toolTipText} {optional}><slot /></FieldLabel>
+		<FieldLabel id={labelId} {toolTipText} {optional}>{@render children?.()}</FieldLabel>
 	</div>
 {:else}
-	<span id={labelId} class="sr-only"><slot /></span>
+	<span id={labelId} class="sr-only">{@render children?.()}</span>
 {/if}
 <div class="flex flex-row">
 	<input
@@ -77,8 +84,8 @@
 		{min}
 		bind:this={bindTo}
 		bind:value
-		on:change={onChange}
-		on:select={onChange}
+		onchange={onChange}
+		onselect={onChange}
 		{required}
 		{disabled}
 		autocomplete="off"

@@ -6,14 +6,16 @@
 	// modal, a card or a page section.
 	// No live role by default. Pass role="status", or "alert" for a failure,
 	// only where the note appears after an action, so a screen reader reads it.
-	/** @type {'warning'|'danger'|'info'} */
-	export let tone = 'warning';
-	export let boxed = false;
-	export let id = undefined;
-	/** @type {string|undefined} */
-	export let role = undefined;
-	let cssClass = '';
-	export { cssClass as class };
+	let {
+		/** @type {'warning'|'danger'|'info'} */
+		tone = 'warning',
+		boxed = false,
+		id = undefined,
+		/** @type {string|undefined} */
+		role = undefined,
+		class: cssClass = '',
+		children
+	} = $props();
 </script>
 
 <!-- the boxed fill is the darker inset the inputs use. bg-gray-50 is not used
@@ -26,5 +28,5 @@
 		? 'rounded-md border border-gray-200 bg-pleasant-gray px-3 py-2 dark:border-gray-700 dark:bg-gray-900/40'
 		: ''} {cssClass}"
 >
-	<slot />
+	{@render children?.()}
 </div>

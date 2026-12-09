@@ -1,8 +1,6 @@
 <script>
 	// selectable bordered radio row with label and optional description
-	export let checked = false;
-	export let label = '';
-	export let description = '';
+	let { checked = false, label = '', description = '', onchange = undefined } = $props();
 </script>
 
 <label
@@ -13,7 +11,7 @@
 	<input
 		type="radio"
 		{checked}
-		on:change
+		{onchange}
 		class="mt-0.5 w-4 h-4 shrink-0 accent-cta-blue dark:accent-highlight-blue dark:[color-scheme:dark] focus:outline-none"
 	/>
 	<div class="text-left flex-1 min-w-0">

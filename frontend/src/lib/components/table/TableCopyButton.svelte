@@ -1,12 +1,14 @@
 <script>
+	import { untrack } from 'svelte';
 	import TableDropDownButton from './TableDropDownButton.svelte';
 
-	export let disabled = false;
-	export let title = 'Copy';
+	let { disabled = false, title = 'Copy', onclick = undefined } = $props();
 
-	if (disabled && !title) {
-		title = 'Disabled';
-	}
+	untrack(() => {
+		if (disabled && !title) {
+			title = 'Disabled';
+		}
+	});
 </script>
 
-<TableDropDownButton name={'Copy'} {title} on:click {disabled} />
+<TableDropDownButton name={'Copy'} {title} {onclick} {disabled} />

@@ -29,47 +29,49 @@
 
 	// branding resolves the login logo and side image, falling back to the
 	// bundled defaults when no custom image is uploaded
-	$: loginLogoSrc =
+	const loginLogoSrc = $derived(
 		$branding.loginLogo === 'custom'
 			? brandingImageURL(BRANDING_SLOT.loginLogo, $branding.version)
 			: $theme === 'dark'
 				? BRANDING_DEFAULTS.loginLogoDark
-				: BRANDING_DEFAULTS.loginLogoLight;
-	$: loginLogoDisplay = brandingDisplayFor($branding, BRANDING_SLOT.loginLogo);
+				: BRANDING_DEFAULTS.loginLogoLight
+	);
+	const loginLogoDisplay = $derived(brandingDisplayFor($branding, BRANDING_SLOT.loginLogo));
 	// only collapse to the centered layout once branding has loaded, so the
 	// two column layout does not shift while the state is still unknown
-	$: sideImageRemoved = $branding.loaded && $branding.loginSideImageHidden;
-	$: sideImageSrc =
+	const sideImageRemoved = $derived($branding.loaded && $branding.loginSideImageHidden);
+	const sideImageSrc = $derived(
 		$branding.loginSideImage === 'custom'
 			? brandingImageURL(BRANDING_SLOT.loginSideImage, $branding.version)
-			: BRANDING_DEFAULTS.loginSideImage;
-	$: sideImageDisplay = brandingDisplayFor($branding, BRANDING_SLOT.loginSideImage);
+			: BRANDING_DEFAULTS.loginSideImage
+	);
+	const sideImageDisplay = $derived(brandingDisplayFor($branding, BRANDING_SLOT.loginSideImage));
 
 	// services
 	const appState = AppStateService.instance;
 	const userService = UserService.instance;
 
 	// local state
-	let formValues = {
+	let formValues = $state({
 		username: '',
 		password: '',
 		mfaTOTP: ''
-	};
-	let mfaRecoveryFormValues = {
+	});
+	let mfaRecoveryFormValues = $state({
 		recoveryCode: ''
-	};
-	let isMFARecoveryModalVisible = false;
-	let isMFAModalVisible = false;
-	let loginError = '';
-	let mfaError = '';
-	let mfaRecoveryLoginError = '';
-	let isPasswordShown = false;
-	$: inputType = isPasswordShown ? 'text' : 'password';
-	let isSSOEnabled = false;
-	let ssoProviderType = 'entra';
-	let exclusiveLogin = false;
+	});
+	let isMFARecoveryModalVisible = $state(false);
+	let isMFAModalVisible = $state(false);
+	let loginError = $state('');
+	let mfaError = $state('');
+	let mfaRecoveryLoginError = $state('');
+	let isPasswordShown = $state(false);
+	const inputType = $derived(isPasswordShown ? 'text' : 'password');
+	let isSSOEnabled = $state(false);
+	let ssoProviderType = $state('entra');
+	let exclusiveLogin = $state(false);
 
-	let isSubmitting = false;
+	let isSubmitting = $state(false);
 
 	// hooks
 	onMount(() => {
@@ -131,7 +133,7 @@
 	 */
 	const onSubmitLogin = async (method, event) => {
 		if (event) {
-			event.preventDefault();
+			event.preventDefault?.();
 		}
 		isSubmitting = true;
 		showIsLoading();
@@ -300,7 +302,7 @@
 
 				<form
 					id="login-form"
-					on:submit={(e) => onSubmitLogin('password', e)}
+					onsubmit={(e) => onSubmitLogin('password', e)}
 					class="flex flex-col items-center justify-center w-full md:p-px lg:p-4"
 				>
 					{#if !exclusiveLogin}
@@ -312,11 +314,11 @@
 						>
 						<input
 							required
-							on:keyup={(event) => {
+							onkeyup={(event) => {
 								const t = /** @type {HTMLInputElement} */ (event.target);
 								formValues.username = t.value;
 							}}
-							on:keydown={(event) => {
+							onkeydown={(event) => {
 								if (event.key === 'Enter') {
 									onSubmitLogin('password', null);
 								}
@@ -342,7 +344,7 @@
 								class="pc-focus absolute h-8 w-8 z-10 mr-2 p-1 rounded hover:opacity-70"
 								aria-label={isPasswordShown ? 'Hide password' : 'Show password'}
 								aria-pressed={isPasswordShown}
-								on:click={handleClick}
+								onclick={handleClick}
 							>
 								{#if isPasswordShown}
 									<img
@@ -360,11 +362,11 @@
 							</button>
 							<input
 								required
-								on:keyup={(event) => {
+								onkeyup={(event) => {
 									const t = /** @type {HTMLInputElement} */ (event.target);
 									formValues.password = t.value;
 								}}
-								on:keydown={(event) => {
+								onkeydown={(event) => {
 									if (event.key === 'Enter') {
 										onSubmitLogin('password', null);
 									}
@@ -405,7 +407,7 @@
 				</form>
 				<Modal headerText={'Multifactor check'} visible={isMFAModalVisible} onClose={closeMFAModal}>
 					<FormGrid
-						on:submit={(e) => {
+						onsubmit={(e) => {
 							onSubmitLogin('totp', e);
 						}}
 					>
@@ -424,7 +426,7 @@
 									>
 										No access to your authenticator app? Use a recovery code <button
 											type="button"
-											on:click={showMFARecoveryModal}
+											onclick={showMFARecoveryModal}
 											class="pc-focus rounded-sm text-cta-blue dark:text-highlight-blue hover:underline"
 											>here</button
 										>
@@ -446,7 +448,7 @@
 					onClose={closeMFARecoveryModal}
 				>
 					<FormGrid
-						on:submit={(e) => {
+						onsubmit={(e) => {
 							onSubmitLogin('recovery', e);
 						}}
 					>

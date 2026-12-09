@@ -1,26 +1,34 @@
-<script context="module">
+<script module>
 	let checkboxCounter = 0;
 </script>
 
 <script>
-	import { afterUpdate, onDestroy, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import FieldLabel from './form/FieldLabel.svelte';
 
-	export let bindTo = null;
-	export let defaultValue = false;
-	export let value = defaultValue;
-	export let toolTipText = '';
-	export let optional = false;
-	export let id = null;
-	export let inline = false;
-	export let disabled = false;
-	// a small normal weight label, for a toolbar
-	export let plain = false;
+	let {
+		bindTo = $bindable(),
+		defaultValue = false,
+		value = $bindable(),
+		toolTipText = '',
+		optional = false,
+		id = null,
+		inline = false,
+		disabled = false,
+		// a small normal weight label, for a toolbar
+		plain = false,
+		onchange = () => {},
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
+	// the field reads defaultValue once, when it is created
+	// svelte-ignore state_referenced_locally
+	if (value === undefined) value = defaultValue;
 
 	// the label points at the checkbox, else a click on the label text goes to
 	// the first button inside it, the ToolTip, and the box never toggles
 	const fallbackId = `checkbox-field-${++checkboxCounter}`;
-	$: inputId = id ?? fallbackId;
+	const inputId = $derived(id ?? fallbackId);
 
 	let parentForm = null;
 	let parentFormResetListener = null;
@@ -31,23 +39,24 @@
 		}
 	});
 
-	afterUpdate(() => {
-		if (!parentForm) {
-			parentForm = bindTo.closest('form');
-			if (!parentForm) {
-				return;
-			}
-			parentFormResetListener = parentForm.addEventListener('reset', (event) => {
-				event.preventDefault();
-				value = defaultValue;
-			});
+	$effect(() => {
+		if (!bindTo || parentForm) {
+			return;
 		}
-	});
-
-	onDestroy(() => {
-		if (parentFormResetListener) {
-			parentForm.removeEventListener('reset', parentFormResetListener);
+		const form = bindTo.closest('form');
+		if (!form) {
+			return;
 		}
+		parentForm = form;
+		parentFormResetListener = (event) => {
+			event.preventDefault();
+			value = defaultValue;
+		};
+		form.addEventListener('reset', parentFormResetListener);
+		return () => {
+			form.removeEventListener('reset', parentFormResetListener);
+			parentForm = null;
+		};
 	});
 </script>
 
@@ -60,7 +69,7 @@
 	class:opacity-50={disabled}
 	class:cursor-not-allowed={disabled}
 >
-	<FieldLabel {toolTipText} {optional} {plain}><slot /></FieldLabel>
+	<FieldLabel {toolTipText} {optional} {plain}>{@render children?.()}</FieldLabel>
 	<span class="block mt-1" class:mt-0={inline} class:ml-3={inline}>
 		<span
 			class="relative inline-flex items-center"
@@ -73,7 +82,7 @@
 				class="peer sr-only"
 				bind:this={bindTo}
 				bind:checked={value}
-				on:change
+				{onchange}
 				{disabled}
 			/>
 			<span

@@ -1,7 +1,6 @@
 <script>
 	// shown in a page when its record is missing or out of reach
-	export let back = '/dashboard/';
-	export let backLabel = 'Back to the dashboard';
+	let { back = '/dashboard/', backLabel = 'Back to the dashboard' } = $props();
 </script>
 
 <div class="py-16 text-center">

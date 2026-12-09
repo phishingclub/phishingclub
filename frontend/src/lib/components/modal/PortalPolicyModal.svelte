@@ -1,5 +1,5 @@
 <script>
-	import { createEventDispatcher } from 'svelte';
+	import { untrack } from 'svelte';
 	import { addToast } from '$lib/store/toast';
 	import Modal from '../Modal.svelte';
 	import FormSection from '../form/FormSection.svelte';
@@ -19,38 +19,37 @@
 		PORTAL_POLICY_FIELDS
 	} from '$lib/utils/portalPolicy.js';
 
-	export let visible = false;
-	/** @type {{ id: string, name: string } | null} */
-	export let company = null;
-	// when true the window edits the global policy
-	export let isGlobal = false;
+	/** @type {{ visible?: boolean, company?: { id: string, name: string } | null, isGlobal?: boolean, onsaved?: (policy: any) => void }} */
+	let {
+		visible = $bindable(),
+		company = null,
+		// when true the window edits the global policy
+		isGlobal = false,
+		onsaved = () => {}
+	} = $props();
+	if (visible === undefined) visible = false;
 
-	const dispatch = createEventDispatcher();
-
-	$: companyId = isGlobal ? null : (company?.id ?? null);
-	$: ready = isGlobal || !!company;
+	const companyId = $derived(isGlobal ? null : (company?.id ?? null));
+	const ready = $derived(isGlobal || !!company);
 
 	// the stored row of this level, every field present, null when not set
 	let stored = policyFields(null);
 	// the stored global row, used on a company for what an unset field uses
-	let globalRow = null;
-	let form = policyFields(null);
-	let isLoading = false;
-	let isSaving = false;
-	let formError = '';
+	let globalRow = $state.raw(null);
+	let form = $state(policyFields(null));
+	let isLoading = $state(false);
+	let isSaving = $state(false);
+	let formError = $state('');
 	// false when PDF reports are off for the install, null when not known
-	let reportsOn = null;
+	let reportsOn = $state(null);
 	// the filters this level can pick: global ones and, on a company, its own
-	let filters = [];
+	let filters = $state.raw([]);
 	// network: null follows the default type, none sets no filter, allow or
 	// deny picks lists of that type by name. With the default type, picked
 	// lists are this level's own and no lists follow the default lists
-	let netMode = null;
-	let netNames = [];
-	let lastNetMode = null;
-
-	$: if (visible && ready) load();
-	$: if (!visible) reset();
+	let netMode = $state(null);
+	let netNames = $state([]);
+	let lastNetMode = $state(null);
 
 	const reset = () => {
 		stored = policyFields(null);
@@ -104,31 +103,28 @@
 		}
 	};
 
-	$: eff = effectivePolicy(form, globalRow, isGlobal);
-	$: timesLocked = eff.resultsDetail !== 'named';
-	$: clientLocked = !eff.showEventTimes;
+	const eff = $derived(effectivePolicy(form, globalRow, isGlobal));
+	const timesLocked = $derived(eff.resultsDetail !== 'named');
+	const clientLocked = $derived(!eff.showEventTimes);
 
 	const inh = (field, g) => inheritedValue(field, g, isGlobal);
 
-	$: netInherited = inh('allowDenyIDs', globalRow);
-	$: netInheritedMode = modeOf(netInherited);
+	const netInherited = $derived(inh('allowDenyIDs', globalRow));
+	const netInheritedMode = $derived(modeOf(netInherited));
 	// the type shown: this level's own, else the default type
-	$: netShown = netMode ?? netInheritedMode;
-	// another type drops the picked lists, as on assets and campaigns
-	$: if (!isLoading && netShown !== lastNetMode) {
-		lastNetMode = netShown;
-		netNames = [];
-	}
-	$: netMap = BiMap.FromArrayOfObjects(
-		filters.filter((f) => (netShown === 'deny' ? f.allowed === false : f.allowed === true))
+	const netShown = $derived(netMode ?? netInheritedMode);
+	const netMap = $derived(
+		BiMap.FromArrayOfObjects(
+			filters.filter((f) => (netShown === 'deny' ? f.allowed === false : f.allowed === true))
+		)
 	);
 	// the default lists, named while the default type is picked without lists
-	$: netDefaultNames =
+	const netDefaultNames = $derived(
 		netMode === null && !netNames.length
 			? (netInherited ?? []).map((id) => filterByID(id)?.name).filter(Boolean)
-			: [];
+			: []
+	);
 	const NET_LIST_ERROR = 'Select one or more filters, or pick None';
-	$: if (netNames.length && formError === NET_LIST_ERROR) formError = '';
 	const networkOptions = [
 		{ label: 'None', value: 'none' },
 		{ label: 'Allow', value: 'allow' },
@@ -158,12 +154,13 @@
 		netMode = null;
 		netNames = [];
 	};
-	$: anySet =
+	const anySet = $derived(
 		netMode !== null ||
-		netNames.length > 0 ||
-		PORTAL_POLICY_FIELDS.some(
-			(f) => f !== 'allowDenyIDs' && form[f] !== null && form[f] !== undefined
-		);
+			netNames.length > 0 ||
+			PORTAL_POLICY_FIELDS.some(
+				(f) => f !== 'allowDenyIDs' && form[f] !== null && form[f] !== undefined
+			)
+	);
 
 	const onSave = async () => {
 		formError = '';
@@ -206,7 +203,7 @@
 				return;
 			}
 			addToast('Portal policy saved', 'Success');
-			dispatch('saved', res.data);
+			onsaved?.(res.data);
 			visible = false;
 		} catch (e) {
 			console.error('failed to save portal policy', e);
@@ -215,6 +212,26 @@
 			isSaving = false;
 		}
 	};
+
+	$effect.pre(() => {
+		if (visible && ready) untrack(() => load());
+	});
+
+	$effect.pre(() => {
+		if (!visible) untrack(() => reset());
+	});
+
+	// another type drops the picked lists, as on assets and campaigns
+	$effect.pre(() => {
+		if (!isLoading && netShown !== lastNetMode) {
+			lastNetMode = netShown;
+			netNames = [];
+		}
+	});
+
+	$effect.pre(() => {
+		if (netNames.length && formError === NET_LIST_ERROR) formError = '';
+	});
 </script>
 
 <Modal
@@ -228,7 +245,7 @@
 			<p class="text-gray-500 dark:text-gray-400">Loading...</p>
 		</div>
 	{:else}
-	<FormGrid on:submit={onSave} isSubmitting={isSaving} novalidate>
+	<FormGrid onsubmit={onSave} isSubmitting={isSaving} novalidate>
 		<div class="w-[744px] max-w-full py-4 sm:p-6 space-y-6">
 			<FormSection title="Results">
 				<PortalPolicyField
@@ -368,7 +385,7 @@
 				id="portal-policy-reset-all"
 				class="mr-auto pc-focus rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline disabled:opacity-50 disabled:no-underline"
 				disabled={isSaving || !anySet}
-				on:click={resetAll}>Use default for all</button
+				onclick={resetAll}>Use default for all</button
 			>
 		</FormFooter>
 	</FormGrid>

@@ -20,33 +20,35 @@
 	import { formatDateTime } from '$lib/utils/programText.js';
 	import { languageName } from '$lib/utils/languages.js';
 
-	export let params;
-	export let programID;
-	// an anonymous program shows no sends per recipient
-	export let anonymous = false;
-	export let rows = [];
-	export let hasNextPage = false;
-	export let isLoading = false;
-	export let stepCount = 0;
-	// a program that starts over shows the round with the progress
-	export let loops = false;
-	export let isClosed = false;
-	export let isPaused = false;
-	// a draft or scheduled program lists the people it would enroll at start
-	export let notStarted = false;
-	// when a scheduled program starts, null for a draft
-	export let startAt = null;
-	// the time the relative times are shown against, in ms
-	export let now = Date.now();
-	// a program with Language by shows the language of each person's next or
-	// last send
-	export let showLanguage = false;
+	let {
+		params,
+		programID,
+		// an anonymous program shows no sends per recipient
+		anonymous = false,
+		rows = [],
+		hasNextPage = false,
+		isLoading = false,
+		stepCount = 0,
+		// a program that starts over shows the round with the progress
+		loops = false,
+		isClosed = false,
+		isPaused = false,
+		// a draft or scheduled program lists the people it would enroll at start
+		notStarted = false,
+		// when a scheduled program starts, null for a draft
+		startAt = null,
+		// the time the relative times are shown against, in ms
+		now = Date.now(),
+		// a program with Language by shows the language of each person's next or
+		// last send
+		showLanguage = false
+	} = $props();
 
 	// Progress and Last template show from xl, as a 1024 screen with the menu
 	// has no room for them. Phones show the recipient only, with the status and next due time in a
 	// subline as on the campaign Recipients overview. Status is the most notable
 	// event across the recipient's sends.
-	$: peopleColumns = [
+	let peopleColumns = $derived([
 		{ column: 'Recipient', size: 'large', compact: true },
 		{ column: 'Status', size: 'medium', compact: true, hideBelow: 'sm' },
 		...(showLanguage ? [{ column: 'Language', size: 'small', compact: true, hideBelow: 'xl' }] : []),
@@ -54,9 +56,9 @@
 		{ column: 'Sent', size: 'small', compact: true, hideBelow: 'md' },
 		{ column: 'Last template', size: 'medium', compact: true, hideBelow: 'xl' },
 		{ column: 'Next template', size: 'medium', compact: true, hideBelow: 'md' }
-	];
+	]);
 	// people not yet enrolled share one next time, so only the recipient sorts
-	$: peopleSortable = notStarted ? ['Recipient'] : ['Recipient', 'Next template'];
+	let peopleSortable = $derived(notStarted ? ['Recipient'] : ['Recipient', 'Next template']);
 
 	// a recipient that gets no more templates shows why in place of the next one
 	const endedText = {
@@ -67,11 +69,11 @@
 	const muted = 'text-gray-400 dark:text-gray-500';
 	const isNotStarted = (r) => r.status === 'not_started';
 
-	let eventsModal;
-	let scheduleModal;
+	let eventsModal = $state.raw();
+	let scheduleModal = $state.raw();
 	const titleOf = (r) => r.name || r.email || 'Recipient';
 	// the next due time is shown only while a template is still to come
-	$: hasUpcoming = (r) => !endedText[r.status] && !isClosed && !isPaused && !!r.nextDueAt;
+	let hasUpcoming = $derived((r) => !endedText[r.status] && !isClosed && !isPaused && !!r.nextDueAt);
 </script>
 
 <Table
@@ -184,11 +186,11 @@
 					<TableDropDownEllipsis>
 						<TableDropDownButton
 							name="Events"
-							on:click={() => eventsModal.open(programID, r.recipientID, titleOf(r))}
+							onclick={() => eventsModal.open(programID, r.recipientID, titleOf(r))}
 						/>
 						<TableDropDownButton
 							name="Schedule"
-							on:click={() =>
+							onclick={() =>
 								scheduleModal.open(
 									programID,
 									r.recipientID,

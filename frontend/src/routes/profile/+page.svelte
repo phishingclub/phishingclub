@@ -33,55 +33,55 @@
 	const userService = UserService.instance;
 
 	// bindings
-	const changeNameFormValues = {
+	const changeNameFormValues = $state({
 		fullname: null
-	};
+	});
 
-	const changeUsernameFormValues = {
+	const changeUsernameFormValues = $state({
 		username: null
-	};
+	});
 
-	const changePasswordFormValues = {
+	const changePasswordFormValues = $state({
 		currentPassword: null,
 		newPassword: null,
 		repeatNewPassword: null
-	};
+	});
 
-	let apiKey = '';
-	let apiKeyTemp = '';
+	let apiKey = $state('');
+	let apiKeyTemp = $state('');
 
 	// local state
-	let isInitiallyLoaded = false;
-	let isAPIModalVisible = false;
-	let isNewAPIKeyModalVisible = false;
-	let isDeleteAPIKeyModalVisible = false;
-	let isMFASetupModalVisible = false;
-	let isDisableMFAModalVisible = false;
-	let isMFAEnabled = false;
-	let mfaSetupVerified = false;
+	let isInitiallyLoaded = $state(false);
+	let isAPIModalVisible = $state(false);
+	let isNewAPIKeyModalVisible = $state(false);
+	let isDeleteAPIKeyModalVisible = $state(false);
+	let isMFASetupModalVisible = $state(false);
+	let isDisableMFAModalVisible = $state(false);
+	let isMFAEnabled = $state(false);
+	let mfaSetupVerified = $state(false);
 
-	let changeNameError = '';
-	let changeUsernameError = '';
-	let changePasswordError = '';
-	let mfaSetupError = '';
-	let mfaVerifyError = '';
-	let mfaDisableError = '';
-	let apiKeyError = '';
+	let changeNameError = $state('');
+	let changeUsernameError = $state('');
+	let changePasswordError = $state('');
+	let mfaSetupError = $state('');
+	let mfaVerifyError = $state('');
+	let mfaDisableError = $state('');
+	let apiKeyError = $state('');
 
-	let mfaSetupFormValues = {
+	let mfaSetupFormValues = $state({
 		password: '',
 		verificationCode: ''
-	};
-	let mfaDisableFormValues = {
+	});
+	let mfaDisableFormValues = $state({
 		totpToken: ''
-	};
-	let mfaValues = {
+	});
+	let mfaValues = $state({
 		totpCode: '',
 		totpURL: '',
 		totpRecoveryCode: ''
-	};
+	});
 
-	let hasPassword = false;
+	let hasPassword = $state(false);
 
 	// component logic
 	const resetMFAValues = () => {
@@ -368,7 +368,7 @@
 					<Form
 						fullHeight
 						fullWidth
-						on:submit={async () => {
+						onsubmit={async () => {
 							const res = await Promise.all([onClickChangeUsername(), onClickChangeFullname()]);
 							if (res.some((r) => !r)) {
 								addToast('Failed to update profile', 'Error');
@@ -407,7 +407,7 @@
 					description={hasPassword ? 'Change the password you sign in with.' : ''}
 				>
 					{#if hasPassword}
-						<Form fullHeight fullWidth on:submit={onClickChangePassword}>
+						<Form fullHeight fullWidth onsubmit={onClickChangePassword}>
 							<div>
 								<PasswordField
 									required
@@ -462,13 +462,13 @@
 									size={'large'}
 									type="button"
 									variant="danger-outline"
-									on:click={() => {
+									onclick={() => {
 										isDisableMFAModalVisible = true;
 									}}>Disable MFA</Button
 								>
 							</div>
 						{:else}
-							<Form on:submit={onClickSetupTOTPMFA} fullHeight fullWidth>
+							<Form onsubmit={onClickSetupTOTPMFA} fullHeight fullWidth>
 								<div>
 									<div class="text-sm flex items-center gap-2 mt-2 mb-2">
 										<span class="text-gray-500 dark:text-gray-400">Status</span>
@@ -494,7 +494,7 @@
 				</SettingsCard>
 
 				<SettingsCard title="API Access">
-					<Form fullHeight fullWidth on:submit={onClickCreateAPIKey}>
+					<Form fullHeight fullWidth onsubmit={onClickCreateAPIKey}>
 						{#if !!apiKey.length}
 							<div>
 								<TextField readonly width="full" bind:value={apiKey}>
@@ -507,7 +507,7 @@
 									size={'large'}
 									variant="danger-outline"
 									type="button"
-									on:click={openShowRemoveAPIKeyModal}>Delete Key</Button
+									onclick={openShowRemoveAPIKeyModal}>Delete Key</Button
 								>
 							</div>
 						{:else}
@@ -529,7 +529,7 @@
 			headerText="Disable Multi-Factor Authentication"
 			onClose={closeDisableMFAModal}
 		>
-			<FormGrid on:submit={onClickDisableMFA}>
+			<FormGrid onsubmit={onClickDisableMFA}>
 				<FormColumns>
 					<FormColumn>
 						<div class="space-y-4 w-full">
@@ -564,7 +564,7 @@
 			onClose={closeMFASetupModal}
 		>
 			{#if !mfaSetupVerified}
-				<FormGrid on:submit={onClickVerifyTOTPMFA}>
+				<FormGrid onsubmit={onClickVerifyTOTPMFA}>
 					<FormColumns>
 						<FormColumn>
 							<!-- Step 1 -->
@@ -592,7 +592,10 @@
 									</p>
 									<button
 										type="button"
-										on:click|preventDefault={() => onClickCopy(mfaValues.totpCode)}
+										onclick={(e) => {
+											e.preventDefault();
+											onClickCopy(mfaValues.totpCode);
+										}}
 										class="pc-focus flex items-center bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 py-2 px-4 rounded-md text-gray-700 dark:text-gray-100 transition-colors"
 									>
 										<span class="totp-code font-mono">{mfaValues.totpCode}</span>
@@ -621,7 +624,7 @@
 					<FormFooter closeModal={closeMFASetupModal} okText="Verify and Enable" />
 				</FormGrid>
 			{:else}
-				<FormGrid on:submit={closeMFASetupModal}>
+				<FormGrid onsubmit={closeMFASetupModal}>
 					<FormColumns>
 						<FormColumn>
 							<div class="space-y-6 w-full">
@@ -636,7 +639,10 @@
 										your authenticator app:
 									</p>
 									<button
-										on:click|preventDefault={() => onClickCopy(mfaValues.totpRecoveryCode)}
+										onclick={(e) => {
+											e.preventDefault();
+											onClickCopy(mfaValues.totpRecoveryCode);
+										}}
 										class="pc-focus flex items-center bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 py-3 px-4 rounded-md text-gray-700 dark:text-gray-100 w-full mb-4 transition-colors"
 									>
 										<span class="totp-recoveryCode font-mono">{mfaValues.totpRecoveryCode}</span>
@@ -707,7 +713,7 @@
 			<br /><br />After closing this dialog it will no longer be possible to see the API key again</SubHeadline
 		>
 		<TextField
-			on:click={(e) => {
+			onclick={(e) => {
 				e.preventDefault();
 				navigator.clipboard.writeText(apiKeyTemp);
 				addToast('API key is copied to clipboard', 'Info');

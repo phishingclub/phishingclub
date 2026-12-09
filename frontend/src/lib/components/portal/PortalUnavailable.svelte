@@ -4,8 +4,8 @@
 	import PortalHeadTitle from './PortalHeadTitle.svelte';
 
 	// with onRetry the failure may pass on its own, so the page offers a retry
-	export let onRetry = null;
-	let retrying = false;
+	let { onRetry = null } = $props();
+	let retrying = $state(false);
 
 	const retry = async () => {
 		if (retrying) return;
@@ -26,7 +26,7 @@
 		</h1>
 		{#if onRetry}
 			<div class="mt-6 flex justify-center">
-				<Button backgroundColor={ACCENT_BUTTON} disabled={retrying} on:click={retry}>Try again</Button>
+				<Button backgroundColor={ACCENT_BUTTON} disabled={retrying} onclick={retry}>Try again</Button>
 			</div>
 		{/if}
 	</div>

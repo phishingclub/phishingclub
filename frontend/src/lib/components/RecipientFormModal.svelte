@@ -13,16 +13,18 @@
 	import TextField from '$lib/components/TextField.svelte';
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 
-	// the company the recipient is created in, null for shared
-	export let companyID = null;
-	// toast shown after a create
-	export let createdText = 'Recipient created';
-	// runs after a create with the new recipient id, a returned string is shown as the form error
-	/** @type {(id: string) => Promise<string>} */
-	export let afterCreate = async () => '';
-	// runs after a successful save with the saved values
-	/** @type {(mode: string, values: object) => void} */
-	export let onSaved = () => {};
+	let {
+		// the company the recipient is created in, null for shared
+		companyID = null,
+		// toast shown after a create
+		createdText = 'Recipient created',
+		// runs after a create with the new recipient id, a returned string is shown as the form error
+		/** @type {(id: string) => Promise<string>} */
+		afterCreate = async () => '',
+		// runs after a successful save with the saved values
+		/** @type {(mode: string, values: object) => void} */
+		onSaved = () => {}
+	} = $props();
 
 	const emptyValues = () => ({
 		id: null,
@@ -45,14 +47,14 @@
 		...LANGUAGES.map((l) => ({ value: l.code, label: l.name }))
 	];
 
-	let form = null;
-	let values = emptyValues();
-	let error = '';
-	let mode = 'create';
-	let visible = false;
-	let isSubmitting = false;
+	let form = $state(null);
+	let values = $state(emptyValues());
+	let error = $state('');
+	let mode = $state('create');
+	let visible = $state(false);
+	let isSubmitting = $state(false);
 
-	$: headerText = getModalText('recipient', mode);
+	let headerText = $derived(getModalText('recipient', mode));
 
 	export const openCreate = () => {
 		mode = 'create';
@@ -161,7 +163,7 @@
 </script>
 
 <Modal {headerText} bind:visible onClose={close} {isSubmitting}>
-	<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+	<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 		<FormColumns>
 			<FormColumn>
 				<TextField

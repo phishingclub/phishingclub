@@ -55,8 +55,8 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let form = null;
-	let formValues = {
+	let form = $state.raw(null);
+	let formValues = $state({
 		id: null,
 		name: null,
 
@@ -65,19 +65,21 @@
 		authURL: null,
 		tokenURL: null,
 		scopes: null
-	};
-	let providers = [];
-	let providersHasNextPage = false;
+	});
+	let providers = $state.raw([]);
+	let providersHasNextPage = $state(false);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (p) => globalButtonDisabledAttributes(p, contextCompanyID).disabled;
-	$: selectablePageIds = providers
-		.filter((p) => !globalButtonDisabledAttributes(p, contextCompanyID).disabled)
-		.map((p) => p.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = providers.length > 0;
+	const selectablePageIds = $derived(
+		providers
+			.filter((p) => !globalButtonDisabledAttributes(p, contextCompanyID).disabled)
+			.map((p) => p.id)
+	);
+	const headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	const showMultiSelect = $derived(providers.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({
 			ids: [...$selection],
@@ -87,34 +89,31 @@
 		await refreshProviders();
 		return { success: true };
 	};
-	let formError = '';
-	let contextCompanyID = null;
+	let formError = $state('');
+	let contextCompanyID = $state(null);
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isProviderTableLoading = false;
-	let isSubmitting = false;
-	let modalMode = null;
-	let modalText = '';
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isModalVisible = $state(false);
+	let isProviderTableLoading = $state(false);
+	let isSubmitting = $state(false);
+	let modalMode = $state(null);
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
-	let isRemoveAuthAlertVisible = false;
-	let removeAuthValues = {
+	});
+	let isRemoveAuthAlertVisible = $state(false);
+	let removeAuthValues = $state({
 		id: null,
 		name: null
-	};
-	let isImportModalVisible = false;
-	let importTokensText = '';
-	let importFormError = '';
-	let isExportModalVisible = false;
-	let exportTokensText = '';
-	let exportTokenExpiry = '';
+	});
+	let isImportModalVisible = $state(false);
+	let importTokensText = $state('');
+	let importFormError = $state('');
+	let isExportModalVisible = $state(false);
+	let exportTokensText = $state('');
+	let exportTokenExpiry = $state('');
 
-	$: {
-		modalText = getModalText('OAuth', modalMode);
-	}
+	const modalText = $derived(getModalText('OAuth', modalMode));
 
 	// hooks
 	onMount(() => {
@@ -629,19 +628,19 @@
 <main>
 	<Headline docSlug="oauth-providers">OAuth</Headline>
 	<div class="flex flex-wrap gap-2 sm:gap-3 mt-6 mb-10 [&>button]:m-0">
-		<BigButton on:click={openCreateModal}>New OAuth</BigButton>
-		<BigButton variant="secondary" on:click={openImportModal}>Import Token</BigButton>
+		<BigButton onclick={openCreateModal}>New OAuth</BigButton>
+		<BigButton variant="secondary" onclick={openImportModal}>Import Token</BigButton>
 	</div>
 	<BulkActionBar
 		count={$selection.size}
 		noun="OAuth provider"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(detail) => selection.setPageSelection(selectablePageIds, detail)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			{ column: 'Status', size: 'medium' }
@@ -660,12 +659,12 @@
 					<TableCellCheckbox
 						checked={$selection.has(provider.id)}
 						disabled={isRowDisabled(provider)}
-						on:change={() => selection.toggle(provider.id)}
+						onchange={() => selection.toggle(provider.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openUpdateModal(provider.id);
 						}}
 						{...globalButtonDisabledAttributes(provider, contextCompanyID)}
@@ -693,29 +692,29 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openUpdateModal(provider.id)}
+							onclick={() => openUpdateModal(provider.id)}
 							{...globalButtonDisabledAttributes(provider, contextCompanyID)}
 						/>
 						{#if !provider.isImported}
 							<TableCopyButton
 								title="Copy"
-								on:click={() => openCopyModal(provider.id)}
+								onclick={() => openCopyModal(provider.id)}
 								{...globalButtonDisabledAttributes(provider, contextCompanyID)}
 							/>
 							{#if !provider.isAuthorized}
-								<TableDropDownButton name="Authorize" on:click={() => onClickAuthorize(provider.id)} />
+								<TableDropDownButton name="Authorize" onclick={() => onClickAuthorize(provider.id)} />
 							{:else}
-								<TableDropDownButton name="Authorize again" on:click={() => onClickAuthorize(provider.id)} />
+								<TableDropDownButton name="Authorize again" onclick={() => onClickAuthorize(provider.id)} />
 							{/if}
 						{/if}
 						{#if provider.isAuthorized}
-							<TableDropDownButton name="Read Token" on:click={() => onClickExport(provider.id)} />
+							<TableDropDownButton name="Read Token" onclick={() => onClickExport(provider.id)} />
 						{/if}
 						{#if !provider.isImported && provider.isAuthorized}
-							<TableDropDownButton name="Remove Authorization" on:click={() => openRemoveAuthAlert(provider)} />
+							<TableDropDownButton name="Remove Authorization" onclick={() => openRemoveAuthAlert(provider)} />
 						{/if}
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(provider)}
+							onclick={() => openDeleteAlert(provider)}
 							{...globalButtonDisabledAttributes(provider, contextCompanyID)}
 						/>
 					</TableDropDownEllipsis>
@@ -726,7 +725,7 @@
 
 	<Modal headerText={modalText} visible={isModalVisible} onClose={closeModal} {isSubmitting}>
 		<div class="max-w-full sm:max-w-[40rem]">
-			<FormGrid on:submit={onClickSubmit} bind:bindTo={form} {isSubmitting}>
+			<FormGrid onsubmit={onClickSubmit} bind:bindTo={form} {isSubmitting}>
 				<FormColumns>
 					<FormColumn>
 						<div class="flex flex-col w-full sm:w-[28rem]">
@@ -818,7 +817,7 @@
 		{isSubmitting}
 		noAutoFocus
 	>
-		<FormGrid on:submit={onClickImport} {isSubmitting}>
+		<FormGrid onsubmit={onClickImport} {isSubmitting}>
 			<FormColumns>
 				<FormColumn stretch>
 					<div class="w-full md:w-[48rem] max-w-full">
@@ -827,7 +826,7 @@
 								id="import-file-input"
 								type="file"
 								accept=".json"
-								on:change={onSetImportFile}
+								onchange={onSetImportFile}
 								class="peer sr-only"
 							/>
 							<label
@@ -847,7 +846,7 @@
 							<button
 								type="button"
 								class={secondaryButtonClass}
-								on:click={() => {
+								onclick={() => {
 									navigator.clipboard.writeText(tokenFormatExample);
 									addToast('Copied format example to clipboard', 'Success');
 								}}
@@ -884,7 +883,7 @@
 	</Modal>
 
 	<Modal headerText="Export token" visible={isExportModalVisible} onClose={closeExportModal}>
-		<FormGrid on:submit={closeExportModal}>
+		<FormGrid onsubmit={closeExportModal}>
 			<div class="w-full md:w-[48rem] max-w-full pt-4">
 				<p class="text-gray-600 dark:text-gray-400">
 					<span class="font-semibold text-slate-600 dark:text-gray-400">Expires at:</span>
@@ -894,7 +893,7 @@
 					<label for="export-token-textarea" class="block">
 						<FieldLabel>Token JSON</FieldLabel>
 					</label>
-					<button type="button" class="{secondaryButtonClass} mb-2" on:click={onClickCopyExport}>
+					<button type="button" class="{secondaryButtonClass} mb-2" onclick={onClickCopyExport}>
 						<svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 							<path
 								stroke-linecap="round"
@@ -912,12 +911,12 @@
 					value={exportTokensText}
 					wrap="off"
 					class={tokenTextareaClass}
-				/>
+				></textarea>
 			</div>
 			<div
 				class="form-footer py-4 border-t-2 border-gray-200 dark:border-gray-700 w-full flex justify-end bg-white dark:bg-gray-800 transition-colors duration-200"
 			>
-				<FormButton type="button" on:click={closeExportModal}>Close</FormButton>
+				<FormButton type="button" onclick={closeExportModal}>Close</FormButton>
 			</div>
 		</FormGrid>
 	</Modal>

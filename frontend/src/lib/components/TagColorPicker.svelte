@@ -1,28 +1,32 @@
 <script>
-	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { TAG_COLORS, isHex } from '$lib/utils/tagColor.js';
 
 	// the color popover of a tag: no color, the named colors and a custom one.
 	// It sits under anchor, the chip it was opened from, and is fixed to the
-	// screen so a scrolling modal does not cut it off. It sends pick with the
-	// chosen color ('' for none) and close when it should go away.
-	export let anchor;
-	// the color the tag has now: a named color, a #rrggbb or ''
-	export let value = '';
-	// the tag name, for the labels
-	export let tag = '';
+	// screen so a scrolling modal does not cut it off. It calls onpick with the
+	// chosen color ('' for none) and onclose when it should go away.
+	let {
+		anchor,
+		// the color the tag has now: a named color, a #rrggbb or ''
+		value = '',
+		// the tag name, for the labels
+		tag = '',
+		onpick = undefined,
+		onclose = undefined
+	} = $props();
 
-	const dispatch = createEventDispatcher();
 	let panel;
-	let style = 'visibility: hidden;';
+	let style = $state('visibility: hidden;');
 
 	// the custom color as hue 0..359, saturation and brightness 0..100
-	let showCustom = isHex(value);
-	let hue = 260;
-	let sat = 70;
-	let val = 80;
-	let hex = '';
-	let svEl;
+	// svelte-ignore state_referenced_locally
+	let showCustom = $state(isHex(value));
+	let hue = $state(260);
+	let sat = $state(70);
+	let val = $state(80);
+	let hex = $state('');
+	let svEl = $state.raw();
 	let dragging = false;
 
 	const hsvToHex = (h, s, v) => {
@@ -118,8 +122,8 @@
 	};
 	onDestroy(() => clearTimeout(keyTimer));
 
-	const close = () => dispatch('close');
-	const pick = (color) => dispatch('pick', color);
+	const close = () => onclose?.();
+	const pick = (color) => onpick?.(color);
 
 	// a named color or no color is one click, so the popover closes with it
 	const pickNamed = (color) => {
@@ -211,10 +215,10 @@
 </script>
 
 <svelte:window
-	on:keydown|capture={onWindowKey}
-	on:mousedown|capture={onWindowDown}
-	on:scroll|capture={onWindowScroll}
-	on:resize={close}
+	onkeydowncapture={onWindowKey}
+	onmousedowncapture={onWindowDown}
+	onscrollcapture={onWindowScroll}
+	onresize={close}
 />
 
 <div
@@ -231,7 +235,7 @@
 			title="No color"
 			aria-label="No color"
 			aria-pressed={!value}
-			on:click={() => pickNamed('')}
+			onclick={() => pickNamed('')}
 		>
 			<!-- an empty ring with a line through it: no color -->
 			<span
@@ -249,7 +253,7 @@
 				title={c.key}
 				aria-label={c.key}
 				aria-pressed={value === c.key}
-				on:click={() => pickNamed(c.key)}
+				onclick={() => pickNamed(c.key)}
 			>
 				<span class="h-3.5 w-3.5 rounded-full {c.dot}"></span>
 			</button>
@@ -261,7 +265,7 @@
 			aria-label="Custom color"
 			aria-pressed={isHex(value)}
 			aria-expanded={showCustom}
-			on:click={toggleCustom}
+			onclick={toggleCustom}
 		>
 			<span
 				class="h-3.5 w-3.5 rounded-full"
@@ -276,11 +280,11 @@
 		<div class="mt-2 border-t border-gray-200 pt-2 dark:border-gray-700">
 			<div
 				bind:this={svEl}
-				on:pointerdown={svDown}
-				on:pointermove={svMove}
-				on:pointerup={svUp}
-				on:pointercancel={svUp}
-				on:keydown={svKey}
+				onpointerdown={svDown}
+				onpointermove={svMove}
+				onpointerup={svUp}
+				onpointercancel={svUp}
+				onkeydown={svKey}
 				role="slider"
 				tabindex="0"
 				aria-label="Saturation and brightness"
@@ -303,8 +307,8 @@
 				min="0"
 				max="359"
 				bind:value={hue}
-				on:input={onHue}
-				on:change={() => pickSoon(hex)}
+				oninput={onHue}
+				onchange={() => pickSoon(hex)}
 				aria-label="Hue"
 				class="hue mt-2 block h-3 w-full cursor-pointer rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue"
 				style="background: linear-gradient(to right, red, yellow, lime, cyan, blue, magenta, red);"
@@ -314,8 +318,8 @@
 				maxlength="7"
 				placeholder="#rrggbb"
 				value={hex}
-				on:input={onHexInput}
-				on:keydown={(e) => {
+				oninput={onHexInput}
+				onkeydown={(e) => {
 					// Enter here must not send the form the field sits in
 					if (e.key === 'Enter') e.preventDefault();
 				}}

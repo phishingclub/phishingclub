@@ -1,11 +1,15 @@
 <script>
 	/** @type {'primary'|'secondary'|'danger'|'danger-outline'} */
-	export let variant = 'primary';
-	export let icon = 'edit';
-	export let disabled = false;
-	export let type = 'button';
-	// optional hover text, opt in
-	export let title = '';
+	let {
+		variant = 'primary',
+		icon = 'edit',
+		disabled = false,
+		type = 'button',
+		// optional hover text, opt in
+		title = '',
+		onclick = undefined,
+		children = undefined
+	} = $props();
 
 	const variantClasses = {
 		primary:
@@ -16,14 +20,14 @@
 		'danger-outline':
 			'border-red-600 bg-white hover:bg-red-50 text-red-700 dark:bg-transparent dark:border-red-500 dark:text-red-400 dark:hover:bg-red-900/30'
 	};
-	$: colorClass = variantClasses[variant] || variantClasses.primary;
+	const colorClass = $derived(variantClasses[variant] || variantClasses.primary);
 </script>
 
 <button
 	{type}
 	{disabled}
 	title={title || undefined}
-	on:click
+	{onclick}
 	class="pc-focus inline-flex items-center justify-center min-h-[2.625rem] px-3.5 py-2 border rounded-md text-sm font-medium transition-colors duration-200 {colorClass} disabled:opacity-50 disabled:cursor-not-allowed"
 >
 	{#if icon === 'edit'}
@@ -224,5 +228,5 @@
 			/>
 		</svg>
 	{/if}
-	<slot />
+	{@render children?.()}
 </button>

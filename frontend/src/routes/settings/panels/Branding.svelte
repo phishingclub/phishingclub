@@ -21,14 +21,14 @@
 	import BrandingAdjust from '$lib/components/BrandingAdjust.svelte';
 	import { theme } from '$lib/theme.js';
 
-	let loaded = false;
+	let loaded = $state(false);
 	// per slot busy flag so controls disable during a request
-	let busy = { 'header-logo': false, 'login-logo': false, 'login-side-image': false };
+	let busy = $state({ 'header-logo': false, 'login-logo': false, 'login-side-image': false });
 	// hide state, driven one way from the store and updated by the toggle handler
 	// so it never fights a reactive assignment
-	let sideHidden = false;
+	let sideHidden = $state(false);
 	// local editable copy of the display settings so the preview updates live
-	let forms = { 'header-logo': null, 'login-logo': null, 'login-side-image': null };
+	let forms = $state({ 'header-logo': null, 'login-logo': null, 'login-side-image': null });
 
 	function syncForms() {
 		const b = get(branding);
@@ -52,20 +52,23 @@
 	});
 
 	// preview resolves the image shown in a card for a slot
-	$: headerPreview =
+	let headerPreview = $derived(
 		$branding.headerLogo === 'custom'
 			? brandingImageURL(BRANDING_SLOT.headerLogo, $branding.version)
-			: BRANDING_DEFAULTS.headerLogo;
-	$: loginPreview =
+			: BRANDING_DEFAULTS.headerLogo
+	);
+	let loginPreview = $derived(
 		$branding.loginLogo === 'custom'
 			? brandingImageURL(BRANDING_SLOT.loginLogo, $branding.version)
 			: $theme === 'dark'
 				? BRANDING_DEFAULTS.loginLogoDark
-				: BRANDING_DEFAULTS.loginLogoLight;
-	$: sidePreview =
+				: BRANDING_DEFAULTS.loginLogoLight
+	);
+	let sidePreview = $derived(
 		$branding.loginSideImage === 'custom'
 			? brandingImageURL(BRANDING_SLOT.loginSideImage, $branding.version)
-			: BRANDING_DEFAULTS.loginSideImage;
+			: BRANDING_DEFAULTS.loginSideImage
+	);
 
 	async function handleUpload(slot, event) {
 		const input = event.target;
@@ -138,27 +141,24 @@
 	}
 
 	// live preview while adjusting
-	function onAdjustInput(slot, event) {
-		forms[slot] = event.detail;
-		forms = forms;
+	function onAdjustInput(slot, payload) {
+		forms[slot] = payload;
 	}
 
 	// persist a committed adjustment
-	async function onAdjustChange(slot, event) {
-		await persistDisplay(slot, event.detail);
+	async function onAdjustChange(slot, payload) {
+		await persistDisplay(slot, payload);
 	}
 
 	// reset the adjustments for a slot back to its defaults
 	async function onAdjustReset(slot) {
 		const def = { ...BRANDING_DEFAULT_DISPLAY[slot] };
 		forms[slot] = def;
-		forms = forms;
 		await persistDisplay(slot, def);
 	}
 
 	async function persistDisplay(slot, display) {
 		forms[slot] = display;
-		forms = forms;
 		busy[slot] = true;
 		try {
 			const res = await api.branding.setDisplay(slot, display);
@@ -167,7 +167,6 @@
 			}
 			await loadBranding();
 			forms[slot] = { ...brandingDisplayFor(get(branding), slot) };
-			forms = forms;
 		} catch (e) {
 			addToast('Failed to save adjustment', 'Error');
 			console.error(e);
@@ -195,26 +194,26 @@
 				accept="image/png"
 				resets={false}
 				disabled={busy['header-logo']}
-				on:change={(e) => handleUpload(BRANDING_SLOT.headerLogo, e)}
+				onchange={(e) => handleUpload(BRANDING_SLOT.headerLogo, e)}
 			/>
 			<BrandingAdjust
 				display={forms['header-logo']}
 				disabled={busy['header-logo']}
-				on:input={(e) => onAdjustInput(BRANDING_SLOT.headerLogo, e)}
-				on:change={(e) => onAdjustChange(BRANDING_SLOT.headerLogo, e)}
-				on:reset={() => onAdjustReset(BRANDING_SLOT.headerLogo)}
+				oninput={(p) => onAdjustInput(BRANDING_SLOT.headerLogo, p)}
+				onchange={(p) => onAdjustChange(BRANDING_SLOT.headerLogo, p)}
+				onreset={() => onAdjustReset(BRANDING_SLOT.headerLogo)}
 			/>
-			<svelte:fragment slot="footer">
+			{#snippet footer()}
 				{#if $branding.headerLogo === 'custom'}
 					<Button
 						size={'large'}
 						disabled={busy['header-logo']}
-						on:click={() => handleReset(BRANDING_SLOT.headerLogo)}
+						onclick={() => handleReset(BRANDING_SLOT.headerLogo)}
 					>
 						Reset to default
 					</Button>
 				{/if}
-			</svelte:fragment>
+			{/snippet}
 		</SettingsCard>
 
 		<SettingsCard title="Login Logo" description="Shown on the login screen. Upload a PNG, ideally with a transparent background.">
@@ -233,26 +232,26 @@
 				accept="image/png"
 				resets={false}
 				disabled={busy['login-logo']}
-				on:change={(e) => handleUpload(BRANDING_SLOT.loginLogo, e)}
+				onchange={(e) => handleUpload(BRANDING_SLOT.loginLogo, e)}
 			/>
 			<BrandingAdjust
 				display={forms['login-logo']}
 				disabled={busy['login-logo']}
-				on:input={(e) => onAdjustInput(BRANDING_SLOT.loginLogo, e)}
-				on:change={(e) => onAdjustChange(BRANDING_SLOT.loginLogo, e)}
-				on:reset={() => onAdjustReset(BRANDING_SLOT.loginLogo)}
+				oninput={(p) => onAdjustInput(BRANDING_SLOT.loginLogo, p)}
+				onchange={(p) => onAdjustChange(BRANDING_SLOT.loginLogo, p)}
+				onreset={() => onAdjustReset(BRANDING_SLOT.loginLogo)}
 			/>
-			<svelte:fragment slot="footer">
+			{#snippet footer()}
 				{#if $branding.loginLogo === 'custom'}
 					<Button
 						size={'large'}
 						disabled={busy['login-logo']}
-						on:click={() => handleReset(BRANDING_SLOT.loginLogo)}
+						onclick={() => handleReset(BRANDING_SLOT.loginLogo)}
 					>
 						Reset to default
 					</Button>
 				{/if}
-			</svelte:fragment>
+			{/snippet}
 		</SettingsCard>
 
 		<SettingsCard title="Login Side Image" description="The image beside the login form. Upload a PNG, or hide it to center the login box.">
@@ -275,32 +274,32 @@
 				accept="image/png"
 				resets={false}
 				disabled={busy['login-side-image']}
-				on:change={(e) => handleUpload(BRANDING_SLOT.loginSideImage, e)}
+				onchange={(e) => handleUpload(BRANDING_SLOT.loginSideImage, e)}
 			/>
 			<BrandingAdjust
 				display={forms['login-side-image']}
 				disabled={busy['login-side-image']}
-				on:input={(e) => onAdjustInput(BRANDING_SLOT.loginSideImage, e)}
-				on:change={(e) => onAdjustChange(BRANDING_SLOT.loginSideImage, e)}
-				on:reset={() => onAdjustReset(BRANDING_SLOT.loginSideImage)}
+				oninput={(p) => onAdjustInput(BRANDING_SLOT.loginSideImage, p)}
+				onchange={(p) => onAdjustChange(BRANDING_SLOT.loginSideImage, p)}
+				onreset={() => onAdjustReset(BRANDING_SLOT.loginSideImage)}
 			/>
 			<CheckboxField
 				inline
 				value={sideHidden}
 				disabled={busy['login-side-image']}
-				on:change={handleToggleSideHidden}>Hide image</CheckboxField
+				onchange={handleToggleSideHidden}>Hide image</CheckboxField
 			>
-			<svelte:fragment slot="footer">
+			{#snippet footer()}
 				{#if $branding.loginSideImage === 'custom'}
 					<Button
 						size={'large'}
 						disabled={busy['login-side-image']}
-						on:click={() => handleReset(BRANDING_SLOT.loginSideImage)}
+						onclick={() => handleReset(BRANDING_SLOT.loginSideImage)}
 					>
 						Reset to default
 					</Button>
 				{/if}
-			</svelte:fragment>
+			{/snippet}
 		</SettingsCard>
 	</div>
 {/if}

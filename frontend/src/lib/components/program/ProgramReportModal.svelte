@@ -7,12 +7,14 @@
 	import { toZoneLocal } from '$lib/utils/programText.js';
 	import { browserTimeZone } from '$lib/utils/dailySlots.js';
 
-	export let programID;
-	export let programName = '';
-	export let enabled = false;
-	// an anonymous report covers whole calendar months in the program zone
-	export let anonymous = false;
-	export let timeZone = '';
+	let {
+		programID,
+		programName = '',
+		enabled = false,
+		// an anonymous report covers whole calendar months in the program zone
+		anonymous = false,
+		timeZone = ''
+	} = $props();
 
 	const DAY_MS = 86400000;
 	const reportPeriods = [
@@ -30,11 +32,11 @@
 		{ value: 'all', label: 'All time' }
 	];
 
-	let isReportAlertVisible = false;
-	let isReportDisabledVisible = false;
-	let reportPeriod = '30';
+	let isReportAlertVisible = $state(false);
+	let isReportDisabledVisible = $state(false);
+	let reportPeriod = $state('30');
 
-	$: periods = anonymous ? monthPeriods : reportPeriods;
+	let periods = $derived(anonymous ? monthPeriods : reportPeriods);
 
 	export const open = () => {
 		if (!enabled) {

@@ -1,42 +1,53 @@
-<script context="module">
+<script module>
 	let fieldCounter = 0;
 </script>
 
 <script>
-	import { afterUpdate, onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import FieldLabel from './form/FieldLabel.svelte';
 
-	// bind a element to this component input field
-	// use like <TextField bind:bindTo={varYouWantToBindTheInputFieldTo} />
-	export let bindTo = null;
-	// placeholder
-	export let placeholder = '';
-	export let defaultValue = ''; // default checkbox value
-	export let value = defaultValue; // for binding value
-	export let resets = true; // reset value on parent form reset
-	export let toolTipText = '';
-	export let optional = false;
-	export let readonly = false;
-	export let required = false;
-	export let disabled = false;
-	export let min = null;
-	export let max = null;
-	export let minLength = null;
-	export let maxLength = null;
-	export let width = 'medium';
-	export let pattern = null;
-	export let id = null;
+	let {
+		// bind a element to this component input field
+		// use like <TextField bind:bindTo={varYouWantToBindTheInputFieldTo} />
+		bindTo = $bindable(),
+		// placeholder
+		placeholder = '',
+		defaultValue = '', // default checkbox value
+		value = $bindable(), // for binding value
+		resets = true, // reset value on parent form reset
+		toolTipText = '',
+		optional = false,
+		readonly = false,
+		required = false,
+		disabled = false,
+		min = null,
+		max = null,
+		minLength = null,
+		maxLength = null,
+		width = 'medium',
+		pattern = null,
+		id = null,
+		onBlur = () => {},
+		error = false,
+		// id of the help or error text that describes the field
+		ariaDescribedBy = null,
+		// type can only be set initially
+		type = 'text',
+		onclick = undefined,
+		onkeyup = undefined,
+		onkeydown = undefined,
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
+	// the field reads defaultValue once, when it is created
+	// svelte-ignore state_referenced_locally
+	if (value === undefined) value = defaultValue;
+
 	// the label points at the field, else a click on the label text goes to
 	// the first button inside it, the ToolTip
 	const fallbackId = `text-field-${++fieldCounter}`;
-	$: inputId = id ?? fallbackId;
-	export let onBlur = () => {};
-	export let error = false;
-	// id of the help or error text that describes the field
-	export let ariaDescribedBy = null;
-	// type can only be set initially
-	export let type = 'text';
-	let inputType = 'text';
+	let inputId = $derived(id ?? fallbackId);
+	let inputType = $state('text');
 
 	// bind to parent form element, if there is one
 	let parentForm = null;
@@ -48,7 +59,7 @@
 		inputType = type;
 	});
 
-	afterUpdate(() => {
+	$effect(() => {
 		if (!parentForm && resets) {
 			parentForm = bindTo.closest('form');
 			if (!parentForm) {
@@ -74,7 +85,7 @@
 	class:w-full={width !== 'small'}
 	class:sm:w-auto={width === 'medium' || width === 'large'}
 >
-	<FieldLabel {toolTipText} {optional}><slot /></FieldLabel>
+	<FieldLabel {toolTipText} {optional}>{@render children?.()}</FieldLabel>
 	<input
 		{...{ type: inputType }}
 		id={inputId}
@@ -84,10 +95,10 @@
 		bind:value
 		autocomplete="off"
 		title={value}
-		on:click
-		on:blur={onBlur}
-		on:keyup
-		on:keydown
+		{onclick}
+		onblur={onBlur}
+		{onkeyup}
+		{onkeydown}
 		{min}
 		{max}
 		minlength={minLength}

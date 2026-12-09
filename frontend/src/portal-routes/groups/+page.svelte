@@ -14,9 +14,9 @@
 	import { addToast } from '$lib/store/toast';
 
 	const params = newTableURLParams({ sortBy: 'name', sortOrder: 'asc' });
-	let rows = [];
-	let hasNextPage = false;
-	let isLoading = false;
+	let rows = $state.raw([]);
+	let hasNextPage = $state(false);
+	let isLoading = $state(false);
 	let seq = 0;
 
 	const refresh = async () => {

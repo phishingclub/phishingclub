@@ -7,16 +7,17 @@
 
 	const appState = AppStateService.instance;
 
-	export let isProfileMenuVisible = false;
-	export let isMobileMenuVisible = false;
+	let { isProfileMenuVisible = $bindable(), isMobileMenuVisible = $bindable() } = $props();
+	if (isProfileMenuVisible === undefined) isProfileMenuVisible = false;
+	if (isMobileMenuVisible === undefined) isMobileMenuVisible = false;
 
-	let isUpdateAvailable = false;
-	let isInstalled = false;
+	let isUpdateAvailable = $state(false);
+	let isInstalled = $state(false);
 	let context = {
 		current: '',
 		companyName: ''
 	};
-	let username = '';
+	let username = $state('');
 
 	onMount(() => {
 		const unsub = appState.subscribe((s) => {
@@ -102,8 +103,8 @@
 		return { path, points };
 	}
 
-	$: pattern = profilePattern(username);
-	$: initials = getInitials(username || 'U');
+	let pattern = $derived(profilePattern(username));
+	let initials = $derived(getInitials(username || 'U'));
 </script>
 
 <div class="sticky top-0 z-20">
@@ -145,7 +146,7 @@
 						aria-label="Account menu"
 						aria-haspopup="menu"
 						aria-expanded={isProfileMenuVisible}
-						on:click={() => (isProfileMenuVisible = !isProfileMenuVisible)}
+						onclick={() => (isProfileMenuVisible = !isProfileMenuVisible)}
 					>
 						<!-- main circle with initials -->
 						<div
@@ -186,7 +187,7 @@
 					aria-label="Open menu"
 					aria-haspopup="dialog"
 					aria-expanded={isMobileMenuVisible}
-					on:click={() => (isMobileMenuVisible = !isMobileMenuVisible)}
+					onclick={() => (isMobileMenuVisible = !isMobileMenuVisible)}
 				>
 					<img class="w-6 h-6" src="/mob-menu-button.svg" alt="" />
 				</button>

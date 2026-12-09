@@ -49,10 +49,10 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let form = null;
-	let headerForm = null;
-	let testForm = null;
-	let formValues = {
+	let form = $state(null);
+	let headerForm = $state(null);
+	let testForm = $state(null);
+	let formValues = $state({
 		id: null,
 		name: null,
 		host: null,
@@ -62,30 +62,32 @@
 		ignoreCertErrors: null,
 		helo: null,
 		publicSendingIPs: ''
-	};
+	});
 	// the Advanced section starts closed unless the configuration uses it
-	let showAdvancedOptions = false;
-	let headerFormValues = {
+	let showAdvancedOptions = $state(false);
+	let headerFormValues = $state({
 		id: null,
 		key: null,
 		value: null
-	};
-	let testFormValues = {
+	});
+	let testFormValues = $state({
 		mailFrom: null,
 		email: null
-	};
-	let configurations = [];
-	let configurationsHasNextPage = false;
+	});
+	let configurations = $state.raw([]);
+	let configurationsHasNextPage = $state(false);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (c) => globalButtonDisabledAttributes(c, contextCompanyID).disabled;
-	$: selectablePageIds = configurations
-		.filter((c) => !globalButtonDisabledAttributes(c, contextCompanyID).disabled)
-		.map((c) => c.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = configurations.length > 0;
+	let selectablePageIds = $derived(
+		configurations
+			.filter((c) => !globalButtonDisabledAttributes(c, contextCompanyID).disabled)
+			.map((c) => c.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(configurations.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({
 			ids: [...$selection],
@@ -95,30 +97,27 @@
 		await refreshConfigurations();
 		return { success: true };
 	};
-	let headers = [];
-	let formError = '';
-	let headerError = '';
-	let testError = '';
-	let contextCompanyID = null;
+	let headers = $state.raw([]);
+	let formError = $state('');
+	let headerError = $state('');
+	let testError = $state('');
+	let contextCompanyID = $state(null);
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isHeaderModalVisible = false;
-	let isTestModalVisible = false;
-	let isConfigTableLoading = false;
-	let isSubmitting = false;
-	let modalMode = null;
-	let modalText = '';
-	let isDeleteAlertVisible = false;
+	let isModalVisible = $state(false);
+	let isHeaderModalVisible = $state(false);
+	let isTestModalVisible = $state(false);
+	let isConfigTableLoading = $state(false);
+	let isSubmitting = $state(false);
+	let modalMode = $state(null);
+		let isDeleteAlertVisible = $state(false);
 	// phones show each header as one key and value cell so the value stays visible
-	let isPhone = false;
-	let deleteValues = {
+	let isPhone = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
-	$: {
-		modalText = getModalText('configuration', modalMode);
-	}
+	let modalText = $derived(getModalText('configuration', modalMode));
 
 	// hooks
 	onMount(() => {
@@ -471,23 +470,23 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="SMTP configurations" />
 <main>
 	<Headline docSlug="smtp-configurations">SMTP Configurations</Headline>
-	<BigButton on:click={openCreateModal}>New configuration</BigButton>
+	<BigButton onclick={openCreateModal}>New configuration</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="configuration"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(state) => selection.setPageSelection(selectablePageIds, state)}
 		columns={[
 			{ column: 'Name' },
 			{ column: 'Host' },
@@ -508,12 +507,12 @@
 					<TableCellCheckbox
 						checked={$selection.has(conf.id)}
 						disabled={isRowDisabled(conf)}
-						on:change={() => selection.toggle(conf.id)}
+						onchange={() => selection.toggle(conf.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openUpdateModal(conf.id);
 						}}
 						{...globalButtonDisabledAttributes(conf, contextCompanyID)}
@@ -533,22 +532,22 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openUpdateModal(conf.id)}
+							onclick={() => openUpdateModal(conf.id)}
 							{...globalButtonDisabledAttributes(conf, contextCompanyID)}
 						/>
 						<TableCopyButton
 							title={'Copy'}
-							on:click={() => openCopyModal(conf.id)}
+							onclick={() => openCopyModal(conf.id)}
 							{...globalButtonDisabledAttributes(conf, contextCompanyID)}
 						/>
 						<TableUpdateButton
 							name={'Update headers'}
-							on:click={() => openHeaderModal(conf.id)}
+							onclick={() => openHeaderModal(conf.id)}
 							{...globalButtonDisabledAttributes(conf, contextCompanyID)}
 						/>
-						<TableViewButton name="Send test" on:click={() => onClickShowTestModal(conf.id)} />
+						<TableViewButton name="Send test" onclick={() => onClickShowTestModal(conf.id)} />
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(conf)}
+							onclick={() => openDeleteAlert(conf)}
 							{...globalButtonDisabledAttributes(conf, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -559,7 +558,7 @@
 
 	<Modal headerText={modalText} visible={isModalVisible} onClose={closeModal} {isSubmitting}>
 		<div class="max-w-full sm:max-w-[40rem]">
-			<FormGrid on:submit={onClickSubmit} bind:bindTo={form} {isSubmitting}>
+			<FormGrid onsubmit={onClickSubmit} bind:bindTo={form} {isSubmitting}>
 				<FormColumns>
 					<FormColumn>
 						<div class="flex flex-col w-full sm:w-[26rem]">
@@ -654,7 +653,7 @@
 										type="button"
 										class="pc-focus inline-flex items-center gap-1 rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 										aria-expanded={false}
-										on:click={() => (showAdvancedOptions = true)}
+										onclick={() => (showAdvancedOptions = true)}
 									>
 										Show advanced options
 										<svg
@@ -706,7 +705,7 @@
 		onClose={closeTestModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onClickSubmitTestModal} bind:bindTo={testForm} {isSubmitting}>
+		<FormGrid onsubmit={onClickSubmitTestModal} bind:bindTo={testForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextField bind:value={testFormValues.mailFrom} placeholder="sender@example.com"
@@ -753,7 +752,7 @@
 		{isSubmitting}
 		width="xl"
 	>
-		<FormGrid on:submit={onClickCreateHeader} bind:bindTo={headerForm} {isSubmitting}>
+		<FormGrid onsubmit={onClickCreateHeader} bind:bindTo={headerForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextField
@@ -797,7 +796,7 @@
 								<TableCellAction>
 									<TableDropDownEllipsis>
 										<TableDeleteButton
-											on:click={() => onClickDeleteHeader(headerFormValues.id, header.id)}
+											onclick={() => onClickDeleteHeader(headerFormValues.id, header.id)}
 										/>
 									</TableDropDownEllipsis>
 								</TableCellAction>

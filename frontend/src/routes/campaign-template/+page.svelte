@@ -1,6 +1,6 @@
 <script>
 	import { api } from '$lib/api/apiProxy.js';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { newTableURLParams } from '$lib/service/tableURLParams.js';
 	import { globalButtonDisabledAttributes } from '$lib/utils/form.js';
 	import { safeExternalHref } from '$lib/utils/url.js';
@@ -76,8 +76,8 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let form = null;
-	let formValues = {
+	let form = $state(null);
+	let formValues = $state({
 		id: null,
 		templateType: 'Email',
 		name: null,
@@ -102,7 +102,7 @@
 		multiLanguage: false,
 		beforeLandingKind: 'none',
 		afterLandingKind: 'none'
-	};
+	});
 
 	// codes are matched exactly, so the choice is about which glyphs appear and
 	// how many characters are needed, not about how forgiving matching is
@@ -159,31 +159,33 @@
 		return `https://domain${path}?${values.urlIdentifier || 'id'}=6ba7b810-9dad-11d1-80b4-00c04fd430c8`;
 	};
 
-	let contextCompanyID = null;
-	let domainMap = new BiMap({});
+	let contextCompanyID = $state(null);
+	let domainMap = $state.raw(new BiMap({}));
 	let domainObjectMap = new Map(); // stores full domain objects
-	let beforeLandingPageMap = new BiMap({});
-	let landingPageMap = new BiMap({});
-	let afterLandingPageMap = new BiMap({});
-	let beforeLandingProxyMap = new BiMap({});
-	let landingProxyMap = new BiMap({});
-	let afterLandingProxyMap = new BiMap({});
-	let emailMap = new BiMap({});
-	let smtpConfigurationMap = new BiMap({});
-	let apiSenderMap = new BiMap({});
-	let identifierMap = new BiMap({});
-	let templates = [];
-	let templatesHasNextPage = true;
+	let beforeLandingPageMap = $state.raw(new BiMap({}));
+	let landingPageMap = $state.raw(new BiMap({}));
+	let afterLandingPageMap = $state.raw(new BiMap({}));
+	let beforeLandingProxyMap = $state.raw(new BiMap({}));
+	let landingProxyMap = $state.raw(new BiMap({}));
+	let afterLandingProxyMap = $state.raw(new BiMap({}));
+	let emailMap = $state.raw(new BiMap({}));
+	let smtpConfigurationMap = $state.raw(new BiMap({}));
+	let apiSenderMap = $state.raw(new BiMap({}));
+	let identifierMap = $state.raw(new BiMap({}));
+	let templates = $state.raw([]);
+	let templatesHasNextPage = $state(true);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (t) => globalButtonDisabledAttributes(t, contextCompanyID).disabled;
-	$: selectablePageIds = templates
-		.filter((t) => !globalButtonDisabledAttributes(t, contextCompanyID).disabled)
-		.map((t) => t.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = templates.length > 0;
+	let selectablePageIds = $derived(
+		templates
+			.filter((t) => !globalButtonDisabledAttributes(t, contextCompanyID).disabled)
+			.map((t) => t.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(templates.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({
 			ids: [...$selection],
@@ -193,12 +195,16 @@
 		await refreshCampaignTemplates();
 		return { success: true };
 	};
-	let modalError = '';
+	let modalError = $state('');
 	// a server refusal of the training flag, shown under its checkbox
-	let trainingError = '';
-	$: formValues.isTraining, (trainingError = '');
+	let trainingError = $state('');
+	// any change of the form clears it
+	$effect.pre(() => {
+		$state.snapshot(formValues);
+		trainingError = '';
+	});
 	// a server refusal of the languages, shown at the end of the Languages section
-	let languagesError = '';
+	let languagesError = $state('');
 
 	// Multiple languages: every language is a row of formValues.languages, the
 	// first row is the main language. On save the main row is the template's
@@ -206,18 +212,18 @@
 	// Without it the editor has no language fields and the template keeps the
 	// language it was loaded with.
 	// the rows taken away by unchecking, given back when it is checked again
-	let removedLanguageRows = [];
+	let removedLanguageRows = $state.raw([]);
 	// the rows taken away with the remove button, given back when the server
 	// refuses to remove them
-	let droppedLanguageRows = [];
+	let droppedLanguageRows = $state.raw([]);
 	// true when the template was loaded with language rows
 	let loadedWithLanguages = false;
-	let isRemoveLanguagesAlertVisible = false;
+	let isRemoveLanguagesAlertVisible = $state(false);
 
 	// language picks: the fixed list as code and name
 	const languageOptions = LANGUAGES.map((l) => ({ value: l.code, label: l.name }));
 	// codes a row can take: not the code of another row
-	$: rowLanguageOptions = (i) =>
+	const rowLanguageOptions = (i) =>
 		languageOptions.filter(
 			(o) => !formValues.languages.some((row, j) => j !== i && row.language === o.value)
 		);
@@ -226,10 +232,11 @@
 	const stepNone = { value: 'none', label: 'None' };
 	const stepPage = { value: 'page', label: 'Page' };
 	const stepProxy = { value: 'proxy', label: 'Proxy' };
-	$: landingKindOptions =
+	let landingKindOptions = $derived(
 		isShown('blackbox', $displayMode) || formValues.landingPageType === 'proxy'
 			? [stepPage, stepProxy]
-			: [stepPage];
+			: [stepPage]
+	);
 	// typed text that is not an option keeps the last pick, so a step is
 	// never dropped by a half typed word
 	/** @param {'beforeLandingKind'|'afterLandingKind'} field @param {string} kind */
@@ -248,7 +255,7 @@
 	};
 	// the page flow stages a language row has, rows fill the pages and share
 	// the proxy
-	$: languageStages = [
+	let languageStages = $derived([
 		...(formValues.beforeLandingKind === 'page'
 			? [{ key: 'beforeLandingPage', label: 'Before Landing', map: beforeLandingPageMap }]
 			: []),
@@ -258,7 +265,7 @@
 		...(formValues.afterLandingKind === 'page'
 			? [{ key: 'afterLandingPage', label: 'After Landing', map: afterLandingPageMap }]
 			: [])
-	];
+	]);
 	// rows are keyed, so making a row the main one moves its fields with it
 	let lastRowKey = 0;
 	const nextRowKey = () => ++lastRowKey;
@@ -332,14 +339,16 @@
 		!row.landingPage &&
 		!row.afterLandingPage;
 	// the other languages that unchecking takes away
-	$: removedLanguageNames = formValues.languages
-		.slice(1)
-		.filter((row) => row.language)
-		.map((row) => languageName(row.language));
+	let removedLanguageNames = $derived(
+		formValues.languages
+			.slice(1)
+			.filter((row) => row.language)
+			.map((row) => languageName(row.language))
+	);
 	// the main language that unchecking keeps
-	$: keptLanguageName = formValues.languages[0]?.language
-		? languageName(formValues.languages[0].language)
-		: '';
+	let keptLanguageName = $derived(
+		formValues.languages[0]?.language ? languageName(formValues.languages[0].language) : ''
+	);
 	/** @param {string[]} names */
 	const joinNames = (names) =>
 		names.length > 1
@@ -507,13 +516,13 @@
 	const tableURLParams = newTableURLParams();
 
 	// the tag filter keeps the rows that carry the tag
-	let tagFilter = readTagFilter();
+	let tagFilter = $state(readTagFilter());
 	// the tags come with the installed resources, loaded here so the filter
 	// shows on an empty list too
 	loadInstalledResources();
 	// the tags admins gave the rows, by row id, and the ones in use on the list
-	let ownTags = {};
-	let ownTagNames = [];
+	let ownTags = $state.raw({});
+	let ownTagNames = $state.raw([]);
 	let ownTagSeq = 0;
 	const refreshOwnTags = async (rows) => {
 		const seq = ++ownTagSeq;
@@ -523,17 +532,18 @@
 		ownTags = res.tags;
 		ownTagNames = res.names;
 	};
-	$: refreshOwnTags(templates);
-	$: tagOptions = mergeTagOptions(
-		tagOptionsFor($installedResources, 'campaigntemplate'),
-		ownTagNames,
-		tagFilter
+	$effect.pre(() => {
+		const rows = templates;
+		untrack(() => refreshOwnTags(rows));
+	});
+	let tagOptions = $derived(
+		mergeTagOptions(tagOptionsFor($installedResources, 'campaigntemplate'), ownTagNames, tagFilter)
 	);
 	// the tags in the form of the entity being created or edited
-	let formTags = [];
+	let formTags = $state([]);
 	// false while the tags of the edited entity are not read, they are then
 	// neither edited nor saved
-	let formTagsReady = true;
+	let formTagsReady = $state(true);
 	const formTagLoader = newFormTagLoader('campaigntemplate');
 	const resetFormTags = () => {
 		formTagLoader.reset();
@@ -557,29 +567,29 @@
 			refreshCampaignTemplates();
 		}
 	};
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = false;
-	let modalMode = null;
-	let modalText = '';
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
+	let modalMode = $state(null);
 	let allowListingModal;
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
-	let showAdvancedOptions = false;
+	});
+	let showAdvancedOptions = $state(false);
 
-	$: {
-		modalText = getModalText('template', modalMode);
-	}
+	let modalText = $derived(getModalText('template', modalMode));
 
 	// clear smtp or api sender when switching template type
-	$: if (formValues.templateType === 'Email') {
-		formValues.apiSender = null;
-	} else if (formValues.templateType === 'External API') {
-		formValues.smtpConfiguration = null;
-	}
+	$effect.pre(() => {
+		$state.snapshot(formValues);
+		if (formValues.templateType === 'Email') {
+			formValues.apiSender = null;
+		} else if (formValues.templateType === 'External API') {
+			formValues.smtpConfiguration = null;
+		}
+	});
 
 	// hooks
 	onMount(() => {
@@ -1062,18 +1072,18 @@
 
 <main>
 	<Headline docSlug="templates">Templates</Headline>
-	<BigButton on:click={openCreateModal}>New template</BigButton>
+	<BigButton onclick={openCreateModal}>New template</BigButton>
 
 	<BulkActionBar
 		count={$selection.size}
 		noun="template"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(state) => selection.setPageSelection(selectablePageIds, state)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			{ column: 'Domain', size: 'medium' },
@@ -1107,28 +1117,28 @@
 		pagination={tableURLParams}
 		isGhost={isTableLoading}
 	>
-		<svelte:fragment slot="toolbar">
+		{#snippet toolbar()}
 			{#if tagOptions.length}
 				<TableFilterSelect
 					label="Tag"
 					options={tagOptions}
 					bind:value={tagFilter}
-					on:change={onTagFilterChange}
+					onchange={onTagFilterChange}
 				/>
 			{/if}
-		</svelte:fragment>
+		{/snippet}
 		{#each templates as template}
 			<TableRow>
 				{#if showMultiSelect}
 					<TableCellCheckbox
 						checked={$selection.has(template.id)}
 						disabled={isRowDisabled(template)}
-						on:change={() => selection.toggle(template.id)}
+						onchange={() => selection.toggle(template.id)}
 					/>
 				{/if}
 				<TableCell>
 					<button
-						on:click={() => openUpdateModal(template.id)}
+						onclick={() => openUpdateModal(template.id)}
 						{...globalButtonDisabledAttributes(template, contextCompanyID)}
 						title={template.name}
 						class="block w-full py-1 text-left"
@@ -1314,16 +1324,16 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openUpdateModal(template.id)}
+							onclick={() => openUpdateModal(template.id)}
 							{...globalButtonDisabledAttributes(template, contextCompanyID)}
 						/>
-						<TableCopyButton title={'Copy'} on:click={() => openCopyModal(template.id)} />
+						<TableCopyButton title={'Copy'} onclick={() => openCopyModal(template.id)} />
 						<TableDropDownButton
 							name="Allow listing"
-							on:click={() => allowListingModal.open(template.id, template.name)}
+							onclick={() => allowListingModal.open(template.id, template.name)}
 						/>
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(template)}
+							onclick={() => openDeleteAlert(template)}
 							{...globalButtonDisabledAttributes(template, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -1346,7 +1356,7 @@
 				variant="notice"
 			/>
 		{/if}
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 			<div class="w-full lg:w-[56rem] max-w-full py-6 space-y-8">
 				<!-- Basic Information Section -->
 				<div class="w-full">
@@ -1582,7 +1592,7 @@
 						id="templateMultiLanguage"
 						inline
 						bind:value={formValues.multiLanguage}
-						on:change={onMultiLanguageChange}
+						onchange={onMultiLanguageChange}
 						toolTipText="Send the email and pages in more than one language. Each campaign decides who gets which language, using a recipient field such as Language or Country."
 					>
 						Multiple languages
@@ -1626,7 +1636,7 @@
 													class="pc-focus rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 													title="Recipients scheduled from now on get the main language when a campaign does not use Language by. Recipients already scheduled keep theirs."
 													aria-label={`Make ${row.language ? languageName(row.language) : `language ${i + 1}`} the main language`}
-													on:click={() => makeMainLanguage(i)}>Make main</button
+													onclick={() => makeMainLanguage(i)}>Make main</button
 												>
 											{/if}
 										</div>
@@ -1640,7 +1650,7 @@
 													: 'Remove this language'}
 											aria-label={`Remove ${row.language ? languageName(row.language) : `language ${i + 1}`}`}
 											disabled={i === 0 || formValues.languages.length <= 2}
-											on:click={() => removeLanguage(i)}
+											onclick={() => removeLanguage(i)}
 										>
 											<img class="w-4 flex-shrink-0" src="/delete2.svg" alt="" />
 										</button>
@@ -1686,7 +1696,7 @@
 								type="button"
 								class={addButtonClass}
 								disabled={formValues.languages.length >= LANGUAGES.length}
-								on:click={addLanguage}
+								onclick={addLanguage}
 							>
 								+ Add Language
 							</button>
@@ -1708,7 +1718,7 @@
 							type="button"
 							class="pc-focus inline-flex items-center gap-1 rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 							aria-expanded={false}
-							on:click={() => (showAdvancedOptions = true)}
+							onclick={() => (showAdvancedOptions = true)}
 						>
 							Show advanced options
 							<svg

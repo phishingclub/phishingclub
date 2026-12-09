@@ -2,24 +2,27 @@
 	// a small label for what kind of thing something is (Test, Training,
 	// Dynamic, SCIM, Allow), in the label voice of the sidebar headings and
 	// buttons. A state uses StatusBadge instead: a dot and plain text.
-	export let title = '';
-	// lighter colors for the dark blue menus
-	export let onDark = false;
-	// color classes in place of the default gray, for tags whose color is data,
-	// such as the colors a Bait Box registry gives its tags
-	export let colors = '';
-	// an inline style, for a tag with a custom color
-	export let style = '';
-	// truncate lets the tag shrink and end in an ellipsis where space is short
-	export let truncate = false;
-	let cssClass = '';
-	export { cssClass as class };
+	let {
+		title = '',
+		// lighter colors for the dark blue menus
+		onDark = false,
+		// color classes in place of the default gray, for tags whose color is data,
+		// such as the colors a Bait Box registry gives its tags
+		colors = '',
+		// an inline style, for a tag with a custom color
+		style = '',
+		// truncate lets the tag shrink and end in an ellipsis where space is short
+		truncate = false,
+		class: cssClass = '',
+		children
+	} = $props();
 
-	$: palette =
+	let palette = $derived(
 		colors ||
-		(onDark
-			? 'bg-white/10 text-blue-100 dark:text-highlight-blue'
-			: 'bg-grayblue-light text-slate-700 dark:bg-gray-700 dark:text-gray-200');
+			(onDark
+				? 'bg-white/10 text-blue-100 dark:text-highlight-blue'
+				: 'bg-grayblue-light text-slate-700 dark:bg-gray-700 dark:text-gray-200')
+	);
 </script>
 
 <span
@@ -30,8 +33,8 @@
 	title={title || undefined}
 >
 	{#if truncate}
-		<span class="truncate"><slot /></span>
+		<span class="truncate">{@render children?.()}</span>
 	{:else}
-		<slot />
+		{@render children?.()}
 	{/if}
 </span>

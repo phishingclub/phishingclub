@@ -2,10 +2,13 @@
 	import { guideURL } from '$lib/consts/docs';
 
 	// When set, a help icon linking to the matching guide page is shown.
-	export let docSlug = '';
-	export let docAnchor = '';
-	// keeps data such as emails and domains in their real case
-	export let preserveCase = false;
+	let {
+		docSlug = '',
+		docAnchor = '',
+		// keeps data such as emails and domains in their real case
+		preserveCase = false,
+		children
+	} = $props();
 </script>
 
 <!-- the heading is inline so the help icon follows the last word when the title wraps.
@@ -16,7 +19,7 @@
 			class="inline text-2xl sm:text-3xl text-gray-600 dark:text-gray-300 font-bold transition-colors duration-200"
 			class:uppercase={!preserveCase}
 		>
-			<slot />
+			{@render children?.()}
 		</h1>
 		{#if docSlug}
 			<a

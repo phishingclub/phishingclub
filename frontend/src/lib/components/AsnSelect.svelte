@@ -4,28 +4,51 @@
 	import FieldLabel from './form/FieldLabel.svelte';
 
 	// value is an array of ASN number strings, for example ["15169", "13335"]
-	export let value = [];
-	export let toolTipText = '';
-	export let installed = true;
-	export let disabled = false;
-	export let placeholder = 'Search by number or name...';
-	// 'full' fills the parent instead of the fixed width from sm
-	export let width = 'medium';
+	let {
+		value = $bindable(),
+		toolTipText = '',
+		installed = true,
+		disabled = false,
+		placeholder = 'Search by number or name...',
+		// 'full' fills the parent instead of the fixed width from sm
+		width = 'medium'
+	} = $props();
+	if (value === undefined) value = [];
 
 	const inputId = `asn-select-${Math.random().toString(36).slice(2, 8)}`;
 
-	let inputValue = '';
-	let inputElement;
-	let dropdownElement;
-	let showDropdown = false;
-	let results = [];
+	let inputValue = $state('');
+	let inputElement = $state();
+	let dropdownElement = $state();
+	let showDropdown = $state(false);
+	let results = $state.raw([]);
 	let searchTimer = null;
-	let dropdownPosition = { top: 0, left: 0, width: 0 };
+	let dropdownPosition = $state.raw({ top: 0, left: 0, width: 0 });
 
 	// details keyed by asn number string, filled from search and resolve
-	let details = {};
+	let details = $state({});
 	// asn numbers that are configured but absent from the installed data
-	let orphans = new Set();
+	let orphans = $state.raw(new Set());
+
+	// a native click listener that prevents the default and stops the event
+	// before it reaches the document level outside click handler
+	const nativeClick = (node, handler) => {
+		let current = handler;
+		const listener = (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			current(e);
+		};
+		node.addEventListener('click', listener);
+		return {
+			update(next) {
+				current = next;
+			},
+			destroy() {
+				node.removeEventListener('click', listener);
+			}
+		};
+	};
 
 	const parseNum = (s) => {
 		let v = String(s).toLowerCase().trim();
@@ -57,7 +80,6 @@
 					details[String(r.asn)] = r;
 					found.add(String(r.asn));
 				}
-				details = details;
 				const next = new Set();
 				for (const raw of value) {
 					const n = parseNum(raw);
@@ -115,7 +137,6 @@
 	const selectResult = (r) => {
 		const n = String(r.asn);
 		details[n] = r;
-		details = details;
 		const current = (value || []).map(parseNum);
 		if (!current.includes(n)) {
 			value = [...(value || []), n];
@@ -151,7 +172,6 @@
 				current.add(n);
 			}
 		}
-		details = details;
 		value = next;
 		inputValue = '';
 		results = [];
@@ -162,8 +182,9 @@
 	const remove = (raw) => {
 		const n = parseNum(raw);
 		value = (value || []).filter((v) => parseNum(v) !== n);
-		orphans.delete(n);
-		orphans = orphans;
+		const next = new Set(orphans);
+		next.delete(n);
+		orphans = next;
 	};
 
 	const clearAll = () => {
@@ -224,7 +245,7 @@
 		window.removeEventListener('resize', updateDropdownPosition);
 	});
 
-	$: displayValue = value.length > 0 ? `${value.length} selected` : '';
+	const displayValue = $derived(value.length > 0 ? `${value.length} selected` : '');
 </script>
 
 <div class="flex justify-start flex-col w-full {width === 'full' ? '' : 'sm:w-auto'} asn-select-container">
@@ -248,9 +269,9 @@
 					type="text"
 					autocomplete="off"
 					bind:value={inputValue}
-					on:input={runSearch}
-					on:keydown={handleKeyDown}
-					on:blur={handleBlur}
+					oninput={runSearch}
+					onkeydown={handleKeyDown}
+					onblur={handleBlur}
 					{disabled}
 					class="w-full relative rounded-md py-2 pr-10 text-slate-800 dark:text-gray-300 border border-transparent bg-grayblue-light dark:bg-gray-900/60 dark:border-gray-700 font-normal transition-colors duration-200 focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 disabled:opacity-60 disabled:cursor-not-allowed"
 					class:pl-10={showDropdown}
@@ -270,10 +291,7 @@
 						class="absolute right-3 z-10"
 						type="button"
 						aria-label="Clear selection"
-						on:click={(e) => {
-							e.stopPropagation();
-							clearAll();
-						}}
+						use:nativeClick={clearAll}
 					>
 						<img class="w-4" src="/remove-value.svg" alt="" />
 					</button>
@@ -296,8 +314,8 @@
 								<button
 									type="button"
 									class="w-full text-left rounded-md text-cta-blue dark:text-highlight-blue hover:bg-grayblue-dark dark:hover:bg-highlight-blue/40 hover:text-white py-2 px-2 cursor-pointer focus:bg-grayblue-dark dark:focus:bg-highlight-blue/40 focus:text-white focus:outline-none font-medium transition-colors duration-200"
-									on:click|preventDefault|stopPropagation={addAll}
-									on:blur={handleBlur}
+									use:nativeClick={addAll}
+									onblur={handleBlur}
 								>
 									Add all {results.length} results
 								</button>
@@ -308,8 +326,8 @@
 								<button
 									type="button"
 									class="w-full text-left bg-slate-100 dark:bg-gray-900 rounded-md text-gray-600 dark:text-gray-300 hover:bg-grayblue-dark dark:hover:bg-highlight-blue/40 hover:text-white py-2 px-2 cursor-pointer focus:bg-grayblue-dark dark:focus:bg-highlight-blue/40 focus:text-white focus:outline-none transition-colors duration-200"
-									on:click|preventDefault|stopPropagation={() => selectResult(r)}
-									on:blur={handleBlur}
+									use:nativeClick={() => selectResult(r)}
+									onblur={handleBlur}
 								>
 									AS{r.asn}
 									{r.name || r.handle}{#if r.country}
@@ -326,7 +344,10 @@
 					{#each value as raw (raw)}
 						<button
 							type="button"
-							on:click|preventDefault={() => remove(raw)}
+							onclick={(e) => {
+								e.preventDefault();
+								remove(raw);
+							}}
 							class="flex flex-row items-center px-2 py-1 rounded-md text-xs transition-colors duration-200 flex-shrink-0 {orphans.has(
 								parseNum(raw)
 							)

@@ -1,6 +1,6 @@
 <script>
 	import { formatTimeConstraint, timeFormat } from '$lib/utils/date.js';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api/apiProxy.js';
@@ -71,18 +71,18 @@
 	const programID = $page.params.id;
 	const appStateService = AppStateService.instance;
 
-	let program = null;
-	let view = null;
-	let results = { months: [], templates: [], summary: null };
+	let program = $state.raw(null);
+	let view = $state.raw(null);
+	let results = $state.raw({ months: [], templates: [], summary: null });
 	// the groups of the program as { id, name }
-	let groups = [];
-	let showMonthTable = false;
+	let groups = $state.raw([]);
+	let showMonthTable = $state(false);
 	// earliest upcoming send, taken from the program list
-	let nextSendAt = null;
-	let isReportPDFEnabled = false;
+	let nextSendAt = $state(null);
+	let isReportPDFEnabled = $state(false);
 	// set when the program could not be loaded, notFound when the server said 404
-	let loadError = '';
-	let notFound = false;
+	let loadError = $state('');
+	let notFound = $state(false);
 
 	// people table, paged by the server
 	const peopleParams = newTableURLParams({
@@ -91,10 +91,10 @@
 		prefix: 'people',
 		noScroll: true
 	});
-	let peopleRows = [];
-	let peopleHasNextPage = false;
-	let isPeopleLoading = false;
-	let now = Date.now();
+	let peopleRows = $state.raw([]);
+	let peopleHasNextPage = $state(false);
+	let isPeopleLoading = $state(false);
+	let now = $state(Date.now());
 	// column names in the table header mapped to the sort names of the endpoint
 	const peopleSortNames = {
 		recipient: 'name',
@@ -108,11 +108,11 @@
 		prefix: 'event',
 		noScroll: true
 	});
-	let events = [];
-	let eventsHasNextPage = false;
-	let isEventsLoading = false;
+	let events = $state.raw([]);
+	let eventsHasNextPage = $state(false);
+	let isEventsLoading = $state(false);
 	// event type id to event name, as on the campaign page
-	let eventNames = {};
+	let eventNames = $state.raw({});
 	// only the newest events request may set the rows
 	let eventsSeq = 0;
 	const loadEvents = async () => {
@@ -165,7 +165,13 @@
 	};
 
 	// names for the settings card, only fetched while the card is shown
-	let settingNames = { templates: {}, lists: [], denyPage: '', evasionPage: '', webhooks: [] };
+	let settingNames = $state.raw({
+		templates: {},
+		lists: [],
+		denyPage: '',
+		evasionPage: '',
+		webhooks: []
+	});
 	let settingNamesFor = '';
 	// only the newest request may set the names
 	let settingNamesSeq = 0;
@@ -239,8 +245,8 @@
 	const firstTemplateIDs = (p) => [
 		...new Set(orderedTemplateIDs(p).slice(0, TEMPLATES_INLINE_LIMIT))
 	];
-	let isTemplatesModalVisible = false;
-	let allTemplateNames = {};
+	let isTemplatesModalVisible = $state(false);
+	let allTemplateNames = $state.raw({});
 	const openTemplatesModal = async () => {
 		isTemplatesModalVisible = true;
 		const missing = [...new Set(orderedTemplateIDs(program))].filter(
@@ -259,7 +265,7 @@
 	const templateNameOf = (id, names, all) => names[id] ?? all[id] ?? 'Loading...';
 
 	// people a draft or scheduled program would email when it starts
-	let audienceCount = null;
+	let audienceCount = $state(null);
 	// counted again only when the groups or the program change
 	let audienceFor = '';
 	let audienceSeq = 0;
@@ -287,7 +293,7 @@
 
 	// whether the automated report can be delivered, checked against the
 	// delivery settings of the program company or the global ones
-	let reportDelivery = null;
+	let reportDelivery = $state.raw(null);
 	// checked again only when the report setting or the program change
 	let reportDeliveryFor = '';
 	let reportDeliverySeq = 0;
@@ -313,19 +319,20 @@
 			reportDeliveryFor = '';
 		}
 	};
-	$: reportDeliveryBadge = reportDelivery ? reportDeliveryStatus(reportDelivery) : null;
+	let reportDeliveryBadge = $derived(reportDelivery ? reportDeliveryStatus(reportDelivery) : null);
 	// the automated report is on but cannot be sent, said under the header
-	$: reportDeliveryProblem =
+	let reportDeliveryProblem = $derived(
 		!!program?.reportEnabled &&
-		(!isClosed || !!program?.reportNextAt) &&
-		!!reportDelivery &&
-		!reportDelivery.ready
+			(!isClosed || !!program?.reportNextAt) &&
+			!!reportDelivery &&
+			!reportDelivery.ready
 			? reportDelivery.reason === 'pdfDisabled'
 				? 'Automated report is on but PDF reports are turned off.'
 				: reportDelivery.reason === 'incomplete'
 					? 'Automated report is on but report delivery is incomplete.'
 					: 'Automated report is on but report delivery is not set up.'
-			: '';
+			: ''
+	);
 
 	// the program request of the first load, the people wait for it to know
 	// whether the program has started
@@ -374,13 +381,13 @@
 	};
 
 	// the timeline loads on its own and again on each refresh
-	let scheduleTimeline = null;
-	let showTimelineTable = false;
+	let scheduleTimeline = $state.raw(null);
+	let showTimelineTable = $state(false);
 
 	// only the newest load may set the program and results
 	let loadSeq = 0;
 	// true while a load runs, so an auto refresh does not start another
-	let isRefreshing = false;
+	let isRefreshing = $state(false);
 	// set while loads keep failing, so the auto refresh shows one toast per
 	// run of failures and not one per poll
 	let refreshFailing = false;
@@ -521,8 +528,8 @@
 	// company inbox, or the global one for a program without a company. null
 	// when none is configured or not readable. The read needs the same
 	// permission as managing the inbox, so a user who sees it can open its settings.
-	let reportInbox = null;
-	let reportInboxNow = Date.now();
+	let reportInbox = $state.raw(null);
+	let reportInboxNow = $state(Date.now());
 	let reportInboxFor;
 	const loadReportInbox = async () => {
 		if (!program || program.closedAt) {
@@ -550,19 +557,19 @@
 	};
 	// the inbox row shows only when the inbox for this program's scope is
 	// enabled; the inbox skips closed programs
-	$: showReportInboxRow = !!(
-		reportInbox?.enabled &&
-		reportInboxStatus(reportInbox, reportInboxNow) &&
-		!isClosed
+	let showReportInboxRow = $derived(
+		!!(reportInbox?.enabled && reportInboxStatus(reportInbox, reportInboxNow) && !isClosed)
 	);
-	$: inboxSettingsHref = reportInboxSettingsHref(
-		program?.companyID ?? null,
-		appStateService.getContext()?.companyID ?? null
+	let inboxSettingsHref = $derived(
+		reportInboxSettingsHref(
+			program?.companyID ?? null,
+			appStateService.getContext()?.companyID ?? null
+		)
 	);
 
 	// pause and resume ask first, as on the campaign page
-	let isPauseAlertVisible = false;
-	let isResumeAlertVisible = false;
+	let isPauseAlertVisible = $state(false);
+	let isResumeAlertVisible = $state(false);
 	// a refused pause or resume shows its error in the open alert
 	const pauseResume = async () => {
 		const wasPaused = !!program.pausedAt;
@@ -588,7 +595,7 @@
 	};
 
 	// start now asks first, with the number of people enrolled, as on the list page
-	let isStartAlertVisible = false;
+	let isStartAlertVisible = $state(false);
 	const openStartAlert = () => {
 		if (program?.recipientGroupIDs?.length) loadAudience(program);
 		isStartAlertVisible = true;
@@ -603,7 +610,7 @@
 		return res;
 	};
 
-	let isCloseAlertVisible = false;
+	let isCloseAlertVisible = $state(false);
 
 	const onClose = async () => {
 		const res = await api.program.close(program.id);
@@ -616,8 +623,8 @@
 	};
 
 	// Anonymize All and Anonymize Data, as on the campaign page
-	let isAnonymizeModalVisible = false;
-	let isAnonymizeDataModalVisible = false;
+	let isAnonymizeModalVisible = $state(false);
+	let isAnonymizeDataModalVisible = $state(false);
 	const onConfirmAnonymize = async () => {
 		const res = await api.program.anonymize(program.id);
 		if (res.success) {
@@ -640,7 +647,7 @@
 	// delete is offered here for a program that never sent and to finish a
 	// delete that did not finish. The server removes the program in the
 	// background, the list shows it as Deleting until it is gone
-	let isDeleteAlertVisible = false;
+	let isDeleteAlertVisible = $state(false);
 	const onDelete = async () => {
 		const res = await api.program.delete(program.id);
 		if (res.success) {
@@ -667,7 +674,9 @@
 			watchBusy(backgroundBusy);
 		}, busyRefreshEvery);
 	};
-	$: watchBusy(backgroundBusy);
+	$effect(() => {
+		watchBusy(backgroundBusy);
+	});
 	onDestroy(() => {
 		pageGone = true;
 		clearTimeout(busyTimer);
@@ -689,8 +698,8 @@
 	};
 
 	// the Session Sushi import help for captured cookies or tokens
-	let isSessionCaptureVisible = false;
-	let sessionCaptureData = '';
+	let isSessionCaptureVisible = $state(false);
+	let sessionCaptureData = $state('');
 	/** @param {string} formatted */
 	const showSessionCapture = (formatted) => {
 		sessionCaptureData = formatted;
@@ -698,8 +707,8 @@
 	};
 
 	// pdf report and reported csv upload dialogs
-	let reportModal;
-	let reportedUpload;
+	let reportModal = $state.raw();
+	let reportedUpload = $state.raw();
 
 	// formatting helpers
 	// the day list is left out when every day or no day is set
@@ -716,29 +725,31 @@
 		row?.suppressed || key === 'sent' ? SENT_HIDDEN_TIP : ROW_HIDDEN_TIP;
 
 	// state
-	$: isClosed = program?.status === 'closed' || !!program?.closedAt;
-	$: isDraft = !isClosed && program?.status === 'draft';
-	$: isScheduled = !isClosed && program?.status === 'scheduled';
-	$: notStarted = isDraft || isScheduled;
-	$: isMismatch = isContextMismatch(program);
+	let isClosed = $derived(program?.status === 'closed' || !!program?.closedAt);
+	let isDraft = $derived(!isClosed && program?.status === 'draft');
+	let isScheduled = $derived(!isClosed && program?.status === 'scheduled');
+	let notStarted = $derived(isDraft || isScheduled);
+	let isMismatch = $derived(isContextMismatch(program));
 	// a close or delete that did not finish, 'close', 'delete' or ''
-	$: stopping = programStoppingAction(program);
+	let stopping = $derived(programStoppingAction(program));
 	// work that runs in the background after a request answered. Anonymize All
 	// of a closed program runs in the background pass once its date passed or
 	// it began, until the program is anonymized.
-	$: anonymizeAllBusy =
+	let anonymizeAllBusy = $derived(
 		!!program &&
-		!program.anonymizedAt &&
-		!!program.closedAt &&
-		!program.isAnonymous &&
-		(!!program.anonymizingAt ||
-			(!!program.anonymizeAt && new Date(program.anonymizeAt) <= new Date()));
-	$: anonymizeDataBusy =
-		(!!program?.anonymizeRunning || !!program?.dataAnonymizingAt) && !anonymizeAllBusy;
+			!program.anonymizedAt &&
+			!!program.closedAt &&
+			!program.isAnonymous &&
+			(!!program.anonymizingAt ||
+				(!!program.anonymizeAt && new Date(program.anonymizeAt) <= new Date()))
+	);
+	let anonymizeDataBusy = $derived(
+		(!!program?.anonymizeRunning || !!program?.dataAnonymizingAt) && !anonymizeAllBusy
+	);
 	// a failure of an action that ran in the background, shown while it still
 	// applies: a resume only while paused, the others while not closed or
 	// anonymized as they need
-	$: actionFailure = (() => {
+	let actionFailure = $derived.by(() => {
 		const f = program?.actionFailure;
 		if (!f) return null;
 		if (f.action === 'close') return stopping === 'close' ? f : null;
@@ -747,52 +758,63 @@
 		if (f.action === 'start') return isClosed ? null : f;
 		if (f.action === 'anonymize') return program.anonymizedAt ? null : f;
 		return f;
-	})();
-	$: actionFailureText = !actionFailure
-		? ''
-		: {
-				close: `The close did not finish: ${actionFailure.reason}. It is tried again in about 10 minutes, or use Retry Close.`,
-				resume: `The resume did not finish: ${actionFailure.reason}. The program stays paused, resume it again.`,
-				start: `Enrolling the recipients did not finish: ${actionFailure.reason}. It is tried again within a few minutes.`,
-				anonymize: `Anonymize All did not finish: ${actionFailure.reason}. It is tried again within a few minutes, or use Retry Anonymize All.`,
-				anonymizeData: `Anonymize Data did not finish: ${actionFailure.reason}. It is tried again within a few minutes, or run it again. The parts already done are passed over.`
-			}[actionFailure.action] || '';
-	$: resuming = !!program?.resuming;
-	$: enrolling = !!program?.enrolling;
-	$: backgroundBusy = !!stopping || resuming || enrolling || anonymizeAllBusy || anonymizeDataBusy;
-	$: isPaused = !isClosed && !notStarted && !stopping && !!program?.pausedAt;
+	});
+	let actionFailureText = $derived(
+		!actionFailure
+			? ''
+			: {
+					close: `The close did not finish: ${actionFailure.reason}. It is tried again in about 10 minutes, or use Retry Close.`,
+					resume: `The resume did not finish: ${actionFailure.reason}. The program stays paused, resume it again.`,
+					start: `Enrolling the recipients did not finish: ${actionFailure.reason}. It is tried again within a few minutes.`,
+					anonymize: `Anonymize All did not finish: ${actionFailure.reason}. It is tried again within a few minutes, or use Retry Anonymize All.`,
+					anonymizeData: `Anonymize Data did not finish: ${actionFailure.reason}. It is tried again within a few minutes, or run it again. The parts already done are passed over.`
+				}[actionFailure.action] || ''
+	);
+	let resuming = $derived(!!program?.resuming);
+	let enrolling = $derived(!!program?.enrolling);
+	let backgroundBusy = $derived(
+		!!stopping || resuming || enrolling || anonymizeAllBusy || anonymizeDataBusy
+	);
+	let isPaused = $derived(!isClosed && !notStarted && !stopping && !!program?.pausedAt);
 	// a draft or scheduled program that never sent is deleted instead of closed,
 	// as there are no links to stop and no results to keep
-	$: neverSent = notStarted && !program?.startedAt && !results?.lastSentAt && !summary?.hasSent;
-	$: warnings = !isClosed && !stopping ? (program?.warnings ?? []) : [];
-	$: programState = programStatus(program);
-	$: status = programState.label;
-	$: statusTone = programState.tone;
+	let neverSent = $derived(
+		notStarted && !program?.startedAt && !results?.lastSentAt && !summary?.hasSent
+	);
+	let warnings = $derived(!isClosed && !stopping ? (program?.warnings ?? []) : []);
+	let programState = $derived(programStatus(program));
+	let status = $derived(programState.label);
+	let statusTone = $derived(programState.tone);
 
 	// people
-	$: isAnonymous = !!view?.anonymous || !!program?.isAnonymous;
+	let isAnonymous = $derived(!!view?.anonymous || !!program?.isAnonymous);
 	// the people of an anonymized program are replaced with pseudonyms. An
 	// anonymous program is anonymized when it closes.
-	$: isAnonymized = !!program?.anonymizedAt || (isAnonymous && isClosed);
-	$: peopleAnonymized = !!view?.anonymized || !!program?.anonymizedAt || !!program?.anonymizingAt;
+	let isAnonymized = $derived(!!program?.anonymizedAt || (isAnonymous && isClosed));
+	let peopleAnonymized = $derived(
+		!!view?.anonymized || !!program?.anonymizedAt || !!program?.anonymizingAt
+	);
 	// the data of a closed program anonymized after the close holds nothing newer
-	$: dataDoneAfterClose =
+	let dataDoneAfterClose = $derived(
 		isClosed &&
-		!!program?.dataAnonymizedAt &&
-		!!program?.closedAt &&
-		new Date(program.dataAnonymizedAt) >= new Date(program.closedAt);
-	$: stepCount = view?.stepCount ?? (program?.steps ?? []).length;
+			!!program?.dataAnonymizedAt &&
+			!!program?.closedAt &&
+			new Date(program.dataAnonymizedAt) >= new Date(program.closedAt)
+	);
+	let stepCount = $derived(view?.stepCount ?? (program?.steps ?? []).length);
 
 	// why the program needs attention, decided by the server as on the list and
 	// the dashboard. A reason the warnings already give in more detail is left
 	// out.
-	$: attentionNote =
+	let attentionNote = $derived(
 		!isClosed && !stopping && program?.attentionReason && !warnings.length
 			? program.attentionReason
-			: '';
+			: ''
+	);
 	// nobody enrolled and nothing sent, so the page has nothing to show
-	$: notEnrolled =
-		!isClosed && warnings.length > 0 && (view?.total ?? 0) === 0 && !summary?.hasSent;
+	let notEnrolled = $derived(
+		!isClosed && warnings.length > 0 && (view?.total ?? 0) === 0 && !summary?.hasSent
+	);
 
 	// the time range of the result tiles, kept in the url as range. Without one
 	// the server picks the default of the program.
@@ -810,15 +832,17 @@
 		{ label: 'Last 12 full months', value: '12m' },
 		{ label: 'All time', value: 'all' }
 	];
-	$: tileRanges = isAnonymous ? monthTileRanges : namedTileRanges;
+	let tileRanges = $derived(isAnonymous ? monthTileRanges : namedTileRanges);
 	// the time range of the tiles in words, for the Sent title and the tips
-	$: tileRangeWords = Object.fromEntries(
-		tileRanges.map((r) => [r.value, r.value === 'all' ? 'all time' : r.label.toLowerCase()])
+	let tileRangeWords = $derived(
+		Object.fromEntries(
+			tileRanges.map((r) => [r.value, r.value === 'all' ? 'all time' : r.label.toLowerCase()])
+		)
 	);
 	const validTileRange = (v) => (namedTileRanges.some((r) => r.value === v) ? v : '');
-	$: tileRangeParam = validTileRange($page.url.searchParams.get('range'));
+	let tileRangeParam = $derived(validTileRange($page.url.searchParams.get('range')));
 	// the range shown, the one the server counted until another is chosen
-	$: tileRange = tileRangeParam || results?.tiles?.range || '';
+	let tileRange = $derived(tileRangeParam || results?.tiles?.range || '');
 	const chooseTileRange = (value) => {
 		const range = validTileRange(value);
 		if (!range || range === tileRangeParam) return;
@@ -847,23 +871,25 @@
 	};
 	// a range chosen after the first load, or one taken back by the browser,
 	// loads the tiles again
-	let loadedTileRange = null;
-	$: if (program && loadedTileRange !== null && tileRangeParam !== loadedTileRange) {
-		loadedTileRange = tileRangeParam;
-		loadResults(tileRangeParam);
-	}
+	let loadedTileRange = $state(null);
+	$effect(() => {
+		if (program && loadedTileRange !== null && tileRangeParam !== loadedTileRange) {
+			loadedTileRange = tileRangeParam;
+			untrack(() => loadResults(tileRangeParam));
+		}
+	});
 
 	// results
-	$: summary = results?.summary ?? null;
-	$: tiles = results?.tiles ?? null;
-	$: months = results?.months ?? [];
-	$: templates = results?.templates ?? [];
-	$: nothingSent = !results?.lastSentAt && !summary?.hasSent;
+	let summary = $derived(results?.summary ?? null);
+	let tiles = $derived(results?.tiles ?? null);
+	let months = $derived(results?.months ?? []);
+	let templates = $derived(results?.templates ?? []);
+	let nothingSent = $derived(!results?.lastSentAt && !summary?.hasSent);
 	// part of base as a whole percent
 	const pctOf = (part, base) => (base > 0 ? Math.round((part / base) * 100) : 0);
 	// the result tiles, the concepts, names, colors and icons of the campaign page.
 	// They count sends in the chosen time range, each send once per outcome.
-	$: resultTiles = (() => {
+	let resultTiles = $derived.by(() => {
 		if (!tiles) return [];
 		// no share is shown when the count or its base is withheld
 		const of = (v, label, base) =>
@@ -982,8 +1008,8 @@
 			icon: 'people'
 		});
 		return list;
-	})();
-	$: anyTileHidden = resultTiles.some((t) => t.value == null);
+	});
+	let anyTileHidden = $derived(resultTiles.some((t) => t.value == null));
 	// the trend shows the last months by default, with the time ranges of the
 	// dashboard trend
 	const trendRanges = [
@@ -992,9 +1018,9 @@
 		{ label: 'Last 36 months', value: '36' },
 		{ label: 'All time', value: 'all' }
 	];
-	let trendRange = '12';
+	let trendRange = $state('12');
 	const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-	$: trendFrom =
+	let trendFrom = $derived(
 		trendRange === 'all'
 			? ''
 			: monthKey(
@@ -1003,19 +1029,21 @@
 						new Date(now).getMonth() - Number(trendRange) + 1,
 						1
 					)
-				);
-	$: trendMonths = trendFrom ? months.filter((m) => m.key >= trendFrom) : months;
+				)
+	);
+	let trendMonths = $derived(trendFrom ? months.filter((m) => m.key >= trendFrom) : months);
 	// the range choice shows only when the program has more months than the shortest range
-	$: hasLongTrend =
+	let hasLongTrend = $derived(
 		months.length > 0 &&
-		months[0].key <
-			monthKey(new Date(new Date(now).getFullYear(), new Date(now).getMonth() - 11, 1));
+			months[0].key <
+				monthKey(new Date(new Date(now).getFullYear(), new Date(now).getMonth() - 11, 1))
+	);
 
 	// the month and template tables are paged in the page, the results hold one
 	// row per month and per template
 	const monthParams = newTableParams({ sortBy: '', sortOrder: 'desc' });
 	const templateParams = newTableParams({ sortBy: '', sortOrder: 'desc' });
-	let pageTick = 0;
+	let pageTick = $state(0);
 	monthParams.onChange(() => pageTick++);
 	templateParams.onChange(() => pageTick++);
 	const pageOf = (list, params, _tick) => {
@@ -1024,9 +1052,9 @@
 	};
 	const morePages = (list, params, _tick) => list.length > params.currentPage * params.perPage;
 	// the month table lists the newest month first
-	$: monthsNewest = [...months].reverse();
-	$: monthRows = pageOf(monthsNewest, monthParams, pageTick);
-	$: monthsHasNextPage = morePages(monthsNewest, monthParams, pageTick);
+	let monthsNewest = $derived([...months].reverse());
+	let monthRows = $derived(pageOf(monthsNewest, monthParams, pageTick));
+	let monthsHasNextPage = $derived(morePages(monthsNewest, monthParams, pageTick));
 	// results by group: the template rows come with the results, the
 	// department and position rows of a named program are read when chosen,
 	// as the grouped results of a campaign
@@ -1036,11 +1064,11 @@
 		position: 'Position',
 		language: 'Language'
 	};
-	let groupBy = 'template';
-	let groupRows = [];
-	let groupOmitted = 0;
-	let groupsLoading = false;
-	let groupsFailed = false;
+	let groupBy = $state('template');
+	let groupRows = $state.raw([]);
+	let groupOmitted = $state(0);
+	let groupsLoading = $state(false);
+	let groupsFailed = $state(false);
 	// only the newest groups request may set the rows
 	let groupsSeq = 0;
 	const loadGroups = async () => {
@@ -1077,31 +1105,37 @@
 	};
 	// an anonymous or anonymized program does not group by department or
 	// position, a group can be small enough to point at one person
-	$: canGroup = !!program && !isAnonymous && !program.anonymizedAt && !program.anonymizingAt;
+	let canGroup = $derived(
+		!!program && !isAnonymous && !program.anonymizedAt && !program.anonymizingAt
+	);
 	// by language is also open to an anonymous program, the server gives sizes
 	// only with small rows withheld. It stays while the results hold more than
 	// one language, also after the program stops picking languages.
-	$: groupByOptions = [
+	let groupByOptions = $derived([
 		'template',
 		...(canGroup ? ['department', 'position'] : []),
 		...(program?.languageRouteBy || results?.hasLanguageGroupData ? ['language'] : [])
-	];
-	$: if (!groupByOptions.includes(groupBy)) {
-		groupBy = 'template';
-		groupsSeq++;
-		groupsLoading = false;
-	}
-	$: groupList = groupBy === 'template' ? templates : groupRows;
-	$: templateRows = pageOf(groupList, templateParams, pageTick);
-	$: templatesHasNextPage = morePages(groupList, templateParams, pageTick);
+	]);
+	$effect.pre(() => {
+		if (!groupByOptions.includes(groupBy)) {
+			groupBy = 'template';
+			groupsSeq++;
+			groupsLoading = false;
+		}
+	});
+	let groupList = $derived(groupBy === 'template' ? templates : groupRows);
+	let templateRows = $derived(pageOf(groupList, templateParams, pageTick));
+	let templatesHasNextPage = $derived(morePages(groupList, templateParams, pageTick));
 	// results by template start open for a short list and hidden for a long
 	// one, as the grouped results of a campaign, until the user toggles them
 	const TEMPLATES_OPEN_LIMIT = 6;
-	let showTemplateResults = false;
-	let templateResultsToggled = false;
-	$: if (!templateResultsToggled) {
-		showTemplateResults = templates.length > 0 && templates.length <= TEMPLATES_OPEN_LIMIT;
-	}
+	let showTemplateResults = $state(false);
+	let templateResultsToggled = $state(false);
+	$effect.pre(() => {
+		if (!templateResultsToggled) {
+			showTemplateResults = templates.length > 0 && templates.length <= TEMPLATES_OPEN_LIMIT;
+		}
+	});
 
 	// a count with its percent of its base, as in the campaign results by
 	// group: a phishing outcome of the sends, a training started of the
@@ -1113,10 +1147,10 @@
 	});
 	// the kinds of template the program has or had, for the month and template
 	// tables and the trend
-	$: hasPhishing = summary?.hasPhishing ?? true;
-	$: hasTraining = !!summary?.hasTraining;
+	let hasPhishing = $derived(summary?.hasPhishing ?? true);
+	let hasTraining = $derived(!!summary?.hasTraining);
 	// an anonymous program of only training has empty month and template rows
-	$: anonTrainingOnly = isAnonymous && hasTraining && !hasPhishing;
+	let anonTrainingOnly = $derived(isAnonymous && hasTraining && !hasPhishing);
 	// the count columns of the month and template tables: the phishing ones
 	// with phishing, the training ones with training. A program of only
 	// training names its training sends Sent, as a training campaign does.
@@ -1124,7 +1158,7 @@
 	// training totals, so it has no training columns.
 	// [key, label, hideBelow, plain] where plain shows the count without a
 	// percent
-	$: rowColumns = [
+	let rowColumns = $derived([
 		...(hasPhishing
 			? [
 					['sent', 'Sent', '', true],
@@ -1140,21 +1174,25 @@
 					['trainingCompleted', 'Training completed', hasPhishing ? 'lg' : 'md', false]
 				]
 			: [])
-	];
+	]);
 	// the month table shows on its own for a program without phishing, as the
 	// trend draws phishing rates only
-	$: monthTableShown = months.length > 0 && (!hasPhishing || months.length === 1 || showMonthTable);
-	$: rowTableColumns = rowColumns.map(([, column, hideBelow]) => ({
-		column,
-		size: 'small',
-		compact: true,
-		...(hideBelow ? { hideBelow } : {})
-	}));
+	let monthTableShown = $derived(
+		months.length > 0 && (!hasPhishing || months.length === 1 || showMonthTable)
+	);
+	let rowTableColumns = $derived(
+		rowColumns.map(([, column, hideBelow]) => ({
+			column,
+			size: 'small',
+			compact: true,
+			...(hideBelow ? { hideBelow } : {})
+		}))
+	);
 
 	// the languages Language by can give: the default first, then the other
 	// mapped languages by name. Only the settings are shown, not who got
 	// which language.
-	$: routedLanguageNames =
+	let routedLanguageNames = $derived(
 		program?.languageRouteBy === 'language'
 			? ["Each recipient's own"]
 			: program?.languageRouteBy
@@ -1165,198 +1203,207 @@
 							.map((code) => languageName(code))
 							.sort((a, b) => a.localeCompare(b))
 					]
-				: [];
+				: []
+	);
 	const LANGUAGES_INLINE_LIMIT = 4;
 	// program details rows, named like the wizard fields
-	$: windowZone =
-		program?.timeZone && program.timeZone !== browserTimeZone() ? `, ${program.timeZone}` : '';
-	$: scheduledSteps = [...(program?.steps ?? [])].sort(
-		(a, b) => (a.position ?? 0) - (b.position ?? 0)
+	let windowZone = $derived(
+		program?.timeZone && program.timeZone !== browserTimeZone() ? `, ${program.timeZone}` : ''
 	);
-	$: filterText = (() => {
+	let scheduledSteps = $derived(
+		[...(program?.steps ?? [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+	);
+	let filterText = $derived.by(() => {
 		const lists = settingNames.lists;
 		if (!program?.allowDenyIDs?.length) return 'Off';
 		const allow = lists[0]?.allowed;
 		const names = lists.map((l) => l.name).join(', ');
 		return `${allow ? 'Only allow' : 'Block'}: ${names || plural(program.allowDenyIDs.length, 'list')}`;
-	})();
+	});
 	const reportEvery = { monthly: 'Monthly', quarterly: 'Quarterly', yearly: 'Yearly' };
 	// the recipient field a random order program mixes templates by
 	const mixFieldNames = { department: 'Department', position: 'Position', city: 'City' };
 	// the three details cards, named like the wizard fields
-	$: detailCards = !program
-		? []
-		: [
-				{
-					title: 'Program Details',
-					rows: [
-						{ label: 'Status', status: true },
-						{ label: 'Recipient groups', groups: true },
-						{ label: 'Templates', templates: true },
-						...(stepCount > 1
-							? [
-									{
-										label: 'Template order',
-										value:
-											program.orderMode === 'sequential'
-												? 'Same order for everyone'
-												: 'Random order per recipient'
-									}
-								]
-							: []),
-						...(stepCount > 1 && program.orderMode !== 'sequential'
-							? [
-									{
-										label: 'Balance per',
-										value: mixFieldNames[program.templateMixBy] || 'None'
-									}
-								]
-							: []),
-						{
-							label: 'After the last template',
-							value: program.loopMode === 'complete' ? 'Stop' : 'Start over'
-						},
-						...(program.languageRouteBy
-							? [
-									{
-										label: 'Language by',
-										value:
-											program.languageRouteBy.charAt(0).toUpperCase() +
-											program.languageRouteBy.slice(1)
-									},
-									{ label: 'Default language', value: languageName(program.languageDefault) },
-									{
-										label: 'Languages',
-										value:
-											routedLanguageNames.slice(0, LANGUAGES_INLINE_LIMIT).join(', ') +
-											(routedLanguageNames.length > LANGUAGES_INLINE_LIMIT
-												? ` and ${routedLanguageNames.length - LANGUAGES_INLINE_LIMIT} more`
-												: '')
-									}
-								]
-							: []),
-						{ label: 'Anonymous', value: program.isAnonymous ? 'Yes' : 'No' },
-						{
-							label: 'Data saving',
-							value: !program.isAnonymous && program.saveSubmittedData ? 'Enabled' : 'Disabled'
-						},
-						{
-							label: 'Webhooks',
-							value: program.webhooks?.length
-								? settingNames.webhooks.join(', ') || plural(program.webhooks.length, 'webhook')
-								: ''
-						},
-						{ label: 'Filtering', value: filterText, blackbox: true },
-						{ label: 'Deny page', value: settingNames.denyPage, blackbox: true },
-						{ label: 'Evasion page', value: settingNames.evasionPage, blackbox: true }
-					]
-				},
-				{
-					title: 'Schedule',
-					rows: [
-						...(notStarted
-							? []
-							: [
-									{ label: 'Next template', next: true },
-									// an anonymous program gives the month of the last send
-									results?.lastSentAt && isAnonymous
-										? {
-												label: 'Last template',
-												value: formatMonthYear(results.lastSentAt, program.timeZone)
-											}
-										: results?.lastSentAt
-											? { label: 'Last template', at: results.lastSentAt }
-											: { label: 'Last template', value: '' },
-									summary?.sentTotalHidden
-										? { label: 'Sent in total', hidden: true }
-										: { label: 'Sent in total', value: String(summary?.sentTotal ?? 0) }
-								]),
-						{
-							label: 'Start',
-							value: program.startedAt
-								? formatDateTime(program.startedAt)
-								: isScheduled
-									? formatDateTime(program.startAt)
-									: '',
-							empty: 'Not set'
-						},
-						{
-							label: 'End',
-							value: program.endAt ? formatDateTime(program.endAt) : '',
-							empty: 'Never'
-						},
-						{
-							label: 'Time between templates',
-							value: describeDuration(program.stepIntervalMinutes)
-						},
-						{
-							label: 'Spread sends over',
-							value:
-								program.spreadMinutes > 0 ? describeDuration(program.spreadMinutes) : 'All at once'
-						},
-						{
-							label: 'Sending days',
-							value: daysText(program.constraintWeekDays)
-								? capitalize(daysText(program.constraintWeekDays))
-								: 'Any day'
-						},
-						{
-							label: 'Sending hours',
-							value:
-								program.constraintStartTime && program.constraintEndTime
-									? `${formatTimeConstraint(program.constraintStartTime, $timeFormat)} to ${formatTimeConstraint(program.constraintEndTime, $timeFormat)}${windowZone}`
-									: 'Any time'
-						},
-						{
-							label: 'Skip dates',
-							list: (program.blackoutDates ?? []).map((r) => describeBlackout(r)),
-							value: ''
-						},
-						{
-							label: 'First template to new members',
-							value:
-								program.newMemberDelayMinutes > 0
-									? `After ${describeDuration(program.newMemberDelayMinutes)}`
-									: 'No wait'
-						}
-					]
-				},
-				{
-					title: 'Reporting',
-					rows: [
-						{ label: 'Automated report', value: program.reportEnabled ? 'On' : 'Off' },
-						...(program.reportEnabled
-							? [
-									{ label: 'Send every', value: reportEvery[program.reportInterval] || 'Monthly' },
-									{
-										label: 'Report covers',
-										value:
-											program.reportPeriod === 'start'
-												? 'Since the program started'
-												: 'The period that ended'
-									},
-									program.reportNextAt
-										? { label: 'Next report', at: program.reportNextAt }
-										: { label: 'Next report', value: '' },
-									...(reportDeliveryBadge ? [{ label: 'Report delivery', delivery: true }] : [])
-								]
-							: []),
-						...(showReportInboxRow ? [{ label: 'Reporting inbox', inbox: true }] : []),
-						// an anonymous program takes no import, its reports come from the report
-						// inbox. The sends of an anonymized program name no one to match.
-						...(!notStarted && !isAnonymous && !program.anonymizedAt && !program.anonymizingAt
-							? [
-									{
-										label: 'Reported emails',
-										importReported: true,
-										tip: 'Mark recipients as reported from a CSV with an email column and an optional report date column.'
-									}
-								]
-							: [])
-					]
-				}
-			];
-	$: showResults = !notStarted && !notEnrolled && !nothingSent;
+	let detailCards = $derived(
+		!program
+			? []
+			: [
+					{
+						title: 'Program Details',
+						rows: [
+							{ label: 'Status', status: true },
+							{ label: 'Recipient groups', groups: true },
+							{ label: 'Templates', templates: true },
+							...(stepCount > 1
+								? [
+										{
+											label: 'Template order',
+											value:
+												program.orderMode === 'sequential'
+													? 'Same order for everyone'
+													: 'Random order per recipient'
+										}
+									]
+								: []),
+							...(stepCount > 1 && program.orderMode !== 'sequential'
+								? [
+										{
+											label: 'Balance per',
+											value: mixFieldNames[program.templateMixBy] || 'None'
+										}
+									]
+								: []),
+							{
+								label: 'After the last template',
+								value: program.loopMode === 'complete' ? 'Stop' : 'Start over'
+							},
+							...(program.languageRouteBy
+								? [
+										{
+											label: 'Language by',
+											value:
+												program.languageRouteBy.charAt(0).toUpperCase() +
+												program.languageRouteBy.slice(1)
+										},
+										{ label: 'Default language', value: languageName(program.languageDefault) },
+										{
+											label: 'Languages',
+											value:
+												routedLanguageNames.slice(0, LANGUAGES_INLINE_LIMIT).join(', ') +
+												(routedLanguageNames.length > LANGUAGES_INLINE_LIMIT
+													? ` and ${routedLanguageNames.length - LANGUAGES_INLINE_LIMIT} more`
+													: '')
+										}
+									]
+								: []),
+							{ label: 'Anonymous', value: program.isAnonymous ? 'Yes' : 'No' },
+							{
+								label: 'Data saving',
+								value: !program.isAnonymous && program.saveSubmittedData ? 'Enabled' : 'Disabled'
+							},
+							{
+								label: 'Webhooks',
+								value: program.webhooks?.length
+									? settingNames.webhooks.join(', ') || plural(program.webhooks.length, 'webhook')
+									: ''
+							},
+							{ label: 'Filtering', value: filterText, blackbox: true },
+							{ label: 'Deny page', value: settingNames.denyPage, blackbox: true },
+							{ label: 'Evasion page', value: settingNames.evasionPage, blackbox: true }
+						]
+					},
+					{
+						title: 'Schedule',
+						rows: [
+							...(notStarted
+								? []
+								: [
+										{ label: 'Next template', next: true },
+										// an anonymous program gives the month of the last send
+										results?.lastSentAt && isAnonymous
+											? {
+													label: 'Last template',
+													value: formatMonthYear(results.lastSentAt, program.timeZone)
+												}
+											: results?.lastSentAt
+												? { label: 'Last template', at: results.lastSentAt }
+												: { label: 'Last template', value: '' },
+										summary?.sentTotalHidden
+											? { label: 'Sent in total', hidden: true }
+											: { label: 'Sent in total', value: String(summary?.sentTotal ?? 0) }
+									]),
+							{
+								label: 'Start',
+								value: program.startedAt
+									? formatDateTime(program.startedAt)
+									: isScheduled
+										? formatDateTime(program.startAt)
+										: '',
+								empty: 'Not set'
+							},
+							{
+								label: 'End',
+								value: program.endAt ? formatDateTime(program.endAt) : '',
+								empty: 'Never'
+							},
+							{
+								label: 'Time between templates',
+								value: describeDuration(program.stepIntervalMinutes)
+							},
+							{
+								label: 'Spread sends over',
+								value:
+									program.spreadMinutes > 0
+										? describeDuration(program.spreadMinutes)
+										: 'All at once'
+							},
+							{
+								label: 'Sending days',
+								value: daysText(program.constraintWeekDays)
+									? capitalize(daysText(program.constraintWeekDays))
+									: 'Any day'
+							},
+							{
+								label: 'Sending hours',
+								value:
+									program.constraintStartTime && program.constraintEndTime
+										? `${formatTimeConstraint(program.constraintStartTime, $timeFormat)} to ${formatTimeConstraint(program.constraintEndTime, $timeFormat)}${windowZone}`
+										: 'Any time'
+							},
+							{
+								label: 'Skip dates',
+								list: (program.blackoutDates ?? []).map((r) => describeBlackout(r)),
+								value: ''
+							},
+							{
+								label: 'First template to new members',
+								value:
+									program.newMemberDelayMinutes > 0
+										? `After ${describeDuration(program.newMemberDelayMinutes)}`
+										: 'No wait'
+							}
+						]
+					},
+					{
+						title: 'Reporting',
+						rows: [
+							{ label: 'Automated report', value: program.reportEnabled ? 'On' : 'Off' },
+							...(program.reportEnabled
+								? [
+										{
+											label: 'Send every',
+											value: reportEvery[program.reportInterval] || 'Monthly'
+										},
+										{
+											label: 'Report covers',
+											value:
+												program.reportPeriod === 'start'
+													? 'Since the program started'
+													: 'The period that ended'
+										},
+										program.reportNextAt
+											? { label: 'Next report', at: program.reportNextAt }
+											: { label: 'Next report', value: '' },
+										...(reportDeliveryBadge ? [{ label: 'Report delivery', delivery: true }] : [])
+									]
+								: []),
+							...(showReportInboxRow ? [{ label: 'Reporting inbox', inbox: true }] : []),
+							// an anonymous program takes no import, its reports come from the report
+							// inbox. The sends of an anonymized program name no one to match.
+							...(!notStarted && !isAnonymous && !program.anonymizedAt && !program.anonymizingAt
+								? [
+										{
+											label: 'Reported emails',
+											importReported: true,
+											tip: 'Mark recipients as reported from a CSV with an email column and an optional report date column.'
+										}
+									]
+								: [])
+						]
+					}
+				]
+	);
+	let showResults = $derived(!notStarted && !notEnrolled && !nothingSent);
 
 	// card, tile and table cell looks shared with the campaign page
 	const card =
@@ -1403,7 +1450,7 @@
 								variant="danger-outline"
 								icon="close"
 								disabled={isMismatch}
-								on:click={() => (isCloseAlertVisible = true)}>Retry Close</ActionButton
+								onclick={() => (isCloseAlertVisible = true)}>Retry Close</ActionButton
 							>
 						</div>
 					{:else if stopping === 'delete'}
@@ -1413,13 +1460,13 @@
 								variant="danger-outline"
 								icon="delete"
 								disabled={isMismatch}
-								on:click={() => (isDeleteAlertVisible = true)}>Retry Delete</ActionButton
+								onclick={() => (isDeleteAlertVisible = true)}>Retry Delete</ActionButton
 							>
 						</div>
 					{:else}
 						{#if notStarted}
 							<div title={contextTitle(program)}>
-								<ActionButton icon="play" disabled={isMismatch} on:click={openStartAlert}
+								<ActionButton icon="play" disabled={isMismatch} onclick={openStartAlert}
 									>Start Now</ActionButton
 								>
 							</div>
@@ -1430,7 +1477,7 @@
 									variant={notStarted || isPaused ? 'secondary' : 'primary'}
 									icon="edit"
 									disabled={isMismatch || resuming}
-									on:click={openUpdate}>Update</ActionButton
+									onclick={openUpdate}>Update</ActionButton
 								>
 							</div>
 							{#if isPaused && resuming}
@@ -1440,7 +1487,7 @@
 										variant="secondary"
 										icon="pause"
 										disabled={isMismatch}
-										on:click={onStopResume}>Pause</ActionButton
+										onclick={onStopResume}>Pause</ActionButton
 									>
 								</div>
 							{:else if isPaused}
@@ -1448,7 +1495,7 @@
 									<ActionButton
 										icon="play"
 										disabled={isMismatch}
-										on:click={() => (isResumeAlertVisible = true)}>Resume</ActionButton
+										onclick={() => (isResumeAlertVisible = true)}>Resume</ActionButton
 									>
 								</div>
 							{:else if program.status === 'active'}
@@ -1458,15 +1505,15 @@
 										variant="secondary"
 										icon="pause"
 										disabled={isMismatch}
-										on:click={() => (isPauseAlertVisible = true)}>Pause</ActionButton
+										onclick={() => (isPauseAlertVisible = true)}>Pause</ActionButton
 									>
 								</div>
 							{/if}
 						{/if}
 						{#if !notStarted}
 							<TableDropDownEllipsis text="Export" label="Export program data">
-								<TableDropDownButton name="CSV" on:click={onExportCSV} />
-								<TableDropDownButton name="Report" on:click={() => reportModal.open()} />
+								<TableDropDownButton name="CSV" onclick={onExportCSV} />
+								<TableDropDownButton name="Report" onclick={() => reportModal.open()} />
 							</TableDropDownEllipsis>
 						{/if}
 						{#if neverSent}
@@ -1475,7 +1522,7 @@
 									variant="danger-outline"
 									icon="delete"
 									disabled={isMismatch}
-									on:click={() => (isDeleteAlertVisible = true)}>Delete</ActionButton
+									onclick={() => (isDeleteAlertVisible = true)}>Delete</ActionButton
 								>
 							</div>
 						{:else if !isClosed}
@@ -1484,7 +1531,7 @@
 									variant="danger-outline"
 									icon="close"
 									disabled={isMismatch}
-									on:click={() => (isCloseAlertVisible = true)}>Close</ActionButton
+									onclick={() => (isCloseAlertVisible = true)}>Close</ActionButton
 								>
 							</div>
 						{/if}
@@ -1518,7 +1565,7 @@
 					<span class="flex flex-wrap items-center gap-x-3 gap-y-1">
 						<span>{attentionNote}</span>
 						{#if !isMismatch}
-							<button type="button" class={inlineLink} on:click={openUpdate}>Update program</button>
+							<button type="button" class={inlineLink} onclick={openUpdate}>Update program</button>
 						{/if}
 					</span>
 				</Note>
@@ -1542,7 +1589,7 @@
 					<span class="flex flex-wrap items-center gap-x-3 gap-y-1">
 						<span>{w}</span>
 						{#if !isMismatch}
-							<button type="button" class={inlineLink} on:click={openUpdate}>Update program</button>
+							<button type="button" class={inlineLink} onclick={openUpdate}>Update program</button>
 						{/if}
 					</span>
 				</Note>
@@ -1612,7 +1659,7 @@
 					<select
 						id="program-tiles-range"
 						value={tileRange}
-						on:change={(e) => chooseTileRange(e.currentTarget.value)}
+						onchange={(e) => chooseTileRange(e.currentTarget.value)}
 						class="pc-select pc-focus h-6 py-0"
 					>
 						{#each tileRanges as range}
@@ -1662,7 +1709,7 @@
 								id="program-timeline-table-toggle"
 								class="pc-focus rounded-sm text-sm font-medium text-cta-blue hover:underline dark:text-highlight-blue transition-colors duration-200"
 								aria-expanded={showTimelineTable}
-								on:click={() => (showTimelineTable = !showTimelineTable)}
+								onclick={() => (showTimelineTable = !showTimelineTable)}
 								>{showTimelineTable ? 'Hide table' : 'Show table'}</button
 							>
 						</div>
@@ -1703,7 +1750,7 @@
 									type="button"
 									class="pc-focus rounded-sm text-sm font-medium text-cta-blue hover:underline dark:text-highlight-blue transition-colors duration-200"
 									aria-expanded={showMonthTable}
-									on:click={() => (showMonthTable = !showMonthTable)}
+									onclick={() => (showMonthTable = !showMonthTable)}
 									>{showMonthTable ? 'Hide table' : 'Show table'}</button
 								>
 							{/if}
@@ -1804,7 +1851,7 @@
 								id="program-templates-toggle"
 								class="pc-focus rounded-sm text-sm font-medium text-cta-blue hover:underline dark:text-highlight-blue transition-colors duration-200"
 								aria-expanded={showTemplateResults}
-								on:click={() => {
+								onclick={() => {
 									templateResultsToggled = true;
 									showTemplateResults = !showTemplateResults;
 								}}>{showTemplateResults ? 'Hide' : 'Show'}</button
@@ -1828,7 +1875,7 @@
 												? 'bg-cta-blue text-white'
 												: 'bg-grayblue-light dark:bg-gray-800/60 text-slate-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700/60'}"
 											aria-pressed={groupBy === by}
-											on:click={() => onChangeGroupBy(by)}>{groupByLabels[by]}</button
+											onclick={() => onChangeGroupBy(by)}>{groupByLabels[by]}</button
 										>
 									{/each}
 								</div>
@@ -1839,7 +1886,7 @@
 									<button
 										type="button"
 										class="text-sm font-medium text-cta-blue hover:underline dark:text-highlight-blue transition-colors duration-200"
-										on:click={loadGroups}>Retry</button
+										onclick={loadGroups}>Retry</button
 									>
 								</div>
 							{:else}
@@ -1951,7 +1998,7 @@
 																variant="secondary"
 																icon="upload"
 																disabled={isMismatch}
-																on:click={() => reportedUpload?.pick()}
+																onclick={() => reportedUpload?.pick()}
 															>
 																Import Reported
 															</ActionButton>
@@ -1990,7 +2037,7 @@
 																	<button
 																		type="button"
 																		class="pc-focus rounded-sm block ml-auto text-cta-blue dark:text-highlight-blue hover:underline"
-																		on:click={openTemplatesModal}
+																		onclick={openTemplatesModal}
 																		>+{scheduledSteps.length - TEMPLATES_INLINE_LIMIT} more</button
 																	>
 																{/if}
@@ -2099,7 +2146,7 @@
 															!isClosed ||
 															!!stopping ||
 															!!program.anonymizeRunning}
-														on:click={() => (isAnonymizeModalVisible = true)}
+														onclick={() => (isAnonymizeModalVisible = true)}
 													>
 														{program.anonymizingAt ? 'Retry Anonymize All' : 'Anonymize All'}
 													</ActionButton>
@@ -2142,7 +2189,7 @@
 															!!stopping ||
 															!!program.anonymizeRunning ||
 															anonymizeAllBusy}
-														on:click={() => (isAnonymizeDataModalVisible = true)}
+														onclick={() => (isAnonymizeDataModalVisible = true)}
 													>
 														Anonymize Data
 													</ActionButton>
@@ -2304,7 +2351,7 @@
 										<EventDataCell
 											data={event.data || ''}
 											eventName={eventNames[event.eventID]}
-											on:capture={(e) => showSessionCapture(e.detail)}
+											oncapture={(formatted) => showSessionCapture(formatted)}
 										/>
 									</TableCell>
 									<TableCell hideBelow="2xl">
@@ -2443,7 +2490,7 @@
 			{:else}
 				<p class="flex flex-wrap items-baseline gap-x-2">
 					<span>This program could not be loaded.</span>
-					<button type="button" class={inlineLink} disabled={isRefreshing} on:click={load}
+					<button type="button" class={inlineLink} disabled={isRefreshing} onclick={load}
 						>Retry</button
 					>
 				</p>

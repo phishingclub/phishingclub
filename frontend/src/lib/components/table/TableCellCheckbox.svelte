@@ -1,6 +1,5 @@
 <script>
-	export let checked = false;
-	export let disabled = false;
+	let { checked = false, disabled = false, onchange = undefined } = $props();
 </script>
 
 <td class="pl-4 w-12 text-center border-hidden align-middle">
@@ -10,7 +9,7 @@
 		class:cursor-not-allowed={disabled}
 		class:opacity-50={disabled}
 	>
-		<input type="checkbox" class="peer sr-only" {checked} {disabled} on:change tabindex="0" />
+		<input type="checkbox" class="peer sr-only" {checked} {disabled} {onchange} tabindex="0" />
 		<div
 			class="w-5 h-5 border-2 border-slate-300 dark:border-gray-700/60 rounded
 				peer-checked:border-cta-blue dark:peer-checked:border-highlight-blue/80 peer-checked:bg-cta-blue dark:peer-checked:bg-highlight-blue/80

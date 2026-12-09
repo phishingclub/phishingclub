@@ -18,12 +18,13 @@
 	import { stateBadge, formatCount } from '$lib/portal/format.js';
 	import { addToast } from '$lib/store/toast';
 
-	let data = null;
-	let isLoading = true;
+	let data = $state.raw(null);
+	let isLoading = $state(true);
 
-	$: policy = $portalSession.policy;
+	const policy = $derived($portalSession.policy);
 
-	$: tiles = data
+	const tiles = $derived(
+		data
 		? [
 				{
 					key: 'active',
@@ -78,18 +79,20 @@
 						]
 					: [])
 			]
-		: [];
+		: []
+	);
 
 	// nothing made yet for the company: one short note in place of the empty sections
-	$: isEmpty =
+	const isEmpty = $derived(
 		!!data &&
-		!data.recentCampaigns?.length &&
-		!data.recentPrograms?.length &&
-		!data.campaigns?.active &&
-		!data.campaigns?.completed &&
-		!data.campaigns?.upcoming;
+			!data.recentCampaigns?.length &&
+			!data.recentPrograms?.length &&
+			!data.campaigns?.active &&
+			!data.campaigns?.completed &&
+			!data.campaigns?.upcoming
+	);
 	// the trend shows once a campaign is completed; the chart names how many it shows
-	$: hasTrend = (data?.trend ?? []).some((s) => s.campaignClosedAt);
+	const hasTrend = $derived((data?.trend ?? []).some((s) => s.campaignClosedAt));
 
 	const listColumns = [
 		{ column: 'Name', size: 'medium', compact: true },

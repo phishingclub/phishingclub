@@ -1,22 +1,27 @@
 <script>
-	export let backgroundColor = 'bg-cta-blue';
-	export let css = '';
-	export let size = 'medium';
-	export let disabled = false;
-	/** @type {'primary'|'secondary'|'danger'|'danger-outline'} */
-	export let variant = 'primary';
-	/** @type {'button'|'submit'|'reset'|undefined} */
-	export let type = undefined;
-	export let title = undefined;
+	let {
+		backgroundColor = 'bg-cta-blue',
+		css = '',
+		size = 'medium',
+		disabled = false,
+		/** @type {'primary'|'secondary'|'danger'|'danger-outline'} */
+		variant = 'primary',
+		/** @type {'button'|'submit'|'reset'|undefined} */
+		type = undefined,
+		title = undefined,
+		onclick = undefined,
+		children = undefined
+	} = $props();
 
-	$: colorClass =
+	const colorClass = $derived(
 		variant === 'danger'
 			? 'bg-red-600 hover:bg-red-700 text-white border border-transparent'
 			: variant === 'danger-outline'
 				? 'bg-white hover:bg-red-50 border border-red-600 text-red-700 dark:bg-transparent dark:border-red-500 dark:text-red-400 dark:hover:bg-red-900/30'
 				: variant === 'secondary'
 				? 'bg-white hover:bg-gray-100 border border-gray-300 text-slate-700 dark:bg-gray-700 dark:hover:bg-gray-600 dark:border-gray-500 dark:text-gray-100'
-				: `${backgroundColor} text-white hover:opacity-90 border border-transparent`;
+				: `${backgroundColor} text-white hover:opacity-90 border border-transparent`
+	);
 </script>
 
 <button
@@ -27,7 +32,7 @@
 	class:w-36={size === 'medium'}
 	class:min-w-[9rem]={size === 'large'}
 	{disabled}
-	on:click
+	{onclick}
 >
-	<slot />
+	{@render children?.()}
 </button>

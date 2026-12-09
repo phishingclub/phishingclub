@@ -15,15 +15,15 @@
 	import CampaignDefaultsModal from '$lib/components/modal/CampaignDefaultsModal.svelte';
 	import CampaignDefaultsStatus from '$lib/components/company/CampaignDefaultsStatus.svelte';
 
-	let loaded = false;
-	let currentDisplayMode = DISPLAY_MODE.WHITEBOX;
-	let displayModeError = '';
+	let loaded = $state(false);
+	let currentDisplayMode = $state(DISPLAY_MODE.WHITEBOX);
+	let displayModeError = $state('');
 
-	let formValues = {
+	let formValues = $state({
 		maxFileSize: null,
 		repeatOffenderMonths: null,
 		timeZone: ''
-	};
+	});
 
 	// the zones the server accepts, the same areas as a campaign time zone.
 	// empty is the server's own zone
@@ -40,8 +40,8 @@
 			.filter((z) => TIME_ZONE_AREAS.includes(z.split('/')[0]) && z.includes('/'))
 			.map((z) => ({ value: z, label: z }))
 	];
-	let updateSettingsError = '';
-	let isCampaignDefaultsModalVisible = false;
+	let updateSettingsError = $state('');
+	let isCampaignDefaultsModalVisible = $state(false);
 
 	onMount(async () => {
 		showIsLoading();
@@ -148,17 +148,17 @@
 				<RadioOption
 					checked={currentDisplayMode === DISPLAY_MODE.WHITEBOX}
 					label="Phishing Simulation"
-					on:change={() => setDisplayMode(DISPLAY_MODE.WHITEBOX)}
+					onchange={() => setDisplayMode(DISPLAY_MODE.WHITEBOX)}
 				/>
 				<RadioOption
 					checked={currentDisplayMode === DISPLAY_MODE.BLACKBOX}
 					label="Red Team Phishing"
-					on:change={() => setDisplayMode(DISPLAY_MODE.BLACKBOX)}
+					onchange={() => setDisplayMode(DISPLAY_MODE.BLACKBOX)}
 				/>
 				<RadioOption
 					checked={currentDisplayMode === DISPLAY_MODE.ALL}
 					label="Show All"
-					on:change={() => setDisplayMode(DISPLAY_MODE.ALL)}
+					onchange={() => setDisplayMode(DISPLAY_MODE.ALL)}
 				/>
 				<p class="text-gray-600 dark:text-gray-300 text-sm transition-colors duration-200">
 					Read about the difference between <a
@@ -177,7 +177,7 @@
 		title="General Settings"
 		description="Upload limits, how long repeat offenders are remembered and the time zone of dates the server prints."
 	>
-		<Form on:submit={onClickUpdateSettings} fullWidth>
+		<Form onsubmit={onClickUpdateSettings} fullWidth>
 			<TextField required width="full" type="number" min="1" bind:value={formValues.maxFileSize}
 				>Upload max file size (MB)</TextField
 			>
@@ -211,11 +211,11 @@
 		<div class="mt-2">
 			<CampaignDefaultsStatus modalVisible={isCampaignDefaultsModalVisible} />
 		</div>
-		<svelte:fragment slot="footer">
-			<FormButton size="medium" on:click={() => (isCampaignDefaultsModalVisible = true)}
+		{#snippet footer()}
+			<FormButton size="medium" onclick={() => (isCampaignDefaultsModalVisible = true)}
 				>Configure</FormButton
 			>
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 </div>
 <CampaignDefaultsModal bind:visible={isCampaignDefaultsModalVisible} isGlobal />

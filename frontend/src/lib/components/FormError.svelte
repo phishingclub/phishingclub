@@ -1,5 +1,5 @@
 <script>
-	export let message = '';
+	let { message = '' } = $props();
 	import { slide } from 'svelte/transition';
 </script>
 

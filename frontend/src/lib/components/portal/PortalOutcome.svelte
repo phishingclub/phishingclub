@@ -3,8 +3,7 @@
 	// when not. The time, when the server gives one, shows on hover.
 	import { formatDateTime } from '$lib/portal/format.js';
 
-	export let done = false;
-	export let at = null;
+	let { done = false, at = null } = $props();
 </script>
 
 <td

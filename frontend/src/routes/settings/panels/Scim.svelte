@@ -10,15 +10,15 @@
 	import TextField from '$lib/components/TextField.svelte';
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 
-	let loaded = false;
-	let scimError = '';
-	let isSaving = false;
+	let loaded = $state(false);
+	let scimError = $state('');
+	let isSaving = $state(false);
 
 	// SCIM provisioning: single global domain that serves the SCIM endpoints
-	let scimDomain = '';
-	let scimDomainOptions = [{ value: '', label: '- Disabled -' }];
+	let scimDomain = $state('');
+	let scimDomainOptions = $state([{ value: '', label: '- Disabled -' }]);
 	// retention window (days) before a SCIM-disabled recipient is pruned
-	let scimRetentionDays = 30;
+	let scimRetentionDays = $state(30);
 
 	onMount(async () => {
 		showIsLoading();
@@ -101,7 +101,7 @@
 {#if loaded}
 	<div class="flex flex-wrap gap-6">
 		<SettingsCard title="SCIM Provisioning" description="Global domain that serves SCIM provisioning. Must be publicly reachable on 443 with a valid certificate; prefer a dedicated domain not used for campaigns.">
-			<Form on:submit={saveScim} fullWidth>
+			<Form onsubmit={saveScim} fullWidth>
 				<TextFieldSelect
 					id="scimDomain"
 					size="full"

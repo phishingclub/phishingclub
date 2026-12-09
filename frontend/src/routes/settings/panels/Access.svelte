@@ -18,13 +18,13 @@
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 	import CheckboxField from '$lib/components/CheckboxField.svelte';
 
-	let loaded = false;
-	let ssoForm = null;
-	let isSSOModalVisible = false;
-	let isSSODeleteAlertVisible = false;
-	let updateSSOError = '';
-	let isSubmitting = false;
-	let isSSOEnabled = false;
+	let loaded = $state(false);
+	let ssoForm = $state(null);
+	let isSSOModalVisible = $state(false);
+	let isSSODeleteAlertVisible = $state(false);
+	let updateSSOError = $state('');
+	let isSubmitting = $state(false);
+	let isSSOEnabled = $state(false);
 
 	const providerOptions = [
 		{ value: 'entra', label: 'Microsoft Entra ID' },
@@ -43,9 +43,9 @@
 		exclusiveLogin: false
 	});
 
-	let ssoSettingsFormValues = defaultSSOFormValues();
+	let ssoSettingsFormValues = $state(defaultSSOFormValues());
 	let currentSSO = defaultSSOFormValues();
-	let isEditingSSO = false;
+	let isEditingSSO = $state(false);
 
 	const ssoAuthPath = (providerType) =>
 		providerType === 'oidc' ? '/api/v1/sso/oidc/auth' : '/api/v1/sso/entra-id/auth';
@@ -169,24 +169,24 @@
 					<StatusBadge tone="neutral">Disabled</StatusBadge>
 				{/if}
 			</div>
-			<svelte:fragment slot="footer">
+			{#snippet footer()}
 				{#if isSSOEnabled}
 					<div class="flex gap-2">
 						<Button
 							size={'large'}
 							variant="danger-outline"
-							on:click={() => {
+							onclick={() => {
 								isSSODeleteAlertVisible = true;
 							}}>Disable SSO</Button
 						>
-						<Button size={'large'} on:click={openEditSSO}
+						<Button size={'large'} onclick={openEditSSO}
 							>Edit SSO</Button
 						>
 					</div>
 				{:else}
-					<Button size={'large'} on:click={openConfigureSSO}>Configure SSO</Button>
+					<Button size={'large'} onclick={openConfigureSSO}>Configure SSO</Button>
 				{/if}
-			</svelte:fragment>
+			{/snippet}
 		</SettingsCard>
 	</div>
 {/if}
@@ -197,7 +197,7 @@
 		headerText={isEditingSSO ? 'Edit SSO' : 'SSO configuration'}
 		onClose={closeSSOModal}
 	>
-		<FormGrid on:submit={onSubmitSSO} bind:bindTo={ssoForm} {isSubmitting}>
+		<FormGrid onsubmit={onSubmitSSO} bind:bindTo={ssoForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextFieldSelect

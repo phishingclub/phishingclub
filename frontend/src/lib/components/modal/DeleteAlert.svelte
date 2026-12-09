@@ -2,20 +2,24 @@
 	import Alert from '../Alert.svelte';
 	import TextField from '../TextField.svelte';
 
-	export let onClick;
-	export let name;
-	export let list = [];
-	export let title = 'Delete';
-	export let ok = 'Yes, proceed';
-	export let isVisible = false;
-	export let confirm = false;
-	export let confirmWord = 'confirm';
-	export let permanent = true;
-	export let actionMessage = '';
-	// greys and blocks the confirm button while the action cannot proceed.
-	export let okDisabled = false;
+	let {
+		onClick,
+		name,
+		list = [],
+		title = 'Delete',
+		ok = 'Yes, proceed',
+		isVisible = $bindable(),
+		confirm = false,
+		confirmWord = 'confirm',
+		permanent = true,
+		actionMessage = '',
+		// greys and blocks the confirm button while the action cannot proceed.
+		okDisabled = false,
+		children
+	} = $props();
+	if (isVisible === undefined) isVisible = false;
 
-	let confirmText = '';
+	let confirmText = $state('');
 
 	const onConfirmDelete = async () => {
 		if (confirm && confirmWord !== confirmText) {
@@ -35,11 +39,11 @@
 		}
 	};
 
-	$: {
+	$effect.pre(() => {
 		if (!isVisible) {
 			confirmText = '';
 		}
-	}
+	});
 </script>
 
 {#if isVisible}
@@ -80,7 +84,7 @@
 			{/if}
 
 			<!-- extra details a caller wants shown above the confirm -->
-			<slot />
+			{@render children?.()}
 
 			<!-- Confirmation Input -->
 			{#if confirm}
@@ -89,7 +93,7 @@
 						bind:value={confirmText}
 						required
 						id="confirmDelete"
-						on:keydown={(e) => {
+						onkeydown={(e) => {
 							const ele = /** @type {HTMLInputElement} */ (e.target);
 							ele.setCustomValidity('');
 						}}

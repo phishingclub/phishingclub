@@ -31,7 +31,7 @@
 	const appStateService = AppStateService.instance;
 
 	// form state
-	let formValues = {
+	let formValues = $state({
 		id: null,
 		name: '',
 		description: '',
@@ -41,29 +41,27 @@
 			null,
 			2
 		)
-	};
-	let isSubmitting = false;
-	let formError = '';
-	let savedScript = defaultScript();
+	});
+	let isSubmitting = $state(false);
+	let formError = $state('');
+	let savedScript = $state(defaultScript());
 
 	// table state
 	const tableURLParams = newTableURLParams();
 	let contextCompanyID = null;
-	let items = [];
-	let hasNextPage = true;
-	let isTableLoading = false;
-	let featureDisabled = false;
+	let items = $state([]);
+	let hasNextPage = $state(true);
+	let isTableLoading = $state(false);
+	let featureDisabled = $state(false);
 
 	// modal state
-	let isModalVisible = false;
-	let modalMode = null;
-	let modalText = '';
+	let isModalVisible = $state(false);
+	let modalMode = $state(null);
+	let modalText = $derived(getModalText('Remote Browser', modalMode));
 
 	// delete state
-	let isDeleteAlertVisible = false;
-	let deleteValues = { id: null, name: null };
-
-	$: modalText = getModalText('Remote Browser', modalMode);
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({ id: null, name: null });
 
 	function defaultScript() {
 		return `const s = newSession();
@@ -178,8 +176,8 @@ s.keepAlive();
 		formError = '';
 	};
 
-	const onEditorChange = (event) => {
-		const { name, description, script, config } = event.detail;
+	const onEditorChange = (model) => {
+		const { name, description, script, config } = model;
 		formValues = { ...formValues, name, description, script, config };
 	};
 
@@ -210,7 +208,7 @@ s.keepAlive();
 	const onSubmit = async (event) => {
 		isSubmitting = true;
 		try {
-			const saveOnly = event?.detail?.saveOnly || false;
+			const saveOnly = event?.saveOnly || false;
 			if (modalMode === 'create' || modalMode === 'copy') {
 				await create();
 			} else {
@@ -320,7 +318,7 @@ s.keepAlive();
 			>
 		</div>
 	{:else}
-		<BigButton on:click={openCreateModal}>New Remote Browser</BigButton>
+		<BigButton onclick={openCreateModal}>New Remote Browser</BigButton>
 
 		<Table
 			reserveSelect
@@ -335,7 +333,7 @@ s.keepAlive();
 			{#each items as item (item.id)}
 				<TableRow>
 					<TableCell wrap>
-						<button class="block w-full py-1 text-left" on:click={() => openUpdateModal(item.id)}
+						<button class="block w-full py-1 text-left" onclick={() => openUpdateModal(item.id)}
 							>{item.name}</button
 						>
 					</TableCell>
@@ -343,10 +341,10 @@ s.keepAlive();
 					<TableCellEmpty />
 					<TableCellAction>
 						<TableDropDownEllipsis>
-							<TableUpdateButton on:click={() => openUpdateModal(item.id)} />
-							<TableCopyButton title="Copy" on:click={() => openCopyModal(item.id)} />
+							<TableUpdateButton onclick={() => openUpdateModal(item.id)} />
+							<TableCopyButton title="Copy" onclick={() => openCopyModal(item.id)} />
 							<TableDeleteButton
-								on:click={() => {
+								onclick={() => {
 									deleteValues = { id: item.id, name: item.name };
 									isDeleteAlertVisible = true;
 								}}
@@ -367,7 +365,7 @@ s.keepAlive();
 	onClose={closeModal}
 	{isSubmitting}
 >
-	<FormGrid on:submit={onSubmit} {isSubmitting} {modalMode}>
+	<FormGrid onsubmit={onSubmit} {isSubmitting} {modalMode}>
 		<!-- one scroll area when stacked; on wide screens the editor fills the height -->
 		<div class="flex flex-col min-h-0 overflow-y-auto lg:overflow-hidden py-4">
 			{#if modalMode === 'update'}
@@ -386,7 +384,7 @@ s.keepAlive();
 				bind:config={formValues.config}
 				id={formValues.id}
 				{savedScript}
-				on:change={onEditorChange}
+				onchange={onEditorChange}
 			/>
 		</div>
 

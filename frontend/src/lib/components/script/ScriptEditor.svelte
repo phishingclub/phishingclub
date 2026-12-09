@@ -37,16 +37,16 @@
 	// only submitted_data carries a data payload (the parsed form body, same as the
 	// webhook data); every other event has no data attached
 	const dataBearingEvents = new Set(['campaign_recipient_submitted_data']);
-	let testEventName = 'campaign_recipient_submitted_data';
-	let testCampaignName = 'Test Campaign';
-	let testEmail = 'target@example.test';
-	let testDataText = '{\n  "username": "victim",\n  "password": "hunter2"\n}';
-	let testResult = null;
-	let testError = '';
-	let testing = false;
+	let testEventName = $state('campaign_recipient_submitted_data');
+	let testCampaignName = $state('Test Campaign');
+	let testEmail = $state('target@example.test');
+	let testDataText = $state('{\n  "username": "victim",\n  "password": "hunter2"\n}');
+	let testResult = $state(null);
+	let testError = $state('');
+	let testing = $state(false);
 	// 'script' shows the editor full-size, 'test' shows the test runner full-size
-	let view = 'script';
-	$: eventHasData = dataBearingEvents.has(testEventName);
+	let view = $state('script');
+	let eventHasData = $derived(dataBearingEvents.has(testEventName));
 
 	async function runTest() {
 		testError = '';
@@ -78,11 +78,10 @@
 		}
 	}
 
-	// Props
-	/** @type {string} */
-	export let name = '';
-	/** @type {string} script is the JS source to edit */
-	export let script = '';
+	// name is a string, script is the JS source to edit
+	let { name = $bindable(), script = $bindable() } = $props();
+	if (name === undefined) name = '';
+	if (script === undefined) script = '';
 
 	let editor;
 	let editorContainer;
@@ -415,7 +414,7 @@ if (username) {
 				<button
 					type="button"
 					aria-pressed={view === option.value}
-					on:click={() => (view = option.value)}
+					onclick={() => (view = option.value)}
 					class="h-[42px] px-3 font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue {view ===
 					option.value
 						? 'bg-cta-blue text-white'
@@ -493,7 +492,7 @@ if (username) {
 
 					<button
 						type="button"
-						on:click={runTest}
+						onclick={runTest}
 						disabled={testing}
 						class="pc-focus mt-3 flex w-full flex-none items-center justify-center gap-2 rounded-md bg-cta-blue px-4 py-2 text-sm font-semibold text-white transition-colors duration-200 hover:bg-active-blue disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-highlight-blue"
 					>
@@ -521,7 +520,7 @@ if (username) {
 						{#if testResult || testError}
 							<button
 								type="button"
-								on:click={() => {
+								onclick={() => {
 									testResult = null;
 									testError = '';
 								}}

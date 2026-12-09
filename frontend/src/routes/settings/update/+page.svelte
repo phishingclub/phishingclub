@@ -7,15 +7,14 @@
 	import Alert from '$lib/components/Alert.svelte';
 	import { addToast } from '$lib/store/toast';
 
-	let isUpdateAvailable = false;
-	let isUpdateLocal = false;
-	let downloadURL = false;
-	let newVersion = null;
-	let isUpdating = false;
+	let isUpdateAvailable = $state(false);
+	let isUpdateLocal = $state(false);
+	let newVersion = $state(null);
+	let isUpdating = $state(false);
 	// false on postgres, where a backup holds the files only
-	let backupIncludesDatabase = true;
+	let backupIncludesDatabase = $state(true);
 
-	let isUpdateAlertVisible = false;
+	let isUpdateAlertVisible = $state(false);
 
 	// hooks
 	onMount(() => {
@@ -122,7 +121,7 @@
 
 							<div class="mt-6 flex">
 								<button
-									on:click={installUpdate}
+									onclick={installUpdate}
 									disabled={isUpdating}
 									type="button"
 									class="pc-focus px-6 py-2 bg-cta-blue hover:bg-active-blue text-white text-sm font-semibold uppercase rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center"

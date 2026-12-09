@@ -15,12 +15,12 @@
 	import { formatWeekDay, plural } from '$lib/utils/programText.js';
 	import { addToast } from '$lib/store/toast';
 
-	let title = '';
-	let visible = false;
-	let plan = null;
-	let isLoading = false;
+	let title = $state('');
+	let visible = $state(false);
+	let plan = $state(null);
+	let isLoading = $state(false);
 	// a plain note in place of the table when the plan can not be shown
-	let note = '';
+	let note = $state('');
 	let seq = 0;
 
 	const endedText = {
@@ -66,9 +66,9 @@
 		seq++;
 	};
 
-	$: rows = plan?.rows ?? [];
-	$: ended = plan ? endedText[plan.enrollmentStatus] : '';
-	$: nextWindows = (plan?.nextWindows ?? []).filter((w) => !w.afterEnd).slice(0, 4);
+	let rows = $derived(plan?.rows ?? []);
+	let ended = $derived(plan ? endedText[plan.enrollmentStatus] : '');
+	let nextWindows = $derived((plan?.nextWindows ?? []).filter((w) => !w.afterEnd).slice(0, 4));
 </script>
 
 <Modal headerText={`Schedule: ${title}`} {visible} onClose={close} width="lg">

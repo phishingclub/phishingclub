@@ -5,22 +5,20 @@
 	// { key, title, tip?, value, color, icon, href?, percentages?, hiddenTip? }
 	// A tile with href links to where its number is listed. A value of null is
 	// withheld and shows Hidden, with hiddenTip as its title.
-	export let tiles = [];
-	export let id = null;
-	let className = '';
-	export { className as class };
+	let { tiles = [], id = null, class: className = '' } = $props();
 
 	// columns by tile count. Tiles with a percentage line need more width, so
 	// five of them wait for wide screens
-	$: hasContext = tiles.some((t) => (t.percentages ?? []).some((p) => p.baseValue > 0));
-	$: cols =
+	let hasContext = $derived(tiles.some((t) => (t.percentages ?? []).some((p) => p.baseValue > 0)));
+	let cols = $derived(
 		{
 			2: '',
 			3: 'sm:grid-cols-3',
 			4: 'lg:grid-cols-4',
 			5: hasContext ? 'lg:grid-cols-3 xl:grid-cols-5' : 'lg:grid-cols-5',
 			6: 'sm:grid-cols-3 2xl:grid-cols-6'
-		}[tiles.length] ?? 'lg:grid-cols-4';
+		}[tiles.length] ?? 'lg:grid-cols-4'
+	);
 
 	const hiddenCls =
 		'text-sm font-normal italic text-gray-500 dark:text-gray-400 cursor-help underline decoration-dotted underline-offset-2';
@@ -36,9 +34,8 @@
 				iconColor={tile.color}
 				reserveContext={hasContext}
 			>
-				<svelte:fragment slot="value"
-					><span title={tile.hiddenTip ?? ''} class={hiddenCls}>Hidden</span></svelte:fragment
-				>
+				{#snippet value()}<span title={tile.hiddenTip ?? ''} class={hiddenCls}>Hidden</span
+					>{/snippet}
 			</StatsCard>
 		{:else}
 			<StatsCard

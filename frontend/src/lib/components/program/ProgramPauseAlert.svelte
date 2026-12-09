@@ -2,12 +2,10 @@
 	// asks before a program is paused, as on the campaign page
 	import Alert from '$lib/components/Alert.svelte';
 
-	export let visible = false;
-	export let name = '';
-	// the program has an end date it still closes at
-	export let hasEndDate = false;
-	/** @type {() => Promise<any>} */
-	export let onConfirm;
+	/** @type {{ visible?: boolean, name?: string, hasEndDate?: boolean, onConfirm: () => Promise<any> }} */
+	// hasEndDate: the program has an end date it still closes at
+	let { visible = $bindable(), name = '', hasEndDate = false, onConfirm } = $props();
+	if (visible === undefined) visible = false;
 </script>
 
 <Alert headline="pause program" tone="affirmative" ok="Pause" bind:visible {onConfirm}>

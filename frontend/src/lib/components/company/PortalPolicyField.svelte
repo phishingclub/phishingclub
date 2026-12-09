@@ -5,30 +5,34 @@
 	// one portal policy field. The choice the level above gives is marked
 	// Default and is selected while this level sets nothing. Picking it clears
 	// this level's value, picking another sets it.
-	export let label = '';
-	export let toolTipText = '';
-	export let options = [];
-	// this level's own value, null when it follows the default
-	export let value = null;
-	// the value the default gives
-	export let inherited = null;
-	export let disabled = false;
-	// a dependent field whose parent is off: shown as lockedValue, not editable
-	export let locked = false;
-	export let lockedValue = false;
-	export let lockText = '';
-	export let id = undefined;
-	// width of the choice squares, as SelectSquare takes it
-	export let width = 'medium';
+	let {
+		label = '',
+		toolTipText = '',
+		options = [],
+		// this level's own value, null when it follows the default
+		value = $bindable(),
+		// the value the default gives
+		inherited = null,
+		disabled = false,
+		// a dependent field whose parent is off: shown as lockedValue, not editable
+		locked = false,
+		lockedValue = false,
+		lockText = '',
+		id = undefined,
+		// width of the choice squares, as SelectSquare takes it
+		width = 'medium'
+	} = $props();
+	if (value === undefined) value = null;
 
-	$: choices = options.map((o) => ({
-		...o,
-		id: id ? `${id}-${String(o.value)}` : undefined,
-		note: o.value === inherited ? 'Default' : undefined
-	}));
+	let choices = $derived(
+		options.map((o) => ({
+			...o,
+			id: id ? `${id}-${String(o.value)}` : undefined,
+			note: o.value === inherited ? 'Default' : undefined
+		}))
+	);
 
-	let choice = null;
-	$: choice = locked ? lockedValue : (value ?? inherited);
+	let choice = $derived(locked ? lockedValue : (value ?? inherited));
 </script>
 
 <div {id}>

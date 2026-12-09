@@ -1,11 +1,14 @@
 <script>
-	export let size = 'large';
-	export let isSubmitting = false;
-	export let disabled = false;
-	/** @type {'primary'|'danger'} */
-	export let variant = 'primary';
-	/** @type {'submit'|'button'} */
-	export let type = 'submit';
+	/** @type {{ size?: string, isSubmitting?: boolean, disabled?: boolean, variant?: 'primary'|'danger', type?: 'submit'|'button', onclick?: ((e: MouseEvent) => void) | undefined, children?: import('svelte').Snippet }} */
+	let {
+		size = 'large',
+		isSubmitting = false,
+		disabled = false,
+		variant = 'primary',
+		type = 'submit',
+		onclick = undefined,
+		children
+	} = $props();
 </script>
 
 <button
@@ -23,7 +26,7 @@
 	class:bg-red-600={variant === 'danger'}
 	class:hover:bg-red-700={variant === 'danger'}
 	class="pc-focus py-2 border border-transparent self-end text-white text-sm font-bold flex justify-center items-center uppercase rounded-md transition-colors duration-200 disabled:opacity-50 dark:disabled:opacity-60 disabled:cursor-not-allowed"
-	on:click
+	{onclick}
 >
 	{#if isSubmitting}
 		<div
@@ -31,6 +34,6 @@
 			aria-hidden="true"
 		></div>
 	{:else}
-		<slot />
+		{@render children?.()}
 	{/if}
 </button>

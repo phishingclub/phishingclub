@@ -1,10 +1,13 @@
 <script>
 	import { onMount } from 'svelte';
 
-	/** @type {*|null} */
-	export let pagination = null;
-	export let plural = '';
-	let value = pagination?.search;
+	let {
+		/** @type {*|null} */
+		pagination = null,
+		plural = ''
+	} = $props();
+	// svelte-ignore state_referenced_locally
+	let value = $state(pagination?.search);
 	let searchTimeoutID = null;
 
 	const setSearch = () => {
@@ -41,7 +44,7 @@
 		type="search"
 		aria-label={plural ? `Search ${plural}` : 'Search'}
 		bind:value
-		on:input={() => {
+		oninput={() => {
 			if (pagination && pagination.search !== null) {
 				setSearch();
 			}

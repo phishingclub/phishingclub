@@ -1,7 +1,5 @@
 <script>
-	export let size = 'w-5 h-5';
-	export let className = '';
-	export let title = 'Proxy';
+	let { size = 'w-5 h-5', className = '', title = 'Proxy' } = $props();
 </script>
 
 <svg

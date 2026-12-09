@@ -1,8 +1,11 @@
 <script>
-	export let overflowX = false;
-	// fill the available width so width="full" fields and long notices use the column
-	// instead of sizing it to their content
-	export let stretch = false;
+	let {
+		overflowX = false,
+		// fill the available width so width="full" fields and long notices use the column
+		// instead of sizing it to their content
+		stretch = false,
+		children
+	} = $props();
 </script>
 
 <div
@@ -15,5 +18,5 @@
 	class:min-w-0={overflowX || stretch}
 	class:flex-1={overflowX}
 >
-	<slot />
+	{@render children?.()}
 </div>

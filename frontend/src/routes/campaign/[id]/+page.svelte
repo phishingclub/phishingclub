@@ -1,7 +1,7 @@
 <script>
 	import { page } from '$app/stores';
 	import Note from '$lib/components/Note.svelte';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import Headline from '$lib/components/Headline.svelte';
 	import Breadcrumb from '$lib/components/Breadcrumb.svelte';
@@ -81,7 +81,7 @@
 	const appStateService = AppStateService.instance;
 
 	// bindings
-	let campaign = {
+	let campaign = $state({
 		name: null,
 		created: null,
 		sendStartAt: null,
@@ -125,32 +125,32 @@
 		notableEventName: '',
 		companyID: null,
 		company: null
-	};
+	});
 	// map of webhook id -> webhook name for display
-	let webhookMap = new BiMap({});
+	let webhookMap = $state.raw(new BiMap({}));
 	// map of script id -> script name for display
-	let scriptMap = new BiMap({});
-	let allowedFilter = null;
-	let campaignRecipients = [];
-	let campaignRecipientsHasNextPage = false;
-	let campaignEventsHasNextPage = false;
-	let recipientEventsRecipient = {
+	let scriptMap = $state.raw(new BiMap({}));
+	let allowedFilter = $state(null);
+	let campaignRecipients = $state.raw([]);
+	let campaignRecipientsHasNextPage = $state(false);
+	let campaignEventsHasNextPage = $state(false);
+	let recipientEventsRecipient = $state({
 		name: null,
 		id: null
-	};
+	});
 	let timelineEventsMap = new Map();
-	let timelineEvents = [];
-	let isTimelineGhost = true;
+	let timelineEvents = $state.raw([]);
+	let isTimelineGhost = $state(true);
 	// the event timeline plots one point per scheduled send and per event; past a few
 	// thousand it has no value and loading them all is slow, so above this the graph is
 	// skipped and a message is shown. the recipient count is the cheap upfront signal;
 	// the event loader also caps as a secondary guard
 	const MAX_TIMELINE_POINTS = 5000;
-	let timelineTooLarge = false;
-	let recipientEvents = [];
+	let timelineTooLarge = $state(false);
+	let recipientEvents = $state.raw([]);
 
 	// local state
-	let result = {
+	let result = $state({
 		recipients: 0,
 		emailsSent: 0,
 		trackingPixelLoaded: 0,
@@ -159,39 +159,40 @@
 		reported: 0,
 		trainingStarted: 0,
 		trainingCompleted: 0
-	};
+	});
 	// grouped outcome stats by position or department
-	let groupedStats = [];
-	let groupedBy = 'position';
+	let groupedStats = $state.raw([]);
+	let groupedBy = $state('position');
 	// results by group is hidden by default and loaded on demand
-	let showGroupedStats = false;
-	let groupedStatsLoading = false;
+	let showGroupedStats = $state(false);
+	let groupedStatsLoading = $state(false);
 	// true when the last grouped stats request failed
-	let groupedStatsFailed = false;
+	let groupedStatsFailed = $state(false);
 	// only offer results by group when recipients actually carry a position or
 	// department to group on; determined on the server so pagination cannot hide it
-	let hasGroupData = false;
+	let hasGroupData = $state(false);
 	// true once the group data check has finished
-	let groupDataChecked = false;
+	let groupDataChecked = $state(false);
 	// true when the group data check failed, so it is not known if there is a pool
-	let groupDataFailed = false;
+	let groupDataFailed = $state(false);
 
 	// true when the pool holds more than one template or the recipients used more
 	// than one, so a campaign whose pool shrank still shows its template results
-	let hasTemplateGroupData = false;
+	let hasTemplateGroupData = $state(false);
 	// true when the routes pick more than one language or the recipients got
 	// more than one
-	let hasLanguageGroupData = false;
+	let hasLanguageGroupData = $state(false);
 	// a campaign with more than one template shows which template each recipient got
-	$: hasPoolOfMany = (campaign.templates?.length ?? 0) > 1;
+	let hasPoolOfMany = $derived((campaign.templates?.length ?? 0) > 1);
 	// name of the campaign template for rows from before template pools, empty
 	// when that template is deleted
-	$: primaryTemplateName =
-		campaign.templates?.find((x) => x.id === campaign.templateID)?.name ?? '';
+	let primaryTemplateName = $derived(
+		campaign.templates?.find((x) => x.id === campaign.templateID)?.name ?? ''
+	);
 	// the languages Language by can give: the default first, then the other
 	// mapped languages by name. Only the settings are shown, not who got
 	// which language.
-	$: routedLanguageNames =
+	let routedLanguageNames = $derived(
 		campaign.languageRouteBy === 'language'
 			? ["Each recipient's own"]
 			: campaign.languageRouteBy
@@ -202,59 +203,54 @@
 							.map((code) => languageName(code))
 							.sort((a, b) => a.localeCompare(b))
 					]
-				: [];
+				: []
+	);
 	const LANGUAGES_INLINE_LIMIT = 4;
 	// the details card shows this many pool templates, the rest are listed in a modal
 	const POOL_INLINE_LIMIT = 2;
-	let isPoolModalVisible = false;
-	$: hasTemplatePool = hasPoolOfMany || hasTemplateGroupData;
+	let isPoolModalVisible = $state(false);
+	let hasTemplatePool = $derived(hasPoolOfMany || hasTemplateGroupData);
 	// an anonymous or anonymized campaign never shows which recipient got which template
-	$: showTemplateColumn = hasTemplatePool && !campaign.isAnonymous && !campaign.anonymizedAt;
+	let showTemplateColumn = $derived(
+		hasTemplatePool && !campaign.isAnonymous && !campaign.anonymizedAt
+	);
 	// views that would show which template a recipient got are off on an anonymous
 	// campaign with several templates. until the pool check has finished, or when
 	// it failed, an anonymous campaign hides them too
-	$: hidesRecipientTemplate =
-		!!campaign.isAnonymous && (hasTemplatePool || !groupDataChecked || groupDataFailed);
+	let hidesRecipientTemplate = $derived(
+		!!campaign.isAnonymous && (hasTemplatePool || !groupDataChecked || groupDataFailed)
+	);
 	// the email a recipient got also tells their language, so it is hidden on an
 	// anonymous campaign with several templates or languages
-	$: hidesRecipientContent =
-		hidesRecipientTemplate || (!!campaign.isAnonymous && hasLanguageGroupData);
+	let hidesRecipientContent = $derived(
+		hidesRecipientTemplate || (!!campaign.isAnonymous && hasLanguageGroupData)
+	);
 	// a campaign with more than one language shows which language each recipient
 	// got, never on an anonymous or anonymized campaign
-	$: showLanguageColumn = hasLanguageGroupData && !campaign.isAnonymous && !campaign.anonymizedAt;
+	let showLanguageColumn = $derived(
+		hasLanguageGroupData && !campaign.isAnonymous && !campaign.anonymizedAt
+	);
 	// a dialog opened while the anonymous check was pending loads its template
 	// once the check allows it
-	$: if (!hidesRecipientTemplate && isSendMessageModalVisible) {
-		loadSendMessageTemplate();
-	}
-	$: if (!hidesRecipientTemplate && isLureCodeModalVisible) {
-		loadLureCodeTemplate();
-	}
-	$: recipientTemplateHiddenTitle = groupDataFailed
-		? 'Could not check the campaign templates, retrying on the next refresh'
-		: !groupDataChecked
-			? 'Checking the campaign templates'
-			: 'Not available on an anonymous campaign with several templates';
-	$: recipientContentHiddenTitle =
+	let recipientTemplateHiddenTitle = $derived(
+		groupDataFailed
+			? 'Could not check the campaign templates, retrying on the next refresh'
+			: !groupDataChecked
+				? 'Checking the campaign templates'
+				: 'Not available on an anonymous campaign with several templates'
+	);
+	let recipientContentHiddenTitle = $derived(
 		groupDataFailed || !groupDataChecked
 			? recipientTemplateHiddenTitle
-			: 'Not available on an anonymous campaign with several templates or languages';
+			: 'Not available on an anonymous campaign with several templates or languages'
+	);
 	// the ways to group the results: position and department when recipients
 	// carry them, template with a pool, language with more than one language
-	$: groupedByOptions = [
+	let groupedByOptions = $derived([
 		...(hasGroupData ? ['position', 'department'] : []),
 		...(hasTemplatePool ? ['template'] : []),
 		...(hasLanguageGroupData ? ['language'] : [])
-	];
-	// a grouping that is gone, as template once the pool shrank, falls back to
-	// the first one left
-	$: if (groupDataChecked && groupedByOptions.length && !groupedByOptions.includes(groupedBy)) {
-		groupedBy = groupedByOptions[0];
-		// the section may already be open on the old grouping
-		if (showGroupedStats) {
-			setGroupedStats();
-		}
-	}
+	]);
 	const templateMixByLabels = {
 		department: 'Department',
 		position: 'Position',
@@ -271,12 +267,12 @@
 		language: 'Language'
 	};
 	// the results by group section title, also named by the hidden outcome tooltip
-	$: groupedStatsTitle = (() => {
+	let groupedStatsTitle = $derived.by(() => {
 		const names = groupedByOptions.map((by) => groupedByLabels[by].toLowerCase());
 		return names.length > 1
 			? `Results by ${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
 			: `Results by ${names[0] ?? 'template'}`;
-	})();
+	});
 
 	// full template objects by id, loaded when a template is opened or needed for a recipient
 	let templateCache = {};
@@ -313,7 +309,7 @@
 
 	// the template language of the templates of rows with no language stamp,
 	// such a row gets the template language
-	let templateLanguages = {};
+	let templateLanguages = $state.raw({});
 	const loadTemplateLanguages = async (rows, show) => {
 		if (!show) return;
 		const ids = [
@@ -333,7 +329,6 @@
 			}
 		}
 	};
-	$: loadTemplateLanguages(campaignRecipients, showLanguageColumn);
 	/** @param {string} id */
 	const languageOfTemplate = (id) =>
 		templateLanguages[id] ? languageName(templateLanguages[id]) : '-';
@@ -346,8 +341,8 @@
 	// a withheld outcome comes back as a negative sentinel, and a group merged for
 	// being too small is flagged suppressed. track whether any row hides an outcome
 	// so the panel can explain the dashes rather than leaving them unexplained
-	$: groupedAnyRedacted = groupedStats.some(
-		(r) => r.suppressed || groupOutcomeMetrics(r).some((v) => v < 0)
+	let groupedAnyRedacted = $derived(
+		groupedStats.some((r) => r.suppressed || groupOutcomeMetrics(r).some((v) => v < 0))
 	);
 
 	// counts group data checks so a late answer from an old check is dropped
@@ -404,28 +399,28 @@
 	const debouncedRefreshRecipientEvents = debounceTyping(() => {
 		return setRecipientEvents(recipientEventsRecipient.id);
 	});
-	let contextCompanyID = null;
-	let recipientGroupMap = new BiMap({});
+	let contextCompanyID = $state(null);
+	let recipientGroupMap = $state.raw(new BiMap({}));
 	// self managed campaign are not scheduled for sending
-	let isSelfManaged = false;
-	let initialPageLoadComplete = false;
-	let isEventsModalVisible = false;
-	let isTemplateModalVisible = false;
-	let isEventTableLoading = false;
-	let isRecipientTableLoading = false;
-	let isCloseModalVisible = false;
-	let isPauseModalVisible = false;
-	let isResumeModalVisible = false;
+	let isSelfManaged = $state(false);
+	let initialPageLoadComplete = $state(false);
+	let isEventsModalVisible = $state(false);
+	let isTemplateModalVisible = $state(false);
+	let isEventTableLoading = $state(false);
+	let isRecipientTableLoading = $state(false);
+	let isCloseModalVisible = $state(false);
+	let isPauseModalVisible = $state(false);
+	let isResumeModalVisible = $state(false);
 	// new delivery window collected when resuming a paused campaign
-	let resumeSendStartAt = null;
-	let resumeSendEndAt = null;
-	let resumeJitterMin = 0;
-	let resumeJitterMax = 0;
+	let resumeSendStartAt = $state(null);
+	let resumeSendEndAt = $state(null);
+	let resumeJitterMin = $state(0);
+	let resumeJitterMax = $state(0);
 	// distribution speed for resume, same control as the campaign scheduler: Manual
 	// lets the operator pick the finish, a fixed spacing computes the finish from the
 	// number of recipients still to send so they go out that far apart
-	let resumeSpeedIndex = 0;
-	let resumeSpreadOption = 'manual';
+	let resumeSpeedIndex = $state(0);
+	let resumeSpreadOption = $state('manual');
 	const RESUME_SPREADS = [
 		{ value: 'manual', label: 'Manual timing', ms: null },
 		{ value: '1min', label: '1 minute apart', ms: 60000 },
@@ -443,25 +438,13 @@
 	// recipients still to send, used to compute the finish for a fixed spacing. the
 	// scheduler spreads evenly across the window, so finish = start + spacing * (n - 1)
 	// makes the recipients land exactly that spacing apart
-	$: resumeRemaining = Math.max((result.recipients ?? 0) - (result.emailsSent ?? 0), 0);
+	let resumeRemaining = $derived(Math.max((result.recipients ?? 0) - (result.emailsSent ?? 0), 0));
 	// when a fixed spacing is picked, keep the finish in sync with the start and the
 	// recipient count. Manual leaves the finish to the operator.
-	$: if (isResumeModalVisible && resumeSpreadOption !== 'manual' && resumeSendStartAt) {
-		const spread = RESUME_SPREADS.find((s) => s.value === resumeSpreadOption);
-		const ms = spread ? spread.ms : null;
-		const n = Math.max(resumeRemaining, 1);
-		if (ms === 0 || n <= 1) {
-			resumeSendEndAt = resumeSendStartAt;
-		} else if (ms) {
-			resumeSendEndAt = new Date(
-				new Date(resumeSendStartAt).getTime() + (n - 1) * ms
-			).toISOString();
-		}
-	}
 	// resume scheduling mode: 'basic' is the Time Box window above, 'schedule' is the
 	// Daily Slots mode where delivery only runs on the chosen week days inside a daily
 	// time window. Same two modes offered when a campaign is created.
-	let resumeScheduleType = 'basic';
+	let resumeScheduleType = $state('basic');
 	// same delivery method picker the create campaign form uses (SelectSquare), minus
 	// Self Managed which does not apply when resuming a scheduled campaign
 	const resumeScheduleOptions = [
@@ -474,13 +457,12 @@
 		}
 	];
 	// Daily Slots state: the date range, the selected week days, and the daily hours
-	let resumeScheduledStartAt = null;
-	let resumeScheduledEndAt = null;
-	let resumeConstraintWeekDays = [];
-	let resumeConstraintStartTime = null;
-	let resumeConstraintEndTime = null;
+	let resumeScheduledStartAt = $state(null);
+	let resumeScheduledEndAt = $state(null);
+	let resumeConstraintWeekDays = $state.raw([]);
+	let resumeConstraintStartTime = $state(null);
+	let resumeConstraintEndTime = $state(null);
 	// week days that fall inside the chosen date range; a day outside it cannot be picked
-	let resumeWeekDaysAvailable = [];
 	const dayMap = {
 		0: 'Sunday',
 		1: 'Monday',
@@ -504,55 +486,47 @@
 		return Array.from(daysInRange).sort((a, b) => a - b);
 	};
 	// keep the selectable week days in step with the chosen date range
-	$: {
-		if (resumeScheduledStartAt && resumeScheduledEndAt) {
-			resumeWeekDaysAvailable = weekDaysAvailableBetween(
-				resumeScheduledStartAt,
-				resumeScheduledEndAt
-			);
-		} else {
-			resumeWeekDaysAvailable = [];
-		}
-	}
-	let isAnonymizeModalVisible = false;
-	let isAnonymizeDataModalVisible = false;
-	let isSendMessageModalVisible = false;
-	let isSetAsSentModalVisible = false;
-	let isLureCodeModalVisible = false;
-	let isSessionSushiModalVisible = false;
-	let isTrackingPixelWarningVisible = false;
-	let isGenerateReportModalVisible = false;
-	let isReportPDFEnabled = false;
+	let resumeWeekDaysAvailable = $derived(
+		resumeScheduledStartAt && resumeScheduledEndAt
+			? weekDaysAvailableBetween(resumeScheduledStartAt, resumeScheduledEndAt)
+			: []
+	);
+	let isAnonymizeModalVisible = $state(false);
+	let isAnonymizeDataModalVisible = $state(false);
+	let isSendMessageModalVisible = $state(false);
+	let isSetAsSentModalVisible = $state(false);
+	let isLureCodeModalVisible = $state(false);
+	let isSessionSushiModalVisible = $state(false);
+	let isTrackingPixelWarningVisible = $state(false);
+	let isGenerateReportModalVisible = $state(false);
+	let isReportPDFEnabled = $state(false);
 	// the shared reported CSV import dialog
-	let reportedUpload;
-	let pendingEmailPreviewRecipient = null;
+	let reportedUpload = $state.raw();
+	let pendingEmailPreviewRecipient = $state(null);
 	// formatted cookies or tokens shown in the Session Sushi import help
-	let sessionCaptureData = '';
-	let isDeleteEventAlertVisible = false;
-	let deleteEventValues = {
+	let sessionCaptureData = $state('');
+	let isDeleteEventAlertVisible = $state(false);
+	let deleteEventValues = $state({
 		id: null,
 		name: null,
 		eventName: null
-	};
+	});
 
 	// cleanup when modal is cancelled
-	$: if (!isTrackingPixelWarningVisible && pendingEmailPreviewRecipient) {
-		pendingEmailPreviewRecipient = null;
-	}
-	let sendMessageRecipient = null;
+	let sendMessageRecipient = $state(null);
 	// undefined while loading, null when the recipient's template is deleted and
 	// TEMPLATE_LOAD_ERROR when it could not be loaded
-	let sendMessageTemplate = undefined;
-	let setAsSentRecipient = null;
-	let lureCodeRecipient = null;
+	let sendMessageTemplate = $state.raw(undefined);
+	let setAsSentRecipient = $state(null);
+	let lureCodeRecipient = $state(null);
 	// undefined while loading, null when the recipient's template is deleted and
 	// TEMPLATE_LOAD_ERROR when it could not be loaded
-	let lureCodeTemplate = undefined;
-	let lureCodeValue = '';
-	let lureCodeError = '';
+	let lureCodeTemplate = $state.raw(undefined);
+	let lureCodeValue = $state('');
+	let lureCodeError = $state('');
 	/** set when the requested code is held by another recipient */
-	let lureCodeConflict = null;
-	let lureCodeSubmitting = false;
+	let lureCodeConflict = $state(null);
+	let lureCodeSubmitting = $state(false);
 	let lastPoll3399Nano = '';
 	// how far back a timeline refresh looks for events stored with an earlier time,
 	// and how often it does, so a busy campaign is not fetched again on every tick
@@ -562,19 +536,19 @@
 
 	// live remote browser sessions
 	/** @type {Map<string, {crID: string, campaignID: string, recipientID: string, createdAt: string, victimConnected: boolean, canStream: boolean}>} */
-	let liveSessions = new Map();
+	let liveSessions = $state.raw(new Map());
 	let liveSessionPollInterval = null;
-	let streamModalVisible = false;
-	let streamCRID = '';
-	let streamControlMode = false;
-	let streamEmail = '';
-	let isTerminateSessionAlertVisible = false;
+	let streamModalVisible = $state(false);
+	let streamCRID = $state('');
+	let streamControlMode = $state(false);
+	let streamEmail = $state('');
+	let isTerminateSessionAlertVisible = $state(false);
 	let terminateSessionCRID = '';
 
 	// reporting inbox that covers this campaign: the company inbox, or the global one
 	// for a campaign without a company. null when none is configured or not readable.
-	let reportInbox = null;
-	let reportInboxNow = Date.now();
+	let reportInbox = $state.raw(null);
+	let reportInboxNow = $state(Date.now());
 	let reportInboxNowInterval = null;
 	// keeps anonymizeNow current, see anonymizeDue
 	let anonymizeClockInterval = null;
@@ -1168,7 +1142,7 @@
 	};
 
 	// the template shown in the Template Details modal
-	let modalTemplate = null;
+	let modalTemplate = $state.raw(null);
 
 	// true while the Template Details modal is loading its template
 	let isTemplateModalLoading = false;
@@ -1335,14 +1309,15 @@
 	};
 
 	// path the template puts in front of the code, used for the preview
-	$: campaignURLPath =
+	let campaignURLPath = $derived(
 		lureCodeTemplate && lureCodeTemplate !== TEMPLATE_LOAD_ERROR
 			? (lureCodeTemplate.urlPath || '').replace(/\/$/, '')
-			: '';
+			: ''
+	);
 
 	// a path mode campaign gives every recipient a code, so the column is worth
 	// showing even before anyone sets one by hand
-	$: showLureCodeColumn = campaign.hasCustomLureCodes || campaign.lureURLMode === 'path';
+	let showLureCodeColumn = $derived(campaign.hasCustomLureCodes || campaign.lureURLMode === 'path');
 
 	/** @param {Object} recp */
 	const showLureCodeModal = (recp) => {
@@ -1477,14 +1452,53 @@
 	};
 
 	// reactive statement to clean up send message modal state when it closes
-	$: if (!isSendMessageModalVisible && sendMessageRecipient) {
-		sendMessageRecipient = null;
-	}
+	// a grouping that is gone, as template once the pool shrank, falls back to
+	// the first one left
+	$effect.pre(() => {
+		if (groupDataChecked && groupedByOptions.length && !groupedByOptions.includes(groupedBy)) {
+			groupedBy = groupedByOptions[0];
+			// the section may already be open on the old grouping
+			if (showGroupedStats) {
+				untrack(setGroupedStats);
+			}
+		}
+	});
+	$effect.pre(() => {
+		const rows = campaignRecipients;
+		const show = showLanguageColumn;
+		untrack(() => loadTemplateLanguages(rows, show));
+	});
+	$effect.pre(() => {
+		if (isResumeModalVisible && resumeSpreadOption !== 'manual' && resumeSendStartAt) {
+			const spread = RESUME_SPREADS.find((s) => s.value === resumeSpreadOption);
+			const ms = spread ? spread.ms : null;
+			const n = Math.max(resumeRemaining, 1);
+			if (ms === 0 || n <= 1) {
+				resumeSendEndAt = resumeSendStartAt;
+			} else if (ms) {
+				resumeSendEndAt = new Date(
+					new Date(resumeSendStartAt).getTime() + (n - 1) * ms
+				).toISOString();
+			}
+		}
+	});
+	$effect.pre(() => {
+		if (!isTrackingPixelWarningVisible && pendingEmailPreviewRecipient) {
+			pendingEmailPreviewRecipient = null;
+		}
+	});
+	$effect.pre(() => {
+		if (!isSendMessageModalVisible && sendMessageRecipient) {
+			sendMessageRecipient = null;
+		}
+	});
 
 	// reactive statement to clean up set as sent modal state when it closes
-	$: if (!isSetAsSentModalVisible && setAsSentRecipient) {
-		setAsSentRecipient = null;
-	}
+	$effect.pre(() => {
+		if (!isSetAsSentModalVisible && setAsSentRecipient) {
+			setAsSentRecipient = null;
+		}
+	});
 
 	const showCloseCampaignModal = () => {
 		isCloseModalVisible = true;
@@ -1572,7 +1586,7 @@
 	};
 	// validate the active mode. Time Box checks the start and finish window; Daily Slots
 	// checks the date range, the selected week days, and the daily hours.
-	$: resumeValidationError = (() => {
+	let resumeValidationError = $derived.by(() => {
 		if (!isResumeModalVisible) {
 			return '';
 		}
@@ -1621,8 +1635,8 @@
 			return 'The finish must be in the future.';
 		}
 		return resumeFinishBeforeLimits(end);
-	})();
-	$: isResumeValid = isResumeModalVisible && !resumeValidationError;
+	});
+	let isResumeValid = $derived(isResumeModalVisible && !resumeValidationError);
 
 	const onConfirmResume = async () => {
 		let res;
@@ -1670,43 +1684,48 @@
 	// the pause action shows while there is still delivery to stop: a scheduled
 	// campaign, started or not, that is not already paused or closed, has its
 	// recipients queued and still has emails left to send
-	$: canPause =
+	let canPause = $derived(
 		!campaign.closedAt &&
-		!campaign.pausedAt &&
-		!isSelfManaged &&
-		!!campaign.sendStartAt &&
-		campaign.notableEventName !== 'campaign_pending_schedule' &&
-		result.recipients - result.emailsSent > 0;
+			!campaign.pausedAt &&
+			!isSelfManaged &&
+			!!campaign.sendStartAt &&
+			campaign.notableEventName !== 'campaign_pending_schedule' &&
+			result.recipients - result.emailsSent > 0
+	);
 	// the resume action shows while a campaign is paused and not closed
-	$: canResume = !!campaign.pausedAt && !campaign.closedAt;
+	let canResume = $derived(!!campaign.pausedAt && !campaign.closedAt);
 
 	// the data was anonymized at or after the close, so no newer data exists. A
 	// run while the campaign was open leaves the events after it, which can
 	// still be anonymized.
-	$: dataRanAfterClose =
+	let dataRanAfterClose = $derived(
 		!!campaign.closedAt &&
-		!!campaign.dataAnonymizedAt &&
-		new Date(campaign.dataAnonymizedAt) >= new Date(campaign.closedAt);
+			!!campaign.dataAnonymizedAt &&
+			new Date(campaign.dataAnonymizedAt) >= new Date(campaign.closedAt)
+	);
 	// a scheduled anonymize date has passed and the task has not finished it
 	// yet. The task runs it within seconds, until then the date is shown as
 	// running and can not be changed, a change could come too late.
-	let anonymizeNow = Date.now();
-	$: anonymizeDue =
+	let anonymizeNow = $state(Date.now());
+	let anonymizeDue = $derived(
 		!campaign.anonymizedAt &&
-		!!campaign.anonymizeAt &&
-		new Date(campaign.anonymizeAt).getTime() <= anonymizeNow;
-	$: dataAnonymizeDue =
+			!!campaign.anonymizeAt &&
+			new Date(campaign.anonymizeAt).getTime() <= anonymizeNow
+	);
+	let dataAnonymizeDue = $derived(
 		!campaign.anonymizedAt &&
-		dataSchedulePending &&
-		new Date(campaign.dataAnonymizeAt).getTime() <= anonymizeNow;
+			dataSchedulePending &&
+			new Date(campaign.dataAnonymizeAt).getTime() <= anonymizeNow
+	);
 
 	// a data anonymize date that has not run yet. After a run after the close
 	// there is nothing left to scrub, so a later date does not run.
-	$: dataSchedulePending =
+	let dataSchedulePending = $derived(
 		!dataRanAfterClose &&
-		!!campaign.dataAnonymizeAt &&
-		(!campaign.dataAnonymizedAt ||
-			new Date(campaign.dataAnonymizedAt) < new Date(campaign.dataAnonymizeAt));
+			!!campaign.dataAnonymizeAt &&
+			(!campaign.dataAnonymizedAt ||
+				new Date(campaign.dataAnonymizedAt) < new Date(campaign.dataAnonymizeAt))
+	);
 
 	const showAnonymizeModal = () => {
 		isAnonymizeModalVisible = true;
@@ -1726,14 +1745,14 @@
 
 	// schedule an anonymize of a closed campaign for later. kind is 'all' for
 	// the recipients or 'data' for the collected data
-	let isScheduleAnonymizeModalVisible = false;
-	let scheduleAnonymizeKind = 'all';
-	let scheduleAnonymizeChoice = '14d';
-	let scheduleAnonymizeCustomAt = null;
+	let isScheduleAnonymizeModalVisible = $state(false);
+	let scheduleAnonymizeKind = $state('all');
+	let scheduleAnonymizeChoice = $state('14d');
+	let scheduleAnonymizeCustomAt = $state(null);
 	// days after close from the company or global defaults, null when there is none
-	let scheduleAnonymizeDefaultDays = null;
+	let scheduleAnonymizeDefaultDays = $state(null);
 	// the time the modal was opened, the presets count from it
-	let scheduleAnonymizeNow = Date.now();
+	let scheduleAnonymizeNow = $state(Date.now());
 
 	// a date some days after base, cut to the minute like the server does
 	const daysFromNow = (days, base) => {
@@ -1757,14 +1776,15 @@
 		d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 	// the date already set for the kind shown in the modal, empty when none
-	$: scheduleAnonymizeCurrentAt =
+	let scheduleAnonymizeCurrentAt = $derived(
 		scheduleAnonymizeKind === 'all'
 			? campaign.anonymizeAt || ''
 			: dataSchedulePending
 				? campaign.dataAnonymizeAt
-				: '';
+				: ''
+	);
 
-	$: scheduleAnonymizeOptions = (() => {
+	let scheduleAnonymizeOptions = $derived.by(() => {
 		const in14 = daysFromNow(14, scheduleAnonymizeNow);
 		const in1m = monthFromNow(scheduleAnonymizeNow);
 		const options = [
@@ -1781,26 +1801,31 @@
 			options.push({ label: 'Company default', value: 'default', at: defaultAt });
 		}
 		return options;
-	})();
+	});
 
 	// a preset fills the date field, and a date typed in the field is the
 	// custom choice, so the modal keeps the same layout for both
-	$: scheduleAnonymizePresetAt =
-		scheduleAnonymizeOptions.find((o) => o.value === scheduleAnonymizeChoice)?.at || null;
-	$: if (scheduleAnonymizeChoice !== 'custom' && scheduleAnonymizePresetAt) {
-		scheduleAnonymizeCustomAt = scheduleAnonymizePresetAt.toString();
-	}
+	let scheduleAnonymizePresetAt = $derived(
+		scheduleAnonymizeOptions.find((o) => o.value === scheduleAnonymizeChoice)?.at || null
+	);
+	$effect.pre(() => {
+		if (scheduleAnonymizeChoice !== 'custom' && scheduleAnonymizePresetAt) {
+			scheduleAnonymizeCustomAt = scheduleAnonymizePresetAt.toString();
+		}
+	});
 
-	$: scheduleAnonymizeAt =
+	let scheduleAnonymizeAt = $derived(
 		scheduleAnonymizeChoice === 'custom'
 			? scheduleAnonymizeCustomAt
 				? new Date(scheduleAnonymizeCustomAt)
 				: null
-			: scheduleAnonymizePresetAt;
-	$: isScheduleAnonymizeValid =
+			: scheduleAnonymizePresetAt
+	);
+	let isScheduleAnonymizeValid = $derived(
 		!!scheduleAnonymizeAt &&
-		!isNaN(scheduleAnonymizeAt.getTime()) &&
-		scheduleAnonymizeAt.getTime() > Date.now();
+			!isNaN(scheduleAnonymizeAt.getTime()) &&
+			scheduleAnonymizeAt.getTime() > Date.now()
+	);
 
 	const showScheduleAnonymizeModal = async (kind) => {
 		scheduleAnonymizeKind = kind;
@@ -2024,7 +2049,7 @@
 		}
 	};
 
-	let isReportPDFDisabledModalVisible = false;
+	let isReportPDFDisabledModalVisible = $state(false);
 
 	const onClickGenerateReport = () => {
 		if (!isReportPDFEnabled) {
@@ -2043,9 +2068,9 @@
 		}
 	};
 
-	let isSendReportModalVisible = false;
+	let isSendReportModalVisible = $state(false);
 	// whether a usable report delivery config exists (company or global fallback)
-	let canSendReport = false;
+	let canSendReport = $state(false);
 
 	const loadReportDeliveryConfig = async () => {
 		try {
@@ -2090,16 +2115,15 @@
 
 	// the inbox row shows only when the inbox for this campaign's scope is enabled;
 	// the inbox skips closed campaigns
-	$: showReportInboxRow = !!(
-		reportInbox?.enabled &&
-		reportInboxStatus(reportInbox, reportInboxNow) &&
-		!campaign.closedAt
+	let showReportInboxRow = $derived(
+		!!(reportInbox?.enabled && reportInboxStatus(reportInbox, reportInboxNow) && !campaign.closedAt)
 	);
-	$: showImportReportedRow =
-		!campaign.anonymizedAt && campaign.notableEventName !== 'campaign_pending_schedule';
+	let showImportReportedRow = $derived(
+		!campaign.anonymizedAt && campaign.notableEventName !== 'campaign_pending_schedule'
+	);
 	// the global inbox is only managed in the global context, so a global campaign
 	// viewed in a company context gets no link
-	$: reportInboxSettingsHref = inboxSettingsHref(campaign.companyID, contextCompanyID);
+	let reportInboxSettingsHref = $derived(inboxSettingsHref(campaign.companyID, contextCompanyID));
 
 	const onClickSendReport = () => {
 		if (!isReportPDFEnabled) {
@@ -2300,7 +2324,7 @@
 		value: Math.round((part / base) * 100),
 		baseValue: base
 	});
-	$: resultTiles = (() => {
+	let resultTiles = $derived.by(() => {
 		const r = result;
 		const shares = (v, steps) =>
 			steps.map(([label, base]) => ({ ...pct(v, base), relativeTo: label }));
@@ -2395,7 +2419,18 @@
 			}
 		}
 		return list;
-	})();
+	});
+
+	$effect.pre(() => {
+		if (!hidesRecipientTemplate && isSendMessageModalVisible) {
+			untrack(loadSendMessageTemplate);
+		}
+	});
+	$effect.pre(() => {
+		if (!hidesRecipientTemplate && isLureCodeModalVisible) {
+			untrack(loadLureCodeTemplate);
+		}
+	});
 </script>
 
 <HeadTitle title="Campaign {campaign.name ? ` - ${campaign.name}` : ''}" />
@@ -2428,7 +2463,7 @@
 								variant={canResume ? 'secondary' : 'primary'}
 								icon="edit"
 								disabled={campaignUpdateDisabledAndTitle(campaign).disabled}
-								on:click={onClickUpdateCampaign}
+								onclick={onClickUpdateCampaign}
 							>
 								Update
 							</ActionButton>
@@ -2440,7 +2475,7 @@
 								variant="secondary"
 								icon="pause"
 								disabled={isContextMismatch()}
-								on:click={showPauseModal}
+								onclick={showPauseModal}
 							>
 								Pause
 							</ActionButton>
@@ -2452,19 +2487,19 @@
 								variant="primary"
 								icon="play"
 								disabled={isContextMismatch()}
-								on:click={showResumeModal}
+								onclick={showResumeModal}
 							>
 								Resume
 							</ActionButton>
 						</div>
 					{/if}
 					<TableDropDownEllipsis text="Export" label="Export campaign data">
-						<TableDropDownButton name="Report" on:click={onClickGenerateReport} />
+						<TableDropDownButton name="Report" onclick={onClickGenerateReport} />
 						{#if canSendReport}
-							<TableDropDownButton name="Send Report" on:click={onClickSendReport} />
+							<TableDropDownButton name="Send Report" onclick={onClickSendReport} />
 						{/if}
-						<TableDropDownButton name="Events" on:click={onClickExportEvents} />
-						<TableDropDownButton name="Submitters" on:click={onClickExportSubmissions} />
+						<TableDropDownButton name="Events" onclick={onClickExportEvents} />
+						<TableDropDownButton name="Submitters" onclick={onClickExportSubmissions} />
 					</TableDropDownEllipsis>
 					{#if !campaign.closedAt && !campaign.anonymizedAt}
 						<div title={contextTitle(campaign)}>
@@ -2472,7 +2507,7 @@
 								variant="danger-outline"
 								icon="close"
 								disabled={isContextMismatch()}
-								on:click={showCloseCampaignModal}
+								onclick={showCloseCampaignModal}
 							>
 								Close
 							</ActionButton>
@@ -2537,7 +2572,7 @@
 					<button
 						type="button"
 						class="text-sm font-medium text-cta-blue hover:underline dark:text-highlight-blue transition-colors duration-200"
-						on:click={() => (showGroupedStats ? (showGroupedStats = false) : showGroupedResults())}
+						onclick={() => (showGroupedStats ? (showGroupedStats = false) : showGroupedResults())}
 						>{showGroupedStats ? 'Hide' : 'Show'}</button
 					>
 				</div>
@@ -2553,7 +2588,7 @@
 									? 'bg-cta-blue text-white'
 									: 'bg-grayblue-light dark:bg-gray-800/60 text-slate-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700/60'}"
 								aria-pressed={groupedBy === 'position'}
-								on:click={() => onChangeGroupedBy('position')}>Position</button
+								onclick={() => onChangeGroupedBy('position')}>Position</button
 							>
 							<button
 								type="button"
@@ -2562,7 +2597,7 @@
 									? 'bg-cta-blue text-white'
 									: 'bg-grayblue-light dark:bg-gray-800/60 text-slate-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700/60'}"
 								aria-pressed={groupedBy === 'department'}
-								on:click={() => onChangeGroupedBy('department')}>Department</button
+								onclick={() => onChangeGroupedBy('department')}>Department</button
 							>
 						{/if}
 						{#if hasTemplatePool}
@@ -2573,7 +2608,7 @@
 									? 'bg-cta-blue text-white'
 									: 'bg-grayblue-light dark:bg-gray-800/60 text-slate-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700/60'}"
 								aria-pressed={groupedBy === 'template'}
-								on:click={() => onChangeGroupedBy('template')}>Template</button
+								onclick={() => onChangeGroupedBy('template')}>Template</button
 							>
 						{/if}
 						{#if hasLanguageGroupData}
@@ -2584,7 +2619,7 @@
 									? 'bg-cta-blue text-white'
 									: 'bg-grayblue-light dark:bg-gray-800/60 text-slate-600 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-700/60'}"
 								aria-pressed={groupedBy === 'language'}
-								on:click={() => onChangeGroupedBy('language')}>Language</button
+								onclick={() => onChangeGroupedBy('language')}>Language</button
 							>
 						{/if}
 					</div>
@@ -2614,7 +2649,7 @@
 							<button
 								type="button"
 								class="text-sm font-medium text-cta-blue hover:underline dark:text-highlight-blue transition-colors duration-200"
-								on:click={setGroupedStats}>Retry</button
+								onclick={setGroupedStats}>Retry</button
 							>
 						</div>
 					{:else}
@@ -2721,14 +2756,14 @@
 									<button
 										type="button"
 										class="pc-focus rounded-sm text-cta-blue dark:text-highlight-blue hover:underline text-right"
-										on:click={() => openTemplateModal(poolTemplate.id)}>{poolTemplate.name}</button
+										onclick={() => openTemplateModal(poolTemplate.id)}>{poolTemplate.name}</button
 									>{#if i !== Math.min(campaign.templates.length, POOL_INLINE_LIMIT) - 1},&nbsp;{/if}
 								{/each}
 								{#if campaign.templates.length > POOL_INLINE_LIMIT}
 									<button
 										type="button"
 										class="pc-focus rounded-sm block ml-auto text-cta-blue dark:text-highlight-blue hover:underline"
-										on:click={() => (isPoolModalVisible = true)}
+										onclick={() => (isPoolModalVisible = true)}
 										>+{campaign.templates.length - POOL_INLINE_LIMIT} more</button
 									>
 								{/if}
@@ -2741,7 +2776,7 @@
 							<button
 								type="button"
 								class="pc-focus rounded-sm text-cta-blue dark:text-highlight-blue hover:underline text-right"
-								on:click={() => {
+								onclick={() => {
 									openTemplateModal(campaign.template.id);
 								}}
 							>
@@ -2981,7 +3016,7 @@
 									{formatTimeConstraint(localSlots.endTime, $timeFormat)}
 								</span>
 								<button
-									on:click={() => timeFormat.update((f) => !f)}
+									onclick={() => timeFormat.update((f) => !f)}
 									class="ml-auto text-xs px-2 py-1 rounded border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-400"
 								>
 									{$timeFormat ? '12h' : '24h'}
@@ -3027,7 +3062,7 @@
 											variant="secondary"
 											icon="upload"
 											disabled={isContextMismatch()}
-											on:click={() => reportedUpload?.pick()}
+											onclick={() => reportedUpload?.pick()}
 										>
 											Import Reported
 										</ActionButton>
@@ -3080,27 +3115,28 @@
 											variant="danger-outline"
 											disabled={isContextMismatch()}
 										>
-											<svg
-												slot="icon"
-												xmlns="http://www.w3.org/2000/svg"
-												class="h-4 w-4"
-												aria-hidden="true"
-												fill="none"
-												viewBox="0 0 24 24"
-												stroke="currentColor"
-											>
-												<path
-													stroke-linecap="round"
-													stroke-linejoin="round"
-													stroke-width="2"
-													d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"
-												/>
-											</svg>
-											<TableDropDownButton name="Anonymize Now" on:click={showAnonymizeModal} />
+											{#snippet icon()}
+												<svg
+													xmlns="http://www.w3.org/2000/svg"
+													class="h-4 w-4"
+													aria-hidden="true"
+													fill="none"
+													viewBox="0 0 24 24"
+													stroke="currentColor"
+												>
+													<path
+														stroke-linecap="round"
+														stroke-linejoin="round"
+														stroke-width="2"
+														d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"
+													/>
+												</svg>
+											{/snippet}
+											<TableDropDownButton name="Anonymize Now" onclick={showAnonymizeModal} />
 											{#if !anonymizeDue}
 												<TableDropDownButton
 													name={campaign.anonymizeAt ? 'Change Schedule' : 'Schedule Anonymize'}
-													on:click={() => showScheduleAnonymizeModal('all')}
+													onclick={() => showScheduleAnonymizeModal('all')}
 												/>
 											{/if}
 										</TableDropDownEllipsis>
@@ -3109,7 +3145,7 @@
 											variant="danger-outline"
 											icon="anonymize"
 											disabled={isContextMismatch()}
-											on:click={showAnonymizeModal}
+											onclick={showAnonymizeModal}
 										>
 											Anonymize All
 										</ActionButton>
@@ -3154,27 +3190,28 @@
 											variant="danger-outline"
 											disabled={isContextMismatch()}
 										>
-											<svg
-												slot="icon"
-												xmlns="http://www.w3.org/2000/svg"
-												class="h-4 w-4"
-												aria-hidden="true"
-												fill="none"
-												viewBox="0 0 24 24"
-												stroke="currentColor"
-											>
-												<path
-													stroke-linecap="round"
-													stroke-linejoin="round"
-													stroke-width="2"
-													d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"
-												/>
-											</svg>
-											<TableDropDownButton name="Anonymize Now" on:click={showAnonymizeDataModal} />
+											{#snippet icon()}
+												<svg
+													xmlns="http://www.w3.org/2000/svg"
+													class="h-4 w-4"
+													aria-hidden="true"
+													fill="none"
+													viewBox="0 0 24 24"
+													stroke="currentColor"
+												>
+													<path
+														stroke-linecap="round"
+														stroke-linejoin="round"
+														stroke-width="2"
+														d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"
+													/>
+												</svg>
+											{/snippet}
+											<TableDropDownButton name="Anonymize Now" onclick={showAnonymizeDataModal} />
 											{#if !dataAnonymizeDue}
 												<TableDropDownButton
 													name={dataSchedulePending ? 'Change Schedule' : 'Schedule Anonymize'}
-													on:click={() => showScheduleAnonymizeModal('data')}
+													onclick={() => showScheduleAnonymizeModal('data')}
 												/>
 											{/if}
 										</TableDropDownEllipsis>
@@ -3183,7 +3220,7 @@
 											variant="danger-outline"
 											icon="anonymize"
 											disabled={isContextMismatch()}
-											on:click={showAnonymizeDataModal}
+											onclick={showAnonymizeDataModal}
 										>
 											Anonymize Data
 										</ActionButton>
@@ -3267,7 +3304,7 @@
 							<EventDataCell
 								data={event.data}
 								eventName={campaign.eventTypesIDToNameMap[event.eventID]}
-								on:capture={(e) => showSessionCapture(e.detail)}
+								oncapture={(formatted) => showSessionCapture(formatted)}
 							/>
 						</TableCell>
 						<TableCell>
@@ -3283,7 +3320,7 @@
 						<TableCellAction>
 							<TableDropDownEllipsis>
 								<TableDeleteButton
-									on:click={() => openDeleteEventAlert(event)}
+									onclick={() => openDeleteEventAlert(event)}
 									disabled={!!campaign.closedAt || !!campaign.anonymizedAt || isContextMismatch()}
 									title={isContextMismatch()
 										? campaign.companyID
@@ -3350,16 +3387,16 @@
 										{#if ls.canStream}
 											<TableDropDownButton
 												name="View"
-												on:click={() => openStreamModal(recp.id, false, recp.recipient?.email)}
+												onclick={() => openStreamModal(recp.id, false, recp.recipient?.email)}
 											/>
 											<TableDropDownButton
 												name="Control"
-												on:click={() => openStreamModal(recp.id, true, recp.recipient?.email)}
+												onclick={() => openStreamModal(recp.id, true, recp.recipient?.email)}
 											/>
 										{/if}
 										<TableDropDownButton
 											name="Terminate"
-											on:click={() => openTerminateAlert(recp.id)}
+											onclick={() => openTerminateAlert(recp.id)}
 										/>
 									</LiveSessionBadgeDropdown>
 								{/if}
@@ -3371,7 +3408,7 @@
 							<TableCell>
 								{#if recp?.recipient?.email}
 									<button
-										on:click={() => openEventsModal(recp.recipientID)}
+										onclick={() => openEventsModal(recp.recipientID)}
 										class="block w-full py-1 text-left"
 										title={recp.recipient.email}
 									>
@@ -3417,7 +3454,7 @@
 						{:else}
 							<TableCell>
 								<button
-									on:click={() => openEventsModal(recp.recipientID)}
+									onclick={() => openEventsModal(recp.recipientID)}
 									class="block w-full py-1 text-left"
 								>
 									{recp.recipient?.firstName ?? ''}
@@ -3425,7 +3462,7 @@
 							</TableCell>
 							<TableCell>
 								<button
-									on:click={() => openEventsModal(recp.recipientID)}
+									onclick={() => openEventsModal(recp.recipientID)}
 									class="block w-full py-1 text-left"
 								>
 									{recp.recipient?.lastName ?? ''}
@@ -3494,7 +3531,7 @@
 									<TableViewButton
 										name="Events"
 										disabled={!recp.recipient}
-										on:click={() => openEventsModal(recp.recipientID)}
+										onclick={() => openEventsModal(recp.recipientID)}
 									/>
 
 									<TableDropDownButton
@@ -3514,7 +3551,7 @@
 															: recp.sent
 																? `Send message again`
 																: `Send message to recipient`}
-										on:click={() => showSendMessageModal(recp.id, recp.recipient)}
+										onclick={() => showSendMessageModal(recp.id, recp.recipient)}
 										disabled={!!campaign.closedAt ||
 											recp.cancelledAt ||
 											!recp.recipient ||
@@ -3541,7 +3578,7 @@
 														: !recp.recipient
 															? 'Recipient not available'
 															: ''}
-										on:click={() => onClickCopyURL(recp.id)}
+										onclick={() => onClickCopyURL(recp.id)}
 									/>
 									<TableUpdateButton
 										name="Set custom lure URL"
@@ -3562,7 +3599,7 @@
 														: recp.sentAt || recp.sent
 															? 'Changing this will break the link already sent to this recipient'
 															: 'Choose the identifier used in this recipient lure URL'}
-										on:click={() => showLureCodeModal(recp)}
+										onclick={() => showLureCodeModal(recp)}
 									/>
 									<TableUpdateButton
 										name="Copy email content"
@@ -3582,7 +3619,7 @@
 													: campaign.anonymizedAt
 														? 'Campaign is anonymized'
 														: ''}
-										on:click={() => onClickCopyEmailContent(recp.id)}
+										onclick={() => onClickCopyEmailContent(recp.id)}
 									/>
 
 									{#if !campaign.sendStartAt}
@@ -3596,7 +3633,7 @@
 												: recp.closedAt
 													? 'Campaign is closed'
 													: ''}
-											on:click={() => onClickSetEmailSent(recp.id, recp.recipient)}
+											onclick={() => onClickSetEmailSent(recp.id, recp.recipient)}
 											disabled={!!campaign.closedAt ||
 												recp.cancelledAt ||
 												!recp.recipient ||
@@ -3623,23 +3660,23 @@
 														: !recp.recipient
 															? 'Recipient not available'
 															: ''}
-										on:click={() => onClickPreviewEmail(recp.id)}
+										onclick={() => onClickPreviewEmail(recp.id)}
 									/>
 									{#if liveSessions.has(recp.id)}
 										{@const ls = liveSessions.get(recp.id)}
 										{#if ls.canStream}
 											<TableViewButton
 												name="View remote session"
-												on:click={() => openStreamModal(recp.id, false, recp.recipient?.email)}
+												onclick={() => openStreamModal(recp.id, false, recp.recipient?.email)}
 											/>
 											<TableDropDownButton
 												name="Control remote session"
-												on:click={() => openStreamModal(recp.id, true, recp.recipient?.email)}
+												onclick={() => openStreamModal(recp.id, true, recp.recipient?.email)}
 											/>
 										{/if}
 										<TableDropDownButton
 											name="Terminate remote session"
-											on:click={() => openTerminateAlert(recp.id)}
+											onclick={() => openTerminateAlert(recp.id)}
 										/>
 									{/if}
 								</TableDropDownEllipsis>
@@ -3655,10 +3692,6 @@
 		crID={streamCRID}
 		controlMode={streamControlMode}
 		email={streamEmail}
-		on:closed={() => {
-			streamModalVisible = false;
-			refreshLiveSessions();
-		}}
 	/>
 
 	<Alert
@@ -3685,7 +3718,7 @@
 						<button
 							type="button"
 							class="pc-focus rounded-sm text-cta-blue dark:text-highlight-blue hover:underline text-left"
-							on:click={() => {
+							onclick={() => {
 								isPoolModalVisible = false;
 								openTemplateModal(poolTemplate.id);
 							}}>{poolTemplate.name}</button
@@ -3702,12 +3735,12 @@
 		events={recipientEvents}
 		eventNames={campaign.eventTypesIDToNameMap}
 		pagination={recipientEventsTableParams}
-		on:capture={(e) => showSessionCapture(e.detail)}
+		oncapture={(formatted) => showSessionCapture(formatted)}
 	>
-		<svelte:fragment slot="actions" let:event>
+		{#snippet actions(event)}
 			<TableDropDownEllipsis>
 				<TableDeleteButton
-					on:click={() => openDeleteEventAlert(event)}
+					onclick={() => openDeleteEventAlert(event)}
 					disabled={!!campaign.closedAt || !!campaign.anonymizedAt || isContextMismatch()}
 					title={isContextMismatch()
 						? campaign.companyID
@@ -3720,7 +3753,7 @@
 								: 'Delete event'}
 				/>
 			</TableDropDownEllipsis>
-		</svelte:fragment>
+		{/snippet}
 	</RecipientEventsModal>
 
 	<Modal
@@ -4014,7 +4047,7 @@
 							max={RESUME_SPREADS.length - 1}
 							bind:value={resumeSpeedIndex}
 							class="w-full h-2 bg-gray-200 dark:bg-gray-700 rounded-lg appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-blue-600 [&::-webkit-slider-thumb]:cursor-pointer hover:[&::-webkit-slider-thumb]:bg-blue-700 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-blue-600 [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:cursor-pointer hover:[&::-moz-range-thumb]:bg-blue-700 transition-colors duration-200"
-							on:input={(event) => {
+							oninput={(event) => {
 								resumeSpeedIndex = parseInt(event.currentTarget.value);
 								resumeSpreadOption = RESUME_SPREADS[resumeSpeedIndex].value;
 							}}
@@ -4075,7 +4108,7 @@
 							>
 								<input
 									type="checkbox"
-									on:change={() => {
+									onchange={() => {
 										if (resumeConstraintWeekDays.includes(dayInt)) {
 											resumeConstraintWeekDays = resumeConstraintWeekDays.filter(
 												(d) => d !== dayInt
@@ -4189,7 +4222,7 @@
 					<StatusBadge tone="scheduled"
 						>Scheduled {longDateTime(new Date(scheduleAnonymizeCurrentAt))}</StatusBadge
 					>
-					<ActionButton variant="secondary" icon="reset" on:click={onClickClearAnonymizeSchedule}>
+					<ActionButton variant="secondary" icon="reset" onclick={onClickClearAnonymizeSchedule}>
 						Clear schedule
 					</ActionButton>
 				</div>
@@ -4353,7 +4386,7 @@
 							<button
 								type="button"
 								disabled={lureCodeSubmitting}
-								on:click={() => submitLureCode(true)}
+								onclick={() => submitLureCode(true)}
 								class="pc-focus rounded-md border border-cta-blue px-4 py-2 font-medium text-cta-blue bg-white hover:bg-blue-50 dark:bg-gray-800 dark:border-highlight-blue dark:text-blue-200 dark:hover:bg-highlight-blue/20 disabled:opacity-50 transition-colors duration-200"
 							>
 								Reclaim
@@ -4365,7 +4398,7 @@
 				<div class="mt-8 pt-4 flex justify-end gap-3 border-t border-gray-200 dark:border-gray-700">
 					<button
 						type="button"
-						on:click={closeLureCodeModal}
+						onclick={closeLureCodeModal}
 						class="rounded-md px-4 py-2 font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors duration-200"
 					>
 						Cancel
@@ -4373,7 +4406,7 @@
 					<button
 						type="button"
 						disabled={lureCodeSubmitting}
-						on:click={() => submitLureCode(false)}
+						onclick={() => submitLureCode(false)}
 						class="rounded-md bg-cta-blue dark:bg-blue-700 px-6 py-2 font-medium text-white hover:bg-blue-700 dark:hover:bg-blue-600 disabled:opacity-50 transition-colors duration-200"
 					>
 						Save

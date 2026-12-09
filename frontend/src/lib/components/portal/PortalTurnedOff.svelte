@@ -1,8 +1,7 @@
 <script>
 	// shown in a page when the record exists but the portal policy turned its
 	// view off; a hidden or missing record shows PortalNotFound instead
-	export let back = '/dashboard/';
-	export let backLabel = 'Back to the dashboard';
+	let { back = '/dashboard/', backLabel = 'Back to the dashboard' } = $props();
 </script>
 
 <div class="py-16 text-center">

@@ -1,12 +1,11 @@
 <script>
 	import { onMount } from 'svelte';
 
-	export let paginator;
+	let { paginator, hasNextPage = true } = $props();
 
-	let currentPage = paginator.currentPage;
+	// svelte-ignore state_referenced_locally
+	let currentPage = $state(paginator.currentPage);
 	let urlWithoutParams = window.location.href.split('?')[0];
-
-	export let hasNextPage = true;
 
 	const nextPage = async () => {
 		currentPage = paginator.next();
@@ -44,7 +43,7 @@
 </script>
 
 {#if currentPage === 1 && !hasNextPage}
-	<div class="mb-8 mt-4" />
+	<div class="mb-8 mt-4"></div>
 {:else}
 	<nav aria-label="Pagination" class="flex items-center gap-2 mb-8 mt-4">
 		<button
@@ -53,7 +52,10 @@
 			title="Previous page"
 			class="pc-focus inline-flex items-center justify-center w-10 h-10 rounded-md bg-cta-blue text-white hover:bg-active-blue disabled:bg-gray-200 disabled:text-gray-500 dark:disabled:bg-gray-800 dark:disabled:text-gray-500 disabled:cursor-not-allowed transition-colors duration-200"
 			disabled={currentPage === 1}
-			on:click|preventDefault={previousPage}
+			onclick={(e) => {
+				e.preventDefault();
+				previousPage();
+			}}
 		>
 			<svg class="w-5 h-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
 				<path
@@ -75,7 +77,10 @@
 			title="Next page"
 			class="pc-focus inline-flex items-center justify-center w-10 h-10 rounded-md bg-cta-blue text-white hover:bg-active-blue disabled:bg-gray-200 disabled:text-gray-500 dark:disabled:bg-gray-800 dark:disabled:text-gray-500 disabled:cursor-not-allowed transition-colors duration-200"
 			disabled={!hasNextPage}
-			on:click|preventDefault={nextPage}
+			onclick={(e) => {
+				e.preventDefault();
+				nextPage();
+			}}
 		>
 			<svg class="w-5 h-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
 				<path

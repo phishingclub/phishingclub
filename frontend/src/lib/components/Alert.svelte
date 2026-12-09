@@ -1,4 +1,4 @@
-<script context="module">
+<script module>
 	let alertCounter = 0;
 </script>
 
@@ -11,37 +11,41 @@
 	import { beforeNavigate } from '$app/navigation';
 	import FormError from './FormError.svelte';
 
-	export let visible = true;
-	export let verification = null;
-	export let noCancel = false;
-	export let headline = 'Confirm';
-	export let cancel = 'Cancel';
-	export let ok = 'Yes, proceed';
-	// greys and blocks the confirm button while the action cannot proceed, for example an
-	// install whose bundle references packages that no longer exist on the registry.
-	export let okDisabled = false;
-	// focus the first text field when the alert opens, as a typed confirmation
-	// needs. When false the alert focuses its cancel button instead.
-	export let focusInput = true;
-	export let onConfirm;
-	// 'destructive' (red, warning icon) suits remove and uninstall, 'affirmative'
-	// (blue, no icon) suits positive actions like install and update.
-	export let tone = 'destructive';
-	$: isDestructive = tone !== 'affirmative';
+	let {
+		visible = $bindable(),
+		verification = null,
+		noCancel = false,
+		headline = 'Confirm',
+		cancel = 'Cancel',
+		ok = 'Yes, proceed',
+		// greys and blocks the confirm button while the action cannot proceed, for example an
+		// install whose bundle references packages that no longer exist on the registry.
+		okDisabled = false,
+		// focus the first text field when the alert opens, as a typed confirmation
+		// needs. When false the alert focuses its cancel button instead.
+		focusInput = true,
+		onConfirm,
+		// 'destructive' (red, warning icon) suits remove and uninstall, 'affirmative'
+		// (blue, no icon) suits positive actions like install and update.
+		tone = 'destructive',
+		children = undefined
+	} = $props();
+	if (visible === undefined) visible = true;
+	const isDestructive = $derived(tone !== 'affirmative');
 
 	const alertID = `alert-${++alertCounter}`;
-	let isLoading = false;
-	let error = '';
+	let isLoading = $state(false);
+	let error = $state('');
 	// typed value when verification is required before confirming
-	let verificationText = '';
-	let alertElement;
+	let verificationText = $state('');
+	let alertElement = $state();
 	let previousActiveElement;
 	let focusableElements = [];
 	let firstFocusableElement;
 	let lastFocusableElement;
 	let alertInitialized = false;
 
-	$: {
+	$effect(() => {
 		if (visible && !alertInitialized) {
 			window.addEventListener('keydown', keyHandler);
 			// prevent body scrolling when alert is open
@@ -55,7 +59,7 @@
 			handleAlertClose();
 			alertInitialized = false;
 		}
-	}
+	});
 
 	const keyHandler = (e) => {
 		if (e.key === 'Escape') {
@@ -209,7 +213,11 @@
 			// Ensure body scrolling is restored when component is destroyed
 			document.body.style.overflow = '';
 			// Restore focus if alert was open when component was destroyed
-			if (visible && previousActiveElement && typeof previousActiveElement.focus === 'function') {
+			if (
+				alertInitialized &&
+				previousActiveElement &&
+				typeof previousActiveElement.focus === 'function'
+			) {
 				previousActiveElement.focus();
 			}
 			error = '';
@@ -271,7 +279,7 @@
 	<div
 		transition:fade={{ duration: 150 }}
 		class="fixed top-0 left-0 w-full h-full bg-overlay/[0.92] z-[55]"
-	/>
+	></div>
 	<div
 		class="fixed top-0 left-0 w-full h-full flex justify-center items-center z-[60] p-3 sm:p-4"
 		role="alertdialog"
@@ -308,14 +316,17 @@
 							/>
 						</svg>
 					{/if}
-					<h2 id="{alertID}-title" class="uppercase font-semibold text-xl sm:text-2xl break-words min-w-0">
+					<h2
+						id="{alertID}-title"
+						class="uppercase font-semibold text-xl sm:text-2xl break-words min-w-0"
+					>
 						{headline}
 					</h2>
 				</div>
 				<button
 					type="button"
 					class="-mr-2 inline-flex items-center justify-center w-10 h-10 shrink-0 rounded-md hover:bg-white/15 transition-colors duration-200 pc-focus-dark disabled:opacity-50"
-					on:click={close}
+					onclick={close}
 					disabled={isLoading}
 					data-close-button
 					aria-label="Close alert"
@@ -329,8 +340,8 @@
 					id="{alertID}-description"
 					class="text-gray-600 dark:text-gray-400 transition-colors duration-200"
 				>
-					{#if $$slots.default}
-						<slot />
+					{#if children}
+						{@render children()}
 					{:else}
 						Are you sure you want to proceed with this action?
 					{/if}
@@ -342,7 +353,7 @@
 							bind:value={verificationText}
 							required
 							id="confirmVerification"
-							on:keydown={(e) => {
+							onkeydown={(e) => {
 								const ele = /** @type {HTMLInputElement} */ (e.target);
 								ele.setCustomValidity('');
 							}}
@@ -365,7 +376,7 @@
 				{#if !noCancel}
 					<button
 						type="reset"
-						on:click={close}
+						onclick={close}
 						class="pc-focus min-w-[6rem] bg-transparent hover:bg-gray-100 border border-gray-300 text-slate-700 dark:bg-gray-700 dark:hover:bg-gray-600 dark:border-gray-500 dark:text-gray-100 text-sm uppercase font-bold px-4 py-2 rounded-md transition-colors duration-200"
 					>
 						{cancel}
@@ -375,7 +386,7 @@
 					isSubmitting={isLoading}
 					disabled={okDisabled}
 					variant={isDestructive ? 'danger' : 'primary'}
-					on:click={onClickConfirm}>{ok}</FormButton
+					onclick={onClickConfirm}>{ok}</FormButton
 				>
 			</div>
 		</section>

@@ -17,18 +17,18 @@
 	const logLevels = ['debug', 'info', 'warn', 'error'];
 	const dbLogLevels = ['silent', 'info', 'warn', 'error'];
 
-	let loaded = false;
-	let logLevel = '';
-	let dbLogLevel = '';
-	let logError = '';
-	let isSavingLog = false;
+	let loaded = $state(false);
+	let logLevel = $state('');
+	let dbLogLevel = $state('');
+	let logError = $state('');
+	let isSavingLog = $state(false);
 
-	let version = '';
-	let updateAvailable = false;
-	let isCheckingUpdate = false;
+	let version = $state('');
+	let updateAvailable = $state(false);
+	let isCheckingUpdate = $state(false);
 
-	let isWipingBrowserCache = false;
-	let isWipeAlertVisible = false;
+	let isWipingBrowserCache = $state(false);
+	let isWipeAlertVisible = $state(false);
 
 	onMount(async () => {
 		showIsLoading();
@@ -142,7 +142,7 @@
 {#if loaded}
 <div class="flex flex-wrap gap-6">
 	<SettingsCard title="Logging" description="How much the server writes to its logs.">
-		<Form on:submit={saveLogLevel} fullWidth>
+		<Form onsubmit={saveLogLevel} fullWidth>
 			<TextFieldSelect
 				id="appLogLevel"
 				size="full"
@@ -166,16 +166,16 @@
 	</SettingsCard>
 
 	<SettingsCard title="Browser Cache" description="Chromium is downloaded and cached for PDF reports and remote browser sessions. Wipe to force a fresh download.">
-		<svelte:fragment slot="footer">
+		{#snippet footer()}
 			<Button
 				size={'large'}
 				variant="danger-outline"
 				disabled={isWipingBrowserCache}
-				on:click={() => (isWipeAlertVisible = true)}
+				onclick={() => (isWipeAlertVisible = true)}
 			>
 				{isWipingBrowserCache ? 'Wiping...' : 'Wipe Browser Cache'}
 			</Button>
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 
 	<SettingsCard title="About">
@@ -184,7 +184,10 @@
 				<span class="text-gray-500 dark:text-gray-400 transition-colors duration-200">Version</span>
 				<button
 					type="button"
-					on:click|preventDefault={() => onClickCopy(version)}
+					onclick={(e) => {
+						e.preventDefault();
+						onClickCopy(version);
+					}}
 					aria-label="Copy version"
 					title="Copy version"
 					class="pc-focus flex min-w-0 items-center gap-2 hover:bg-gray-100 dark:hover:bg-gray-700 py-1 px-2 rounded-md text-gray-700 dark:text-gray-200 transition-colors duration-200"
@@ -222,11 +225,11 @@
 				>
 			</div>
 		</div>
-		<svelte:fragment slot="footer">
-			<Button size={'large'} disabled={isCheckingUpdate} on:click={checkForUpdate}>
+		{#snippet footer()}
+			<Button size={'large'} disabled={isCheckingUpdate} onclick={checkForUpdate}>
 				{isCheckingUpdate ? 'Checking...' : 'Check for Updates'}
 			</Button>
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 </div>
 {/if}

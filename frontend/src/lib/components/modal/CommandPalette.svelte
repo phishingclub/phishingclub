@@ -11,16 +11,15 @@
 
 	const appState = AppStateService.instance;
 	// external
-	export let visible = false;
-	export let toggleChangeCompanyModal = () => {};
+	let { visible = $bindable(), toggleChangeCompanyModal = () => {} } = $props();
+	if (visible === undefined) visible = false;
 
 	// local state
-	let searchQuery = '';
-	let filteredItems = [];
-	let selectedIndex = 0;
-	let searchInput;
+	let searchQuery = $state('');
+	let selectedIndex = $state(0);
+	let searchInput = $state.raw();
 
-	let allItems = [];
+	let allItems = $state.raw([]);
 
 	// build searchable items from navigation
 	const buildSearchableItems = () => {
@@ -234,7 +233,6 @@
 		visible = true;
 		allItems = buildSearchableItems();
 		searchQuery = '';
-		filteredItems = filterItems('');
 		selectedIndex = 0;
 
 		// focus search input after DOM update
@@ -253,10 +251,11 @@
 	};
 
 	// handle search input changes
-	$: {
-		filteredItems = filterItems(searchQuery);
+	const filteredItems = $derived(filterItems(searchQuery));
+
+	$effect.pre(() => {
 		selectedIndex = Math.min(selectedIndex, Math.max(0, filteredItems.length - 1));
-	}
+	});
 
 	onMount(() => {
 		// add global keyboard listener
@@ -272,13 +271,15 @@
 	<div
 		transition:fade={{ duration: 150 }}
 		class="fixed inset-0 bg-overlay/[0.92] z-[56]"
-	/>
-	<!-- svelte-ignore a11y-click-events-have-key-events -->
-	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+	></div>
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
 		class="fixed inset-0 z-[57] flex items-start justify-center pt-16 sm:pt-20"
-		on:click|self={close}
-		on:keydown={handleKeydown}
+		onclick={(e) => {
+			if (e.target === e.currentTarget) close();
+		}}
+		onkeydown={handleKeydown}
 		role="dialog"
 		aria-modal="true"
 		aria-label="Command palette"
@@ -317,8 +318,8 @@
 							index
 								? 'bg-blue-50 dark:bg-blue-900/30 border-cta-blue dark:border-highlight-blue'
 								: 'border-transparent'}"
-							on:click={() => navigateToItem(item)}
-							on:mouseenter={() => (selectedIndex = index)}
+							onclick={() => navigateToItem(item)}
+							onmouseenter={() => (selectedIndex = index)}
 						>
 							<span
 								class="min-w-0 truncate text-gray-900 dark:text-gray-100 font-medium transition-colors duration-200"

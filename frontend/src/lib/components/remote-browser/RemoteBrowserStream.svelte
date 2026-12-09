@@ -1,42 +1,45 @@
 <script>
 	import StatusBadge from '$lib/components/StatusBadge.svelte';
-	import { onDestroy, afterUpdate, createEventDispatcher } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import Modal from '$lib/components/Modal.svelte';
 
-	const dispatch = createEventDispatcher();
-
-	/** @type {string} Campaign-recipient ID */
-	export let crID = '';
-	/** @type {boolean} */
-	export let visible = false;
-	/** @type {boolean} Allow admin to send mouse/keyboard input */
-	export let controlMode = false;
-	/** @type {string} Recipient email shown in the toolbar */
-	export let email = '';
-	/** @type {Array<Record<string, any>>} Log entries from the script runner */
-	export let runLog = [];
-	/** @type {boolean} Whether the script is currently running */
-	export let isRunning = false;
-	/** @type {boolean} Show the script log overlay. Only the editor test runner
-	 * feeds runLog; the live campaign view has no script log to show. */
-	export let showLog = false;
+	/**
+	 * crID: campaign recipient ID
+	 * controlMode: allow admin to send mouse and keyboard input
+	 * email: recipient email shown in the toolbar
+	 * runLog: log entries from the script runner (Array<Record<string, any>>)
+	 * isRunning: whether the script is currently running
+	 * showLog: show the script log overlay. Only the editor test runner
+	 * feeds runLog; the live campaign view has no script log to show.
+	 */
+	let {
+		crID = '',
+		visible = $bindable(),
+		controlMode = false,
+		email = '',
+		runLog = [],
+		isRunning = false,
+		showLog = false,
+		oninject = undefined
+	} = $props();
+	if (visible === undefined) visible = false;
 
 	let canvas;
 	let ws = null;
-	let fps = 0;
+	let fps = $state(0);
 	let frameCount = 0;
 	let fpsInterval = null;
-	let status = 'Connecting…';
+	let status = $state('Connecting…');
 	let sessionClosed = false;
 
-	let logPanelOpen = false;
-	let logPanelEl;
+	let logPanelOpen = $state(false);
+	let logPanelEl = $state(null);
 	let logScrolledUp = false;
-	let injectEvent = '';
-	let injectData = '';
+	let injectEvent = $state('');
+	let injectData = $state('');
 
 	/** @type {{ x: number, y: number } | null} */
-	let contextMenu = null;
+	let contextMenu = $state.raw(null);
 
 	// drag-select tracking
 	let dragStartX = 0;
@@ -55,7 +58,10 @@
 		if (dist <= 32) logScrolledUp = false;
 	}
 
-	afterUpdate(() => {
+	// keeps the log scrolled to the newest entry unless the admin scrolled up
+	$effect(() => {
+		runLog;
+		runLog.length;
 		if (logPanelEl && !logScrolledUp) {
 			logPanelEl.scrollTop = logPanelEl.scrollHeight;
 		}
@@ -65,7 +71,7 @@
 		if (!injectEvent.trim()) return;
 		let data;
 		try { data = JSON.parse(injectData); } catch { data = injectData || null; }
-		dispatch('inject', { event: injectEvent.trim(), data });
+		oninject?.({ event: injectEvent.trim(), data });
 		injectEvent = '';
 		injectData = '';
 	}
@@ -76,12 +82,12 @@
 
 	// URL bar
 	let currentURL = '';
-	let urlBarValue = '';
+	let urlBarValue = $state('');
 	let urlBarFocused = false;
 
 	// Tab bar
 	/** @type {Array<{targetID: string, url: string, active: boolean}>} */
-	let tabs = [];
+	let tabs = $state.raw([]);
 
 	function switchTab(targetID) {
 		if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -118,27 +124,36 @@
 		}
 	}
 
-	$: if (visible && crID) {
-		openStream();
-	}
-	$: if (!visible) {
-		closeStream();
-		removeKeyListeners();
-	}
-
-	// Attach window-level keyboard listeners when in control mode and visible.
-	// Canvas-level events require the element to have focus; window-level events
-	// fire regardless of which element is focused inside the modal.
-	$: if (visible && controlMode) {
-		addKeyListeners();
-	} else {
-		removeKeyListeners();
-	}
-
 	let keyListenersAttached = false;
 
 	/** @type {ReturnType<typeof setTimeout> | undefined} */
 	let resizeDebounce;
+
+	$effect.pre(() => {
+		if (visible && crID) {
+			untrack(openStream);
+		}
+	});
+	$effect.pre(() => {
+		if (!visible) {
+			untrack(() => {
+				closeStream();
+				removeKeyListeners();
+			});
+		}
+	});
+
+	// Attach window-level keyboard listeners when in control mode and visible.
+	// Canvas-level events require the element to have focus; window-level events
+	// fire regardless of which element is focused inside the modal.
+	$effect.pre(() => {
+		if (visible && controlMode) {
+			untrack(addKeyListeners);
+		} else {
+			untrack(removeKeyListeners);
+		}
+	});
+
 	function onResize() {
 		clearTimeout(resizeDebounce);
 		resizeDebounce = setTimeout(sendViewport, 200);
@@ -484,7 +499,7 @@
 				{#if showLog}
 					<button
 						type="button"
-						on:click={() => (logPanelOpen = !logPanelOpen)}
+						onclick={() => (logPanelOpen = !logPanelOpen)}
 						class="ml-auto flex items-center gap-1.5 px-2 py-0.5 text-xs rounded border transition-colors {logPanelOpen
 							? 'bg-gray-700 border-gray-500 text-gray-200'
 							: 'border-gray-600 text-gray-400 hover:text-gray-200 hover:border-gray-500'}"
@@ -504,13 +519,13 @@
 			{#if tabs.length > 1}
 				<div class="flex items-center gap-1 overflow-x-auto pb-0.5 flex-shrink-0">
 					{#each tabs as tab (tab.targetID)}
-						<!-- svelte-ignore a11y-click-events-have-key-events -->
-						<!-- svelte-ignore a11y-no-static-element-interactions -->
+						<!-- svelte-ignore a11y_click_events_have_key_events -->
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div
 							class="flex items-center gap-1 pl-2.5 pr-1 py-0.5 rounded-t text-xs font-mono cursor-pointer whitespace-nowrap max-w-48 flex-shrink-0 transition-colors border-b-2 {tab.active
 								? 'bg-gray-700 border-blue-500 text-gray-100'
 								: 'bg-gray-800 border-transparent text-gray-400 hover:bg-gray-700 hover:text-gray-200'}"
-							on:click={() => switchTab(tab.targetID)}
+							onclick={() => switchTab(tab.targetID)}
 							title={tab.url || 'New tab'}
 						>
 							<span class="truncate flex-1">{tabLabel(tab.url)}</span>
@@ -518,7 +533,10 @@
 								type="button"
 								class="ml-1 flex-shrink-0 rounded p-0.5 opacity-50 hover:opacity-100 hover:bg-gray-600 transition-colors"
 								title="Close tab"
-								on:click|stopPropagation={() => closeTab(tab.targetID)}
+								onclick={(e) => {
+									e.stopPropagation();
+									closeTab(tab.targetID);
+								}}
 							>
 								<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="currentColor" class="w-2.5 h-2.5">
 									<path d="M4.22 3.22a.75.75 0 0 0-1.06 1.06L4.94 6 3.16 7.78a.75.75 0 1 0 1.06 1.06L6 7.06l1.78 1.78a.75.75 0 1 0 1.06-1.06L7.06 6l1.78-1.78a.75.75 0 0 0-1.06-1.06L6 4.94 4.22 3.22Z" />
@@ -533,7 +551,7 @@
 				<button
 					type="button"
 					disabled={!controlMode}
-					on:click={navigateBack}
+					onclick={navigateBack}
 					class="p-1.5 rounded text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-30 disabled:cursor-default transition-colors"
 					title="Back"
 				>
@@ -544,7 +562,7 @@
 				<button
 					type="button"
 					disabled={!controlMode}
-					on:click={navigateForward}
+					onclick={navigateForward}
 					class="p-1.5 rounded text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-30 disabled:cursor-default transition-colors"
 					title="Forward"
 				>
@@ -552,21 +570,21 @@
 						<path fill-rule="evenodd" d="M3 10a.75.75 0 0 1 .75-.75h10.638L10.23 5.29a.75.75 0 1 1 1.04-1.08l5.5 5.25a.75.75 0 0 1 0 1.08l-5.5 5.25a.75.75 0 1 1-1.04-1.08l4.158-3.96H3.75A.75.75 0 0 1 3 10Z" clip-rule="evenodd" />
 					</svg>
 				</button>
-				<!-- svelte-ignore a11y-click-events-have-key-events -->
-				<!-- svelte-ignore a11y-no-static-element-interactions -->
+				<!-- svelte-ignore a11y_click_events_have_key_events -->
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
 				<div
 					class="flex-1 flex items-center rounded border {controlMode
 						? 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 cursor-text'
 						: 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50'}"
-					on:click={() => { if (controlMode) document.getElementById('rb-url-input')?.select(); }}
+					onclick={() => { if (controlMode) document.getElementById('rb-url-input')?.select(); }}
 				>
 					<input
 						id="rb-url-input"
 						type="text"
 						bind:value={urlBarValue}
-						on:focus={() => { urlBarFocused = true; }}
-						on:blur={() => { urlBarFocused = false; urlBarValue = currentURL; }}
-						on:keydown={(e) => {
+						onfocus={() => { urlBarFocused = true; }}
+						onblur={() => { urlBarFocused = false; urlBarValue = currentURL; }}
+						onkeydown={(e) => {
 							if (e.key === 'Enter') { e.preventDefault(); navigateTo(urlBarValue); }
 							if (e.key === 'Escape') { e.preventDefault(); urlBarValue = currentURL; e.target.blur(); }
 							e.stopPropagation();
@@ -580,7 +598,7 @@
 		</div>
 
 		<!-- Canvas -->
-		<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
 			class="flex-1 overflow-hidden flex items-center justify-center bg-black rounded relative"
 			class:cursor-crosshair={controlMode}
@@ -589,17 +607,17 @@
 				bind:this={canvas}
 				class="max-w-full max-h-full object-contain"
 				style={controlMode ? 'cursor: crosshair; touch-action: none;' : ''}
-				on:pointerdown={onPointerDown}
-				on:pointermove={onPointerMove}
-				on:pointerup={onPointerUp}
-				on:wheel|nonpassive={onWheel}
-				on:contextmenu={onContextMenu}
-			/>
+				onpointerdown={onPointerDown}
+				onpointermove={onPointerMove}
+				onpointerup={onPointerUp}
+				onwheel={onWheel}
+				oncontextmenu={onContextMenu}
+			></canvas>
 
 			{#if contextMenu}
-				<!-- svelte-ignore a11y-click-events-have-key-events -->
-				<!-- svelte-ignore a11y-no-static-element-interactions -->
-				<div class="fixed inset-0 z-40" on:click={closeContextMenu} on:contextmenu|preventDefault={closeContextMenu}></div>
+				<!-- svelte-ignore a11y_click_events_have_key_events -->
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<div class="fixed inset-0 z-40" onclick={closeContextMenu} oncontextmenu={(e) => { e.preventDefault(); closeContextMenu(); }}></div>
 				<div
 					class="fixed z-50 bg-gray-800 border border-gray-600 rounded shadow-xl py-1 min-w-32 text-sm"
 					style="left: {contextMenu.x}px; top: {contextMenu.y}px;"
@@ -607,12 +625,12 @@
 					<button
 						type="button"
 						class="w-full text-left px-3 py-1.5 text-gray-200 hover:bg-gray-700 transition-colors"
-						on:click={copyFromRemote}
+						onclick={copyFromRemote}
 					>Copy</button>
 					<button
 						type="button"
 						class="w-full text-left px-3 py-1.5 text-gray-200 hover:bg-gray-700 transition-colors"
-						on:click={pasteToRemote}
+						onclick={pasteToRemote}
 					>Paste</button>
 				</div>
 			{/if}
@@ -626,7 +644,7 @@
 						<span class="text-xs font-mono text-gray-400">Script Log</span>
 						<button
 							type="button"
-							on:click={() => (logPanelOpen = false)}
+							onclick={() => (logPanelOpen = false)}
 							class="text-gray-500 hover:text-gray-300 transition-colors"
 							title="Close log"
 						>
@@ -637,8 +655,8 @@
 					</div>
 					<div
 						bind:this={logPanelEl}
-						on:wheel={onLogPanelWheel}
-						on:scroll={onLogPanelScroll}
+						onwheel={onLogPanelWheel}
+						onscroll={onLogPanelScroll}
 						class="flex-1 overflow-y-auto font-mono text-xs text-gray-200 p-2 space-y-0.5 select-text"
 					>
 						{#if runLog.length === 0}
@@ -721,19 +739,19 @@
 								bind:value={injectEvent}
 								placeholder="event name"
 								class="w-28 px-2 py-0.5 text-xs rounded border border-gray-600 bg-gray-800 text-gray-200 font-mono focus:outline-none focus:ring-1 focus:ring-orange-500"
-								on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendInject(); } e.stopPropagation(); }}
+								onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendInject(); } e.stopPropagation(); }}
 							/>
 							<input
 								type="text"
 								bind:value={injectData}
 								placeholder='data JSON'
 								class="flex-1 px-2 py-0.5 text-xs rounded border border-gray-600 bg-gray-800 text-gray-200 font-mono focus:outline-none focus:ring-1 focus:ring-orange-500"
-								on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendInject(); } e.stopPropagation(); }}
+								onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendInject(); } e.stopPropagation(); }}
 							/>
 							<button
 								type="button"
 								class="px-2.5 py-0.5 text-xs bg-orange-600 hover:bg-orange-700 text-white rounded transition-colors whitespace-nowrap"
-								on:click={sendInject}
+								onclick={sendInject}
 							>
 								Send
 							</button>

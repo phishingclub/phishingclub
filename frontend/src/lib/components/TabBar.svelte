@@ -1,24 +1,27 @@
 <script>
-	import { createEventDispatcher, onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 
-	/**
-	 * Tabs to show. Items with `href` render as links, others as buttons that
-	 * dispatch `select` with the item id.
-	 * @type {{ id: string, label: string, href?: string }[]}
-	 */
-	export let items = [];
-	/** id of the active tab */
-	export let active = '';
-	/** accessible name for the tab navigation */
-	export let label = 'Sections';
+	let {
+		/**
+		 * Tabs to show. Items with `href` render as links, others as buttons that
+		 * call onselect with the item id.
+		 * @type {{ id: string, label: string, href?: string }[]}
+		 */
+		items = [],
+		/** id of the active tab */
+		active = '',
+		/** accessible name for the tab navigation */
+		label = 'Sections',
+		onselect = undefined,
+		end = undefined
+	} = $props();
 
-	const dispatch = createEventDispatcher();
 	let scroller;
 
 	// keep the active tab visible when the bar scrolls sideways on small screens.
 	// The bar starts at a tab edge so no half cut tab shows on the left; a small
 	// end spacer makes that position reachable when the active tab is near the end.
-	let endPad = 0;
+	let endPad = $state(0);
 	let revealRun = 0;
 	const revealActive = async () => {
 		const run = ++revealRun;
@@ -49,16 +52,22 @@
 	};
 
 	// show fades at the edges while more tabs are hidden there
-	let canScrollRight = false;
-	let canScrollLeft = false;
+	let canScrollRight = $state(false);
+	let canScrollLeft = $state(false);
 	const updateFade = () => {
 		if (!scroller) return;
 		canScrollRight = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1;
 		canScrollLeft = scroller.scrollLeft > 1;
 	};
 
-	$: active, revealActive().then(updateFade);
-	$: items, tick().then(updateFade);
+	$effect.pre(() => {
+		active;
+		untrack(() => revealActive().then(updateFade));
+	});
+	$effect.pre(() => {
+		items;
+		untrack(() => tick().then(updateFade));
+	});
 	onMount(() => {
 		revealActive().then(updateFade);
 		// tab widths change when the web font arrives
@@ -83,7 +92,7 @@
 	<div class="relative flex min-w-0">
 	<div
 		bind:this={scroller}
-		on:scroll={updateFade}
+		onscroll={updateFade}
 		class="tabbar-scroll flex min-w-0 overflow-x-auto overflow-y-hidden"
 	>
 		{#each items as item (item.id)}
@@ -102,7 +111,7 @@
 					class={tabClass(active === item.id)}
 					data-active={active === item.id}
 					aria-current={active === item.id ? 'true' : undefined}
-					on:click={() => dispatch('select', item.id)}
+					onclick={() => onselect?.(item.id)}
 				>
 					{item.label}
 				</button>
@@ -125,10 +134,10 @@
 		></div>
 	{/if}
 	</div>
-	{#if $$slots.end}
+	{#if end}
 		<!-- empty:hidden drops the box when the slot renders nothing -->
 		<div class="shrink-0 empty:hidden">
-			<slot name="end" />
+			{@render end()}
 		</div>
 	{/if}
 </nav>

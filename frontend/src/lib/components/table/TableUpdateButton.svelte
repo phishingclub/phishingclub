@@ -1,12 +1,8 @@
 <script>
 	import TableDropDownButton from './TableDropDownButton.svelte';
 
-	export let disabled = false;
-	export let title = '';
-	export let name = 'Update';
-	if (disabled && !title) {
-		title = 'Disabled';
-	}
+	let { disabled = false, title = '', name = 'Update', onclick = undefined } = $props();
+	const shownTitle = $derived(disabled && !title ? 'Disabled' : title);
 </script>
 
-<TableDropDownButton {name} {title} on:click {disabled} />
+<TableDropDownButton {name} title={shownTitle} {onclick} {disabled} />

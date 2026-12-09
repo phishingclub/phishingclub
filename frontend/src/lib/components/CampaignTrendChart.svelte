@@ -1,10 +1,10 @@
 <script>
-	import { onMount, onDestroy, tick } from 'svelte';
+	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import { displayMode, showsSimulation } from '$lib/store/displayMode';
 	let resizeObserver;
 
 	// Theme detection for chart reactivity
-	let isDarkMode = false;
+	let isDarkMode = $state(false);
 
 	// Check theme on mount and when it changes
 	const checkTheme = () => {
@@ -18,11 +18,13 @@
 		}
 	};
 
-	export let campaignStats = [];
-	export let isLoading = false;
-	export let onCampaignClick = (campaignId) => {};
-	/** the x and y axis lines in dark mode, the admin blue unless set */
-	export let axisColorDark = '#6887ea';
+	let {
+		campaignStats = [],
+		isLoading = false,
+		onCampaignClick = (campaignId) => {},
+		/** the x and y axis lines in dark mode, the admin blue unless set */
+		axisColorDark = '#6887ea'
+	} = $props();
 
 	// the card surface of the stat tiles
 	const card =
@@ -38,27 +40,27 @@
 	const RELATIVE_METRICS_KEY = 'campaignTrend.useRelativeMetrics';
 	const CHART_MODE_KEY = 'campaignTrend.chartMode';
 
-	let chartContainer;
+	let chartContainer = $state.raw();
 	let sizingContainer;
-	let width = 300;
+	let width = $state(300);
 	// width the svg is drawn at, never wider than the chart container
 	let chartWidth = 300;
 	let height = 240; // Increased height for better label spacing
-	let containerReady = false;
-	let tooltip;
+	let containerReady = $state(false);
+	let tooltip = $state.raw();
 	let tooltipTimeout;
 
 	// User controls for N
-	let trendN = 4;
-	let movingAvgN = 4;
-	let userHasSetTrendN = false; // track if user has manually changed trendN
-	let userHasSetMovingAvgN = false; // track if user has manually changed movingAvgN
+	let trendN = $state(4);
+	let movingAvgN = $state(4);
+	let userHasSetTrendN = $state(false); // track if user has manually changed trendN
+	let userHasSetMovingAvgN = $state(false); // track if user has manually changed movingAvgN
 
 	// above this many campaigns the raw per campaign lines and markers turn into
 	// visual noise, so the chart collapses to moving average lines only
 	const DENSITY_THRESHOLD = 60;
 	// lets the user bring the raw lines and markers back while above the threshold
-	let showRawOverride = false;
+	let showRawOverride = $state(false);
 
 	// load saved trendN and movingAvgN from localStorage
 	try {
@@ -87,29 +89,6 @@
 		// ignore errors
 	}
 
-	// Auto-adjust trendN and movingAvgN based on available data
-	$: {
-		if (chartData.length > 0) {
-			// Set trendN to default to the number of campaigns for overall average only if user hasn't set it
-			if (!userHasSetTrendN) {
-				trendN = chartData.length;
-			}
-
-			if (!userHasSetMovingAvgN) {
-				if (chartData.length > DENSITY_THRESHOLD) {
-					// dense data smooths with a window that grows with the data,
-					// clamped so it stays readable at both ends
-					movingAvgN = Math.max(5, Math.min(30, Math.round(chartData.length / 20)));
-				} else if (movingAvgN > chartData.length) {
-					// window larger than the data, fall back to the data length
-					movingAvgN = chartData.length;
-				} else if (movingAvgN < 1) {
-					movingAvgN = 1;
-				}
-			}
-		}
-	}
-
 	// legend visibility state - persisted in localstorage when possible
 	const defaultVisibleMetrics = {
 		openRate: true,
@@ -120,7 +99,7 @@
 		'mavg-submissionRate': false,
 		'mavg-reportRate': false
 	};
-	let visibleMetrics;
+	let visibleMetrics = $state.raw();
 	try {
 		const stored = localStorage.getItem(VISIBLE_METRICS_KEY);
 		visibleMetrics = stored ? JSON.parse(stored) : { ...defaultVisibleMetrics };
@@ -128,106 +107,26 @@
 		visibleMetrics = { ...defaultVisibleMetrics };
 	}
 
-	// merge the known metrics into visibleMetrics but preserve user choices. both
-	// chart modes are merged at once so switching mode keeps the toggles of the
-	// mode that is not shown. reassign the object to ensure svelte reactivity fires.
-	$: if (allMetrics.length > 0) {
-		const merged = { ...visibleMetrics };
-		// add any newly introduced metrics (default visible)
-		for (const metric of allMetrics) {
-			if (!(metric.key in merged)) {
-				merged[metric.key] = true;
-			}
-			// ensure moving-average keys exist for relevant metrics (keep existing default)
-			const mavgKey = `mavg-${metric.key}`;
-			if (!(mavgKey in merged)) {
-				merged[mavgKey] = merged[mavgKey] ?? false;
-			}
-		}
-		// remove keys that no longer correspond to a known metric
-		for (const key of Object.keys(merged)) {
-			if (key.startsWith('mavg-')) {
-				const base = key.slice(5);
-				if (!allMetrics.find((m) => m.key === base)) {
-					delete merged[key];
-				}
-			} else {
-				if (!allMetrics.find((m) => m.key === key)) {
-					delete merged[key];
-				}
-			}
-		}
-		visibleMetrics = merged;
-	}
-
-	// persist visibleMetrics whenever it changes
-	$: try {
-		localStorage.setItem(VISIBLE_METRICS_KEY, JSON.stringify(visibleMetrics));
-	} catch (e) {
-		// ignore errors
-	}
-
-	// save selected time range
-	$: try {
-		localStorage.setItem(TIME_RANGE_KEY, selectedTimeRange);
-	} catch (e) {
-		// ignore errors
-	}
-
-	// save trend n, only once the user picked it, so the automatic value keeps
-	// following the number of campaigns shown
-	$: if (userHasSetTrendN) {
-		try {
-			localStorage.setItem(TREND_N_KEY, trendN.toString());
-		} catch (e) {
-			// ignore errors
-		}
-	}
-
-	// save moving avg n, only once the user picked it
-	$: if (userHasSetMovingAvgN) {
-		try {
-			localStorage.setItem(MOVING_AVG_N_KEY, movingAvgN.toString());
-		} catch (e) {
-			// ignore errors
-		}
-	}
-
-	// save log scale
-	$: try {
-		localStorage.setItem(LOG_SCALE_KEY, useLogScale.toString());
-	} catch (e) {
-		// ignore errors
-	}
-
-	// save relative metrics
-	$: try {
-		localStorage.setItem(RELATIVE_METRICS_KEY, useRelativeMetrics.toString());
-	} catch (e) {
-		// ignore errors
-	}
-
 	// Responsive margins based on container width
 	// on narrow screens the legend goes under the plot in two columns
-	$: compactLegend = width < 520;
+	const compactLegend = $derived(width < 520);
 	// the rates above the chart name and toggle the main lines, so the legend
 	// in the chart is drawn only to name the moving average lines
-	$: showLegend = showMovingAvg;
-	$: margin = {
+	const showLegend = $derived(showMovingAvg);
+	const margin = $derived({
 		top: 15,
 		right: !showLegend ? 32 : compactLegend ? 16 : Math.min(180, Math.max(160, width * 0.28)),
 		bottom: 50, // Increased bottom margin for better label spacing
 		left: 50
-	};
+	});
 
 
-	let chartData = [];
 	let xScale, yScale;
-	let useLogScale = false;
-	let useRelativeMetrics = false;
+	let useLogScale = $state(false);
+	let useRelativeMetrics = $state(false);
 	// 'phishing' shows the read/click/submission/report funnel, 'training' shows the
 	// awareness training funnel. Only offered when training campaigns exist.
-	let chartMode = 'phishing';
+	let chartMode = $state('phishing');
 
 	// load saved settings from localStorage
 	try {
@@ -259,16 +158,9 @@
 
 	// the training mode is only meaningful when there are training campaigns,
 	// and training is part of phishing simulation, so red team mode leaves it out
-	$: hasTraining =
-		showsSimulation($displayMode) && (campaignStats || []).some((s) => s.isTraining);
-	$: if (!hasTraining && chartMode !== 'phishing') {
-		chartMode = 'phishing';
-	}
-	$: try {
-		localStorage.setItem(CHART_MODE_KEY, chartMode);
-	} catch (e) {
-		// ignore errors
-	}
+	const hasTraining = $derived(
+		showsSimulation($displayMode) && (campaignStats || []).some((s) => s.isTraining)
+	);
 
 	// Time range filter for campaigns
 	const timeRanges = [
@@ -278,7 +170,7 @@
 		{ label: 'Last 24 months', value: '24' },
 		{ label: 'Last 36 months', value: '36' }
 	];
-	let selectedTimeRange = '12'; // default to last 12 months
+	let selectedTimeRange = $state('12'); // default to last 12 months
 
 	// load saved time range from localStorage
 	try {
@@ -291,7 +183,7 @@
 	}
 
 	// Filtered campaigns based on selected time range (using sendStartAt)
-	$: filteredCampaignStats = (() => {
+	const filteredCampaignStats = $derived.by(() => {
 		if (!campaignStats || campaignStats.length === 0) return [];
 		const range = Number(selectedTimeRange);
 		const now = new Date();
@@ -305,7 +197,7 @@
 			const startDate = c.campaignStartDate ? new Date(c.campaignStartDate) : new Date(c.createdAt);
 			return startDate >= cutoff;
 		});
-	})();
+	});
 
 	// a metric with a `mavg` also renders a dashed moving-average line and legend toggle
 	const phishingMetrics = [
@@ -356,20 +248,23 @@
 	];
 	const allMetrics = [...phishingMetrics, ...trainingMetrics];
 	// the reported token, lighter in dark mode like the Reported tiles
-	$: reportColors = isDarkMode
-		? { color: '#cbd5e1', mavg: '#94a3b8' }
-		: { color: '#2c3e50', mavg: '#7b8a9a' };
+	const reportColors = $derived(
+		isDarkMode ? { color: '#cbd5e1', mavg: '#94a3b8' } : { color: '#2c3e50', mavg: '#7b8a9a' }
+	);
 	// red team operators rarely see the target's reports, so a report rate of 0
 	// would read as nobody reported. Red team mode shows it only once there is data
-	$: showReportRate =
-		showsSimulation($displayMode) || chartData.some((d) => d.reportRate > 0);
-	$: metrics = (chartMode === 'training' ? trainingMetrics : phishingMetrics)
-		.filter((m) => m.key !== 'reportRate' || showReportRate)
-		.map((m) =>
-			m.key === 'reportRate'
-				? { ...m, color: reportColors.color, mavg: { ...m.mavg, color: reportColors.mavg } }
-				: m
-		);
+	const showReportRate = $derived(
+		showsSimulation($displayMode) || chartData.some((d) => d.reportRate > 0)
+	);
+	const metrics = $derived(
+		(chartMode === 'training' ? trainingMetrics : phishingMetrics)
+			.filter((m) => m.key !== 'reportRate' || showReportRate)
+			.map((m) =>
+				m.key === 'reportRate'
+					? { ...m, color: reportColors.color, mavg: { ...m.mavg, color: reportColors.mavg } }
+					: m
+			)
+	);
 
 	// toggle metric visibility (reassign to trigger svelte reactivity and persist)
 	function toggleMetric(metricKey) {
@@ -380,7 +275,7 @@
 	}
 
 	// --- Trendline stats for last N campaigns (user selectable) ---
-	$: trendStats = (() => {
+	const trendStats = $derived.by(() => {
 		const n = Math.min(trendN, chartData.length);
 		if (n === 0) return null;
 		const slice = chartData.slice(-n);
@@ -390,13 +285,13 @@
 			out[m.key] = avg(m.key);
 		}
 		return out;
-	})();
+	});
 
 
 	// moving average lines and their legend entries, off until turned on in
 	// the chart options
 	const SHOW_MAVG_KEY = 'campaignTrend.showMovingAvg';
-	let showMovingAvg = false;
+	let showMovingAvg = $state(false);
 	try {
 		showMovingAvg = localStorage.getItem(SHOW_MAVG_KEY) === 'true';
 	} catch (e) {
@@ -417,13 +312,14 @@
 		}
 	};
 	// the options that change how the chart is drawn
-	let showOptions = false;
+	let showOptions = $state(false);
 
 	// --- Force chart rerender ---
-	let chartKey = '';
-	$: chartKey = chartData
-		.map((d) => d.name + (d.date instanceof Date ? d.date.toISOString() : d.date))
-		.join('-');
+	const chartKey = $derived(
+		chartData
+			.map((d) => d.name + (d.date instanceof Date ? d.date.toISOString() : d.date))
+			.join('-')
+	);
 
 	// --- Data processing ---
 	function processData(stats, useRelativeMetrics, mode) {
@@ -473,13 +369,13 @@
 	}
 
 	// Use filtered campaign stats based on selected time range, relative metrics and mode
-	$: chartData = processData(filteredCampaignStats, useRelativeMetrics, chartMode);
+	const chartData = $derived(processData(filteredCampaignStats, useRelativeMetrics, chartMode));
 
 	// too many campaigns to read individually, so raw lines and markers are
 	// available to turn back on but off by default
-	$: densePossible = chartData.length > DENSITY_THRESHOLD;
+	const densePossible = $derived(chartData.length > DENSITY_THRESHOLD);
 	// when true the chart shows only the smoothed moving average lines
-	$: maOnlyMode = densePossible && !showRawOverride;
+	const maOnlyMode = $derived(densePossible && !showRawOverride);
 
 	function createChart() {
 		if (!chartContainer || chartData.length < 2) return;
@@ -1408,21 +1304,155 @@
 		}
 	});
 
-	// Only create chart when width is set and chartData is ready
-	$: {
-		if (containerReady && chartContainer && width > 0 && chartData.length > 1 && movingAvgN) {
-			// reference toggles so Svelte tracks them for reactivity
-			useLogScale;
-			useRelativeMetrics;
-			chartMode;
-			maOnlyMode;
-			showMovingAvg;
-			showLegend;
-			margin;
-			metrics;
-			createChart();
+	// merge the known metrics into visibleMetrics but preserve user choices. both
+	// chart modes are merged at once so switching mode keeps the toggles of the
+	// mode that is not shown. runs once, before the settings are saved
+	$effect.pre(() => {
+		untrack(() => {
+			if (allMetrics.length > 0) {
+				const merged = { ...visibleMetrics };
+				// add any newly introduced metrics (default visible)
+				for (const metric of allMetrics) {
+					if (!(metric.key in merged)) {
+						merged[metric.key] = true;
+					}
+					// ensure moving-average keys exist for relevant metrics (keep existing default)
+					const mavgKey = `mavg-${metric.key}`;
+					if (!(mavgKey in merged)) {
+						merged[mavgKey] = merged[mavgKey] ?? false;
+					}
+				}
+				// remove keys that no longer correspond to a known metric
+				for (const key of Object.keys(merged)) {
+					if (key.startsWith('mavg-')) {
+						const base = key.slice(5);
+						if (!allMetrics.find((m) => m.key === base)) {
+							delete merged[key];
+						}
+					} else {
+						if (!allMetrics.find((m) => m.key === key)) {
+							delete merged[key];
+						}
+					}
+				}
+				visibleMetrics = merged;
+			}
+		});
+	});
+
+	// the training mode is only offered when there are training campaigns
+	$effect.pre(() => {
+		if (!hasTraining && chartMode !== 'phishing') {
+			chartMode = 'phishing';
 		}
-	}
+	});
+
+	// Auto-adjust trendN and movingAvgN based on available data
+	$effect.pre(() => {
+		if (chartData.length > 0) {
+			// Set trendN to default to the number of campaigns for overall average only if user hasn't set it
+			if (!userHasSetTrendN) {
+				trendN = chartData.length;
+			}
+
+			if (!userHasSetMovingAvgN) {
+				if (chartData.length > DENSITY_THRESHOLD) {
+					// dense data smooths with a window that grows with the data,
+					// clamped so it stays readable at both ends
+					movingAvgN = Math.max(5, Math.min(30, Math.round(chartData.length / 20)));
+				} else if (movingAvgN > chartData.length) {
+					// window larger than the data, fall back to the data length
+					movingAvgN = chartData.length;
+				} else if (movingAvgN < 1) {
+					movingAvgN = 1;
+				}
+			}
+		}
+	});
+
+	// persist the settings whenever they change
+	$effect.pre(() => {
+		try {
+			localStorage.setItem(VISIBLE_METRICS_KEY, JSON.stringify(visibleMetrics));
+		} catch (e) {
+			// ignore errors
+		}
+	});
+
+	$effect.pre(() => {
+		try {
+			localStorage.setItem(TIME_RANGE_KEY, selectedTimeRange);
+		} catch (e) {
+			// ignore errors
+		}
+	});
+
+	// save trend n, only once the user picked it, so the automatic value keeps
+	// following the number of campaigns shown
+	$effect.pre(() => {
+		if (userHasSetTrendN) {
+			try {
+				localStorage.setItem(TREND_N_KEY, trendN.toString());
+			} catch (e) {
+				// ignore errors
+			}
+		}
+	});
+
+	// save moving avg n, only once the user picked it
+	$effect.pre(() => {
+		if (userHasSetMovingAvgN) {
+			try {
+				localStorage.setItem(MOVING_AVG_N_KEY, movingAvgN.toString());
+			} catch (e) {
+				// ignore errors
+			}
+		}
+	});
+
+	$effect.pre(() => {
+		try {
+			localStorage.setItem(LOG_SCALE_KEY, useLogScale.toString());
+		} catch (e) {
+			// ignore errors
+		}
+	});
+
+	$effect.pre(() => {
+		try {
+			localStorage.setItem(RELATIVE_METRICS_KEY, useRelativeMetrics.toString());
+		} catch (e) {
+			// ignore errors
+		}
+	});
+
+	$effect.pre(() => {
+		try {
+			localStorage.setItem(CHART_MODE_KEY, chartMode);
+		} catch (e) {
+			// ignore errors
+		}
+	});
+
+	// Only create chart when width is set and chartData is ready. The chart is
+	// drawn again when one of the values read here changes, createChart reads
+	// the rest without tracking them
+	$effect(() => {
+		const ready =
+			containerReady && chartContainer && width > 0 && chartData.length > 1 && movingAvgN;
+		// reference toggles so they are tracked
+		useLogScale;
+		useRelativeMetrics;
+		chartMode;
+		maOnlyMode;
+		showMovingAvg;
+		showLegend;
+		margin;
+		metrics;
+		if (ready) {
+			untrack(() => createChart());
+		}
+	});
 </script>
 
 <div class="w-full box-border" style="contain: layout style;">
@@ -1457,7 +1487,7 @@
 									? 'bg-cta-blue text-white'
 									: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'}"
 								aria-pressed={chartMode === 'phishing'}
-								on:click={() => (chartMode = 'phishing')}>Phishing</button
+								onclick={() => (chartMode = 'phishing')}>Phishing</button
 							>
 							<button
 								type="button"
@@ -1465,7 +1495,7 @@
 									? 'bg-training-completed text-white'
 									: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'}"
 								aria-pressed={chartMode === 'training'}
-								on:click={() => (chartMode = 'training')}>Training</button
+								onclick={() => (chartMode = 'training')}>Training</button
 							>
 						</div>
 					{/if}
@@ -1497,7 +1527,7 @@
 									? 'bg-cta-blue text-white'
 									: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'}"
 								aria-pressed={chartMode === 'phishing'}
-								on:click={() => (chartMode = 'phishing')}>Phishing</button
+								onclick={() => (chartMode = 'phishing')}>Phishing</button
 							>
 							<button
 								type="button"
@@ -1505,7 +1535,7 @@
 									? 'bg-training-completed text-white'
 									: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'}"
 								aria-pressed={chartMode === 'training'}
-								on:click={() => (chartMode = 'training')}>Training</button
+								onclick={() => (chartMode = 'training')}>Training</button
 							>
 						</div>
 					{/if}
@@ -1522,7 +1552,7 @@
 						class="pc-focus inline-flex items-center gap-1 rounded px-1 text-xs text-gray-700 dark:text-gray-300 hover:text-cta-blue dark:hover:text-highlight-blue"
 						aria-expanded={showOptions}
 						aria-controls="campaign-trend-options"
-						on:click={() => (showOptions = !showOptions)}
+						onclick={() => (showOptions = !showOptions)}
 					>
 						Chart options
 						<svg
@@ -1549,7 +1579,7 @@
 							min="1"
 							max={chartData.length}
 							bind:value={trendN}
-							on:input={() => (userHasSetTrendN = true)}
+							oninput={() => (userHasSetTrendN = true)}
 							class="pc-focus h-6 w-12 px-1 text-center border border-gray-300 dark:border-gray-600 rounded py-0 text-xs bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200"
 						/>
 						campaigns
@@ -1558,7 +1588,7 @@
 						<input
 							type="checkbox"
 							checked={showMovingAvg}
-							on:change={(e) => setShowMovingAvg(e.currentTarget.checked)}
+							onchange={(e) => setShowMovingAvg(e.currentTarget.checked)}
 							class="pc-checkbox pc-focus"
 						/>
 						Moving average of
@@ -1567,7 +1597,7 @@
 							min="2"
 							max={chartData.length}
 							bind:value={movingAvgN}
-							on:input={() => (userHasSetMovingAvgN = true)}
+							oninput={() => (userHasSetMovingAvgN = true)}
 							disabled={!showMovingAvg && !maOnlyMode}
 							class="pc-focus h-6 w-12 px-1 text-center border border-gray-300 dark:border-gray-600 rounded py-0 text-xs bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 disabled:opacity-50"
 						/>
@@ -1610,7 +1640,7 @@
 							class:opacity-50={!isOn}
 							aria-pressed={isOn}
 							title={isOn ? `Hide ${metric.label}` : `Show ${metric.label}`}
-							on:click={() => toggleMetric(metric.key)}
+							onclick={() => toggleMetric(metric.key)}
 						>
 							<span class="flex items-center justify-center gap-2 text-sm text-gray-600 dark:text-gray-300">
 								<span

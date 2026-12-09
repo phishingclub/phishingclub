@@ -4,15 +4,13 @@
 	// long name never hides a tag. Without href the name is plain text.
 	import TableCellLink from '$lib/components/table/TableCellLink.svelte';
 
-	/** @type {string} */
-	export let href = '';
-	/** @type {string} */
-	export let name = '';
+	/** @type {{ href?: string, name?: string, children?: import('svelte').Snippet }} */
+	let { href = '', name = '', children } = $props();
 </script>
 
 {#if href}
 	<TableCellLink {href} title={name}>
-		<span class="portal-name">{name}</span>{#if $$slots.default}<span class="portal-tags"><slot /></span>{/if}
+		<span class="portal-name">{name}</span>{#if children}<span class="portal-tags">{@render children?.()}</span>{/if}
 	</TableCellLink>
 {:else}
 	<td
@@ -20,8 +18,8 @@
 		title={name}
 	>
 		<span class="block py-1 text-ellipsis whitespace-nowrap overflow-hidden"
-			><span class="portal-name">{name || '-'}</span>{#if $$slots.default}<span class="portal-tags"
-					><slot /></span
+			><span class="portal-name">{name || '-'}</span>{#if children}<span class="portal-tags"
+					>{@render children?.()}</span
 				>{/if}</span
 		>
 	</td>

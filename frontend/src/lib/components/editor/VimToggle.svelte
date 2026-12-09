@@ -4,7 +4,7 @@
 
 <button
 	type="button"
-	on:click={toggleVimMode}
+	onclick={toggleVimMode}
 	aria-pressed={$vimModeEnabled}
 	class="h-8 inline-flex items-center justify-center gap-2 px-3 rounded-md border text-sm whitespace-nowrap cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue {$vimModeEnabled
 		? 'bg-cta-blue text-white border-cta-blue font-semibold hover:bg-active-blue'

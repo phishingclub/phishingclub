@@ -10,9 +10,9 @@
 	import ReportInboxStatus from '$lib/components/company/ReportInboxStatus.svelte';
 
 	// global report inbox, only covers global campaigns. null when not configured.
-	let reportInbox = null;
-	let isReportInboxModalVisible = false;
-	let loaded = false;
+	let reportInbox = $state(null);
+	let isReportInboxModalVisible = $state(false);
+	let loaded = $state(false);
 
 	onMount(async () => {
 		showIsLoading();
@@ -38,11 +38,11 @@
 		<div class="mt-2">
 			<ReportInboxStatus inbox={reportInbox} />
 		</div>
-		<svelte:fragment slot="footer">
-			<Button size={'large'} on:click={() => (isReportInboxModalVisible = true)}
+		{#snippet footer()}
+			<Button size={'large'} onclick={() => (isReportInboxModalVisible = true)}
 				>{reportInbox ? 'Manage' : 'Configure'}</Button
 			>
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 </div>
 {/if}
@@ -50,5 +50,5 @@
 <CompanyReportInboxModal
 	bind:visible={isReportInboxModalVisible}
 	isGlobal={true}
-	on:change={(e) => (reportInbox = e.detail)}
+	onchange={(config) => (reportInbox = config)}
 />

@@ -4,7 +4,7 @@
 	// Fires "saved" after a program is created or updated.
 	import { formatTimeConstraint, timeFormat } from '$lib/utils/date.js';
 	import { api } from '$lib/api/apiProxy.js';
-	import { createEventDispatcher, onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { fetchAllRows } from '$lib/utils/api-utils.js';
 	import { BiMap } from '$lib/utils/maps';
 	import TextField from '$lib/components/TextField.svelte';
@@ -88,9 +88,7 @@
 		webhookEventsToBinary
 	} from '$lib/consts/events.js';
 
-	export let contextCompanyID = '';
-
-	const dispatch = createEventDispatcher();
+	let { contextCompanyID = '', onsaved } = $props();
 
 	const wizardSteps = [
 		{ name: 'Setup' },
@@ -187,8 +185,8 @@
 		saveSubmittedData: () => document.querySelector('#program-save-data button')
 	};
 	// the first skip dates row or webhook with an error, for focus
-	let blackoutErrorIndex = 0;
-	let webhookErrorIndex = 0;
+	let blackoutErrorIndex = $state(0);
+	let webhookErrorIndex = $state(0);
 
 	// the selects show and bind the label, like the campaign wizard, and the
 	// payload maps it back to the API value
@@ -385,34 +383,34 @@
 		label: eventDisplayNames[event] || event
 	}));
 
-	let templateMap = new BiMap({});
+	let templateMap = $state.raw(new BiMap({}));
 	// the loaded template rows by id, they carry the template languages
-	let templateRowsByID = {};
-	let groupMap = new BiMap({});
-	let pageMap = new BiMap({});
-	let allAllowDeny = [];
-	let webhookMap = new BiMap({});
+	let templateRowsByID = $state.raw({});
+	let groupMap = $state.raw(new BiMap({}));
+	let pageMap = $state.raw(new BiMap({}));
+	let allAllowDeny = $state.raw([]);
+	let webhookMap = $state.raw(new BiMap({}));
 	// the loaded rows of the company in depsCompanyID; the maps above are built
 	// from them, plus stored items that could not be found when editing
 	let loaded = { templates: [], groups: [], pages: [], allowDeny: [], webhooks: [] };
 	let depsCompanyID = null;
-	let dependenciesLoaded = false;
+	let dependenciesLoaded = $state(false);
 	// the company of the program being edited, or the context company
-	let formCompanyID = '';
+	let formCompanyID = $state('');
 	// names of stored items the edit wizard could not find
-	let missingItems = [];
+	let missingItems = $state([]);
 
-	let form = null;
-	let isModalVisible = false;
-	let modalMode = 'create';
-	let modalError = '';
-	let isSubmitting = false;
-	let currentStep = 1;
-	let errors = {};
-	let showAdvancedOptions = false;
+	let form = $state.raw(null);
+	let isModalVisible = $state(false);
+	let modalMode = $state('create');
+	let modalError = $state('');
+	let isSubmitting = $state(false);
+	let currentStep = $state(1);
+	let errors = $state.raw({});
+	let showAdvancedOptions = $state(false);
 	// deny page, evasion page and filtering show when this is enabled, as in the campaign wizard
-	let showSecurityOptions = false;
-	$: isBlackbox = showsRedTeam($displayMode);
+	let showSecurityOptions = $state(false);
+	let isBlackbox = $derived(showsRedTeam($displayMode));
 
 	const emptyForm = () => ({
 		id: null,
@@ -458,110 +456,81 @@
 		recipientGroups: []
 	});
 
-	let formValues = emptyForm();
+	let formValues = $state(emptyForm());
 	// Language by routes and default set aside while the wizard is open
-	let languageKept = {};
+	let languageKept = $state.raw({});
 	// people per language code from the Templates step, null when not known
-	let languageCounts = null;
+	let languageCounts = $state.raw(null);
 
-	$: isEdit = modalMode === 'update';
-	$: modalText = isEdit ? 'Update program' : 'New program';
+	let isEdit = $derived(modalMode === 'update');
+	let modalText = $derived(isEdit ? 'Update program' : 'New program');
 	// anonymity is fixed once people are enrolled. The server counts the
 	// enrollments, which exist from the start, also before the start mark is
 	// stored, so any program past draft or scheduled is locked
-	$: anonymousLocked =
+	let anonymousLocked = $derived(
 		isEdit &&
-		(!!formValues.startedAt ||
-			(!!formValues.status && !['draft', 'scheduled'].includes(formValues.status)));
+			(!!formValues.startedAt ||
+				(!!formValues.status && !['draft', 'scheduled'].includes(formValues.status)))
+	);
 	// anonymous results are cut into months in the program zone, so the server
 	// refuses another zone once an anonymous program has started
 	const zoneFixed = (v) =>
 		!!v.isAnonymous &&
 		(!!v.startedAt || (!!v.status && !['draft', 'scheduled'].includes(v.status)));
-	$: timeZoneLocked = isEdit && zoneFixed(formValues);
-	// an anonymous program never saves submitted data
-	$: if (formValues.isAnonymous && formValues.saveSubmittedData)
-		formValues.saveSubmittedData = false;
-	// an anonymous program is anonymized when it closes, so it takes no
-	// anonymize dates, as the data date is hidden on the campaign wizard
-	$: if (formValues.isAnonymous && (formValues.anonymizeAt || formValues.dataAnonymizeAt)) {
-		formValues.anonymizeAt = null;
-		formValues.dataAnonymizeAt = null;
-	}
+	let timeZoneLocked = $derived(isEdit && zoneFixed(formValues));
 	// the start can be chosen until the program has started
-	$: preStart = !isEdit || formValues.status === 'draft' || formValues.status === 'scheduled';
-	$: submitText = !preStart
-		? 'Update'
-		: formValues.startMode === 'draft'
-			? 'Save as draft'
-			: formValues.startMode === 'date'
-				? isEdit
-					? 'Update and schedule'
-					: 'Create and schedule'
-				: isEdit
-					? 'Update and start'
-					: 'Create and start';
+	let preStart = $derived(
+		!isEdit || formValues.status === 'draft' || formValues.status === 'scheduled'
+	);
+	let submitText = $derived(
+		!preStart
+			? 'Update'
+			: formValues.startMode === 'draft'
+				? 'Save as draft'
+				: formValues.startMode === 'date'
+					? isEdit
+						? 'Update and schedule'
+						: 'Create and schedule'
+					: isEdit
+						? 'Update and start'
+						: 'Create and start'
+	);
 	// allow and deny lists cannot be mixed, only offer the chosen kind
-	$: allowDenyOptions = allAllowDeny
-		.filter((e) => (formValues.filterMode === 'allow' ? e.allowed : !e.allowed))
-		.map((e) => e.name);
+	let allowDenyOptions = $derived(
+		allAllowDeny
+			.filter((e) => (formValues.filterMode === 'allow' ? e.allowed : !e.allowed))
+			.map((e) => e.name)
+	);
 	// the stored minutes are kept in the lists when they are not a preset
-	let storedMinutes = { interval: null, spread: null, delay: null };
-	$: intervalList = withValue(intervalPresets, storedMinutes.interval);
-	$: intervalMinutes = minutesOf(intervalList, intervalLabel, formValues.interval);
+	let storedMinutes = $state.raw({ interval: null, spread: null, delay: null });
+	let intervalList = $derived(withValue(intervalPresets, storedMinutes.interval));
+	let intervalMinutes = $derived(minutesOf(intervalList, intervalLabel, formValues.interval));
 	// the spread can be as long as the time between templates, not longer
-	$: spreadList = withValue(spreadPresets, storedMinutes.spread).filter(
-		(m) => intervalMinutes == null || m <= intervalMinutes
+	let spreadList = $derived(
+		withValue(spreadPresets, storedMinutes.spread).filter(
+			(m) => intervalMinutes == null || m <= intervalMinutes
+		)
 	);
-	$: spreadMinutes = minutesOf(
-		withValue(spreadPresets, storedMinutes.spread),
-		spreadLabel,
-		formValues.spread
+	let spreadMinutes = $derived(
+		minutesOf(withValue(spreadPresets, storedMinutes.spread), spreadLabel, formValues.spread)
 	);
-	$: spreadTooLong =
-		spreadMinutes != null && intervalMinutes != null && spreadMinutes > intervalMinutes;
-	$: delayList = withValue(delayPresets, storedMinutes.delay);
+	let spreadTooLong = $derived(
+		spreadMinutes != null && intervalMinutes != null && spreadMinutes > intervalMinutes
+	);
+	let delayList = $derived(withValue(delayPresets, storedMinutes.delay));
 	// the interval and the spread together in one plain sentence
-	$: cadenceText =
+	let cadenceText = $derived(
 		intervalMinutes == null || spreadMinutes == null
 			? ''
 			: spreadMinutes > 0
 				? `A new template ${describeInterval(intervalMinutes)}, sent at a random time in the first ${describeDuration(spreadMinutes).replace(/^1 /, '')}.`
-				: `A new template ${describeInterval(intervalMinutes)}, sent to everyone at the first sending time.`;
-	$: loopsPicked = loopsOf(formValues);
-	$: endModes = endModeOptions(preStart);
+				: `A new template ${describeInterval(intervalMinutes)}, sent to everyone at the first sending time.`
+	);
+	let loopsPicked = $derived(loopsOf(formValues));
+	let endModes = $derived(endModeOptions(preStart));
 	// rounds keep the end on the safe end of those rounds
 	// while the schedule changes. A custom or stored end is never moved.
 	let roundsEndKey = '';
-	$: syncRoundsEnd(
-		formValues.endMode === 'rounds'
-			? JSON.stringify([
-					formValues.endMode,
-					formValues.endRounds,
-					formValues.steps.filter((s) => s.template).length,
-					formValues.interval,
-					formValues.spread,
-					storedMinutes,
-					formValues.loopMode,
-					formValues.weekDays,
-					formValues.blackout,
-					formValues.startTime,
-					formValues.endTime,
-					formValues.timeZone,
-					formValues.startMode,
-					formValues.startAtLocal,
-					formValues.startedAt,
-					preStart
-				])
-			: ''
-	);
-
-	// the check page and the filter need a deny page, as in the campaign wizard
-	$: if (!formValues.denyPage && (formValues.evasionPage || formValues.filterMode !== 'none')) {
-		formValues.evasionPage = null;
-		formValues.filterMode = 'none';
-		formValues.allowDeny = [];
-	}
 
 	onMount(() => {
 		return () => {
@@ -647,13 +616,11 @@
 	};
 
 	// audience size for the chosen groups, counted by the server
-	let audienceCount = null;
-	let audienceLoading = false;
+	let audienceCount = $state(null);
+	let audienceLoading = $state(false);
 	let audienceTimer = null;
 	let audienceKey = '';
 	let audienceSeq = 0;
-
-	$: scheduleAudienceCount(formValues.recipientGroups, isModalVisible);
 
 	const scheduleAudienceCount = (groups, visible) => {
 		const ids = (groups || []).map((name) => groupMap.byValue(name)).filter(Boolean);
@@ -688,14 +655,9 @@
 	// whether the automated report can be delivered for the program scope: a
 	// shared program uses the global delivery settings, a company program the
 	// delivery settings of its company
-	let reportDelivery = null;
+	let reportDelivery = $state.raw(null);
 	let reportDeliveryKey = '';
 	let reportDeliverySeq = 0;
-	$: checkReportDelivery(
-		formValues.reportEnabled,
-		formCompanyID || contextCompanyID,
-		isModalVisible
-	);
 
 	const checkReportDelivery = async (enabled, companyID, visible) => {
 		const key = visible && enabled ? `on:${companyID || ''}` : '';
@@ -716,8 +678,9 @@
 		}
 	};
 	// the delivery status badge and where it is set up, null while unknown
-	$: reportDeliveryBadge =
-		formValues.reportEnabled && reportDelivery ? reportDeliveryStatus(reportDelivery) : null;
+	let reportDeliveryBadge = $derived(
+		formValues.reportEnabled && reportDelivery ? reportDeliveryStatus(reportDelivery) : null
+	);
 
 	const resetModalState = () => {
 		modalError = '';
@@ -1024,7 +987,7 @@
 	};
 	// set when the end of the picked rounds cannot be worked out, the end is
 	// then cleared so an older end is not saved
-	let roundsEndUnknown = false;
+	let roundsEndUnknown = $state(false);
 	const syncRoundsEnd = (key) => {
 		if (key === roundsEndKey) return;
 		roundsEndKey = key;
@@ -1373,8 +1336,6 @@
 	};
 
 	// drop an error as soon as its field is fixed
-	$: pruneErrors(formValues);
-
 	const pruneErrors = () => {
 		const shown = Object.keys(errors).filter((k) => errors[k]);
 		if (!shown.length) return;
@@ -1480,27 +1441,36 @@
 
 	// the template language and language rows of each step template by id,
 	// taken from the template rows the wizard loaded
-	$: stepTemplateLanguages = Object.fromEntries(
-		Object.values(templateRowsByID)
-			.filter((row) => Array.isArray(row.languages))
-			.map((row) => [
-				row.id,
-				{ name: row.name, language: row.language || '', languages: row.languages }
-			])
+	let stepTemplateLanguages = $derived(
+		Object.fromEntries(
+			Object.values(templateRowsByID)
+				.filter((row) => Array.isArray(row.languages))
+				.map((row) => [
+					row.id,
+					{ name: row.name, language: row.language || '', languages: row.languages }
+				])
+		)
 	);
-	$: stepTemplateIDs = formValues.steps
-		.map((st) => (st.template ? templateMap.byValue(st.template) : null))
-		.filter(Boolean);
-	$: stepLanguageInfos = stepTemplateIDs.map((id) => stepTemplateLanguages[id]).filter(Boolean);
+	let stepTemplateIDs = $derived(
+		formValues.steps
+			.map((st) => (st.template ? templateMap.byValue(st.template) : null))
+			.filter(Boolean)
+	);
+	let stepLanguageInfos = $derived(
+		stepTemplateIDs.map((id) => stepTemplateLanguages[id]).filter(Boolean)
+	);
 	// true when the languages of every step template are known
-	$: stepInfosKnown =
-		stepLanguageInfos.length > 0 && stepLanguageInfos.length === stepTemplateIDs.length;
+	let stepInfosKnown = $derived(
+		stepLanguageInfos.length > 0 && stepLanguageInfos.length === stepTemplateIDs.length
+	);
 	// the languages every step template can send, in the order of the fixed list
-	$: stepLanguages = stepInfosKnown ? commonLanguages(stepLanguageInfos) : [];
+	let stepLanguages = $derived(stepInfosKnown ? commonLanguages(stepLanguageInfos) : []);
 	// Language by shows once a step template has more languages, or when it is set
-	$: showLanguageBy = !!formValues.languageRouteBy || stepLanguageInfos.some(hasLanguageRows);
+	let showLanguageBy = $derived(
+		!!formValues.languageRouteBy || stepLanguageInfos.some(hasLanguageRows)
+	);
 	// what people get with Language by None on templates with languages
-	$: stepMainLanguage = stepInfosKnown ? sharedMainLanguage(stepLanguageInfos) : '';
+	let stepMainLanguage = $derived(stepInfosKnown ? sharedMainLanguage(stepLanguageInfos) : '');
 	// the Language by errors, the same checks the server runs on save
 	const languageRoutingErrors = (v, infos) => {
 		const e = routingErrors({
@@ -1684,7 +1654,7 @@
 								: 'Program created and started',
 				'Success'
 			);
-			dispatch('saved', { id: isEdit ? formValues.id : res.data?.id, created: !isEdit });
+			onsaved?.({ id: isEdit ? formValues.id : res.data?.id, created: !isEdit });
 			closeModal();
 		} catch (e) {
 			addToast('Failed to save program', 'Error');
@@ -1722,9 +1692,9 @@
 
 	// the moment sending can start, null for a draft or a missing date
 	// the end of the form, the earliest anonymize date
-	$: endMoment = hasEnd(formValues)
-		? fromZoneLocal(formValues.endAtLocal, browserTimeZone())
-		: null;
+	let endMoment = $derived(
+		hasEnd(formValues) ? fromZoneLocal(formValues.endAtLocal, browserTimeZone()) : null
+	);
 	// a saved Anonymize All date that an update without an end removes
 	const anonymizeDateDropped = (v) =>
 		isEdit && v !== originalValues && !!originalValues?.anonymizeAt && !hasEnd(v);
@@ -2016,7 +1986,7 @@
 		fitRound: false,
 		lastBy: null
 	};
-	let forecast = noForecast;
+	let forecast = $state.raw(noForecast);
 	let forecastKey = '';
 	const forecastKeyOf = (v, people, beforeStart, counting, stored, clock24) =>
 		JSON.stringify([
@@ -2041,18 +2011,6 @@
 			counting,
 			clock24
 		]);
-	$: updateForecast(
-		currentStep >= 3
-			? forecastKeyOf(
-					formValues,
-					audienceCount,
-					preStart,
-					audienceLoading,
-					storedMinutes,
-					$timeFormat
-				)
-			: ''
-	);
 	const updateForecast = (key) => {
 		if (key === forecastKey) return;
 		forecastKey = key;
@@ -2197,33 +2155,109 @@
 	};
 
 	// the values the edit wizard opened with, to mark what changed
-	let originalValues = null;
+	let originalValues = $state.raw(null);
 	// the stored start and zone of the program being edited
 	let loadedProgram = { startAt: null, timeZone: null };
 	// the hours follow the 12h or 24h choice
-	$: sections = ($timeFormat, reviewSections(formValues, languageCounts));
-	$: originalRows = (() => {
+	let sections = $derived(($timeFormat, reviewSections(formValues, languageCounts)));
+	let originalRows = $derived.by(() => {
 		if (!isEdit || !originalValues) return null;
 		const map = {};
 		for (const sec of reviewSections(originalValues)) {
 			for (const r of sec.rows) map[`${sec.title}:${r.key || r.label}`] = r;
 		}
 		return map;
-	})();
+	});
 	const rowChange = (title, r, original) => {
 		if (!original) return null;
 		const before = original[`${title}:${r.key || r.label}`];
 		if (before && (before.compare ?? before.text) === (r.compare ?? r.text)) return null;
 		return { old: before && !before.list && before.text.length <= 40 ? before.text : '' };
 	};
-	$: audienceLine =
+	let audienceLine = $derived(
 		formValues.recipientGroups.length === 0
 			? ''
 			: audienceLoading
 				? 'Counting...'
 				: audienceCount != null
 					? plural(audienceCount, 'recipient')
-					: '';
+					: ''
+	);
+
+	// an anonymous program never saves submitted data
+	$effect.pre(() => {
+		if (formValues.isAnonymous && formValues.saveSubmittedData)
+			formValues.saveSubmittedData = false;
+	});
+	// an anonymous program is anonymized when it closes, so it takes no
+	// anonymize dates, as the data date is hidden on the campaign wizard
+	$effect.pre(() => {
+		if (formValues.isAnonymous && (formValues.anonymizeAt || formValues.dataAnonymizeAt)) {
+			formValues.anonymizeAt = null;
+			formValues.dataAnonymizeAt = null;
+		}
+	});
+	$effect.pre(() => {
+		const key =
+			formValues.endMode === 'rounds'
+				? JSON.stringify([
+						formValues.endMode,
+						formValues.endRounds,
+						formValues.steps.filter((s) => s.template).length,
+						formValues.interval,
+						formValues.spread,
+						storedMinutes,
+						formValues.loopMode,
+						formValues.weekDays,
+						formValues.blackout,
+						formValues.startTime,
+						formValues.endTime,
+						formValues.timeZone,
+						formValues.startMode,
+						formValues.startAtLocal,
+						formValues.startedAt,
+						preStart
+					])
+				: '';
+		untrack(() => syncRoundsEnd(key));
+	});
+	// the check page and the filter need a deny page, as in the campaign wizard
+	$effect.pre(() => {
+		if (!formValues.denyPage && (formValues.evasionPage || formValues.filterMode !== 'none')) {
+			formValues.evasionPage = null;
+			formValues.filterMode = 'none';
+			formValues.allowDeny = [];
+		}
+	});
+	$effect.pre(() => {
+		const groups = [...(formValues.recipientGroups || [])];
+		const visible = isModalVisible;
+		untrack(() => scheduleAudienceCount(groups, visible));
+	});
+	$effect.pre(() => {
+		const enabled = formValues.reportEnabled;
+		const companyID = formCompanyID || contextCompanyID;
+		const visible = isModalVisible;
+		untrack(() => checkReportDelivery(enabled, companyID, visible));
+	});
+	$effect.pre(() => {
+		JSON.stringify(formValues);
+		untrack(() => pruneErrors());
+	});
+	$effect.pre(() => {
+		const key =
+			currentStep >= 3
+				? forecastKeyOf(
+						formValues,
+						audienceCount,
+						preStart,
+						audienceLoading,
+						storedMinutes,
+						$timeFormat
+					)
+				: '';
+		untrack(() => updateForecast(key));
+	});
 </script>
 
 <Modal
@@ -2256,7 +2290,7 @@
 								class="absolute top-4 left-[calc(50%+1.25rem)] right-[calc(-50%+1.25rem)] h-0.5 -translate-y-1/2 rounded-full transition-colors duration-200 {isDone
 									? 'bg-cta-blue dark:bg-highlight-blue'
 									: 'bg-gray-200 dark:bg-gray-600'}"
-							/>
+							></span>
 						{/if}
 						<!-- earlier steps, and every step when editing, can be opened -->
 						<button
@@ -2270,7 +2304,7 @@
 								? 'hover:ring-4 hover:ring-blue-100 dark:hover:ring-highlight-blue/25'
 								: ''}"
 							disabled={isCurrent || !canJumpTo(index)}
-							on:click={() => goToStep(stepNumber)}
+							onclick={() => goToStep(stepNumber)}
 						>
 							{#if isDone}
 								<svg
@@ -2308,7 +2342,7 @@
 				{/each}
 			</ol>
 		</nav>
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting} novalidate>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting} novalidate>
 			{#if isEdit && missingItems.length}
 				<Note boxed id="program-missing-items" class="w-full mt-4 mb-2">
 					Some saved settings could not be found: {missingItems.join(', ')}. They are marked "not
@@ -2404,7 +2438,7 @@
 									type="button"
 									class="pc-focus inline-flex items-center gap-1 rounded-sm text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 									aria-expanded={false}
-									on:click={() => (showAdvancedOptions = true)}
+									onclick={() => (showAdvancedOptions = true)}
 								>
 									Show advanced options
 									<svg
@@ -2536,7 +2570,7 @@
 													<button
 														type="button"
 														class={rowButtonClass}
-														on:click={() => removeWebhook(index)}
+														onclick={() => removeWebhook(index)}
 														title="Remove this webhook"
 														aria-label="Remove webhook"
 													>
@@ -2572,7 +2606,7 @@
 														<button
 															type="button"
 															aria-pressed={isSelected}
-															on:click={() => toggleWebhookEvent(index, eventOption.value)}
+															onclick={() => toggleWebhookEvent(index, eventOption.value)}
 															class="pc-focus px-2.5 py-1 rounded-md text-xs font-medium transition-colors duration-200 {isSelected
 																? webhookEventOnClass
 																: webhookEventOffClass}"
@@ -2600,7 +2634,7 @@
 										class={addButtonClass}
 										disabled={formValues.webhooks.length >=
 											Math.min(webhookMax, webhookMap.values().length)}
-										on:click={addWebhook}
+										onclick={addWebhook}
 									>
 										+ Add Webhook
 									</button>
@@ -2755,7 +2789,7 @@
 											title="Move up"
 											aria-label={`Move template ${i + 1} up`}
 											disabled={i === 0}
-											on:click={() => moveStep(i, -1)}
+											onclick={() => moveStep(i, -1)}
 										>
 											<svg
 												class="h-4 w-4"
@@ -2776,7 +2810,7 @@
 											title="Move down"
 											aria-label={`Move template ${i + 1} down`}
 											disabled={i === formValues.steps.length - 1}
-											on:click={() => moveStep(i, 1)}
+											onclick={() => moveStep(i, 1)}
 										>
 											<svg
 												class="h-4 w-4"
@@ -2797,7 +2831,7 @@
 											title="Remove this template"
 											aria-label={`Remove template ${i + 1}`}
 											disabled={formValues.steps.length === 1}
-											on:click={() => removeStep(i)}
+											onclick={() => removeStep(i)}
 										>
 											<img class="w-4 flex-shrink-0" src="/delete2.svg" alt="" />
 										</button>
@@ -2827,7 +2861,7 @@
 									title={formValues.steps.length >= stepMax
 										? `A program can have at most ${stepMax} templates`
 										: null}
-									on:click={addStep}
+									onclick={addStep}
 								>
 									+ Add Template
 								</button>
@@ -2990,7 +3024,7 @@
 													type="button"
 													class="mt-2 {addButtonClass}"
 													title={formatDateTime(forecast.fitEnd)}
-													on:click={fitTheEnd}>Move end to {formatDate(forecast.fitEnd)}</button
+													onclick={fitTheEnd}>Move end to {formatDate(forecast.fitEnd)}</button
 												>
 											{/if}
 										</div>
@@ -3205,7 +3239,7 @@
 											class={rowButtonClass}
 											title="Remove these skip dates"
 											aria-label={`Remove skip dates ${i + 1}`}
-											on:click={() => removeBlackout(i)}
+											onclick={() => removeBlackout(i)}
 										>
 											<img class="w-4 flex-shrink-0" src="/delete2.svg" alt="" />
 										</button>
@@ -3234,7 +3268,7 @@
 									type="button"
 									class={addButtonClass}
 									disabled={formValues.blackout.length >= blackoutMax}
-									on:click={addBlackout}
+									onclick={addBlackout}
 								>
 									+ Add Skip Dates
 								</button>
@@ -3250,7 +3284,7 @@
 												class={addButtonClass}
 												disabled={hasHoliday(formValues.blackout, holiday) ||
 													formValues.blackout.length >= blackoutMax}
-												on:click={() => addHoliday(holiday)}
+												onclick={() => addHoliday(holiday)}
 											>
 												+ {holiday.name}
 											</button>
@@ -3350,7 +3384,7 @@
 													type="button"
 													class="mt-2 {addButtonClass}"
 													title={formatDateTime(forecast.fitEnd)}
-													on:click={fitTheEnd}>Move end to {formatDate(forecast.fitEnd)}</button
+													onclick={fitTheEnd}>Move end to {formatDate(forecast.fitEnd)}</button
 												>
 											{/if}
 										</div>
@@ -3438,7 +3472,7 @@
 						type="button"
 						class="{wizardSecondaryButtonClass} max-sm:min-w-0 max-sm:px-3"
 						data-modal-nav
-						on:click={previousStep}
+						onclick={previousStep}
 					>
 						<svg
 							class="h-4 w-4"
@@ -3466,12 +3500,12 @@
 						type="button"
 						class="{wizardSecondaryButtonClass} max-sm:min-w-0 max-sm:px-3"
 						disabled={isSubmitting}
-						on:click={closeModal}
+						onclick={closeModal}
 					>
 						Cancel
 					</button>
 					{#if currentStep < wizardSteps.length}
-						<FormButton type="button" size="large" on:click={nextStep}>
+						<FormButton type="button" size="large" onclick={nextStep}>
 							Next
 							<svg
 								class="ml-1 h-4 w-4"

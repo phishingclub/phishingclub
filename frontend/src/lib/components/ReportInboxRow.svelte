@@ -5,13 +5,15 @@
 	import ToolTip from '$lib/components/ToolTip.svelte';
 	import { reportInboxStatus } from '$lib/utils/reportInbox.js';
 
-	export let inbox;
-	// the time the last check is measured against, in ms
-	export let now = Date.now();
-	// null when the settings can not be opened from this view
-	export let settingsHref = null;
+	let {
+		inbox,
+		// the time the last check is measured against, in ms
+		now = Date.now(),
+		// null when the settings can not be opened from this view
+		settingsHref = null
+	} = $props();
 
-	$: status = reportInboxStatus(inbox, now);
+	let status = $derived(reportInboxStatus(inbox, now));
 </script>
 
 {#if status}

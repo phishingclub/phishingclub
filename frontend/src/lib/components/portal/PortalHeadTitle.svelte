@@ -1,7 +1,7 @@
 <script>
 	import { portalBranding } from '$lib/portal/branding.js';
 
-	export let title = '';
+	let { title = '' } = $props();
 </script>
 
 <svelte:head>

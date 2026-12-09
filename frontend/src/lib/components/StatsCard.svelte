@@ -4,38 +4,45 @@
 	import ToolTip from './ToolTip.svelte';
 	import { dashboardIcons, lightIconShade } from '$lib/utils/dashboardIcons.js';
 
-	export let title = '';
-	export let value = 0;
-	// a key of dashboardIcons, drawn in iconColor on a tint of the same color
-	export let icon = 'active';
-	export let iconColor = 'text-cta-blue';
-	export let percentages = [];
-	// optional help text shown in a ToolTip after the title
-	export let tip = '';
-	// a tile that links to where its number is listed. The link covers the
-	// whole tile and sits under the ToolTip, so the ToolTip stays its own button
-	export let href = '';
-	// the data-tile value of the link
-	export let tileKey = '';
-	// keep a line under the number when other tiles in the row have one, so the
-	// numbers line up
-	export let reserveContext = false;
+	let {
+		title = '',
+		// a number, or a snippet that shows a text value such as Hidden in place
+		// of the counted number
+		value = 0,
+		// a key of dashboardIcons, drawn in iconColor on a tint of the same color
+		icon = 'active',
+		iconColor = 'text-cta-blue',
+		percentages = [],
+		// optional help text shown in a ToolTip after the title
+		tip = '',
+		// a tile that links to where its number is listed. The link covers the
+		// whole tile and sits under the ToolTip, so the ToolTip stays its own button
+		href = '',
+		// the data-tile value of the link
+		tileKey = '',
+		// keep a line under the number when other tiles in the row have one, so the
+		// numbers line up
+		reserveContext = false
+	} = $props();
 
 	let initialValueSet = false;
 	let previousValue = 0;
-	let pulse = false;
-	let currentPercentageIndex = 0;
+	let pulse = $state(false);
+	let currentPercentageIndex = $state(0);
 
 	const displayValue = tweened(0, {
 		duration: 200,
 		easing: cubicOut
 	});
 
-	$: validPercentages = percentages.filter((p) => p.baseValue && p.baseValue > 0);
-	$: if (currentPercentageIndex >= validPercentages.length) currentPercentageIndex = 0;
-	$: shown = validPercentages[currentPercentageIndex];
+	let validPercentages = $derived(percentages.filter((p) => p.baseValue && p.baseValue > 0));
+	$effect.pre(() => {
+		if (currentPercentageIndex >= validPercentages.length) currentPercentageIndex = 0;
+	});
+	let shown = $derived(validPercentages[currentPercentageIndex]);
 
-	$: {
+	$effect.pre(() => {
+		if (typeof value === 'function') return;
 		if (!initialValueSet && value > 0) {
 			displayValue.set(value, { duration: 0 });
 			initialValueSet = true;
@@ -47,7 +54,7 @@
 			setTimeout(() => (pulse = false), 600);
 			previousValue = value;
 		}
-	}
+	});
 
 	function cyclePercentage() {
 		if (validPercentages.length > 1) {
@@ -55,8 +62,10 @@
 		}
 	}
 
-	$: parts = dashboardIcons[icon] ?? [];
-	$: shade = lightIconShade[iconColor] ? `${lightIconShade[iconColor]} dark:text-inherit` : '';
+	let parts = $derived(dashboardIcons[icon] ?? []);
+	let shade = $derived(
+		lightIconShade[iconColor] ? `${lightIconShade[iconColor]} dark:text-inherit` : ''
+	);
 </script>
 
 <div
@@ -106,11 +115,11 @@
 
 	<div class="mt-auto flex items-end justify-between gap-2 pt-3">
 		<!-- the value slot shows a text value such as Hidden in place of the counted number -->
-		{#if $$slots.value}
+		{#if typeof value === 'function'}
 			<span
 				class="relative z-10 text-3xl font-semibold leading-none tabular-nums text-pc-darkblue transition-colors duration-200 dark:text-gray-100 sm:text-4xl"
 			>
-				<slot name="value" />
+				{@render value()}
 			</span>
 		{:else}
 			<span
@@ -141,7 +150,7 @@
 			class="pc-focus group/cycle relative z-10 -mx-1 mt-2 flex min-h-5 items-center self-start rounded px-1 text-left text-sm text-slate-500 transition-colors duration-200 hover:text-slate-800 dark:text-gray-400 dark:hover:text-gray-200"
 			aria-label="{shown.value}% {shown.relativeTo}. Show next comparison"
 			title="Show next comparison"
-			on:click={cyclePercentage}
+			onclick={cyclePercentage}
 		>
 			<span>
 				<span class="font-semibold tabular-nums text-slate-700 transition-colors duration-200 dark:text-gray-200"

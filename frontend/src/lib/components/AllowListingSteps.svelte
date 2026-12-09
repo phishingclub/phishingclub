@@ -3,7 +3,7 @@
 	// Microsoft's documentation
 	import { DEFENDER_URL, ALLOW_LISTING_DOCS_URL } from '$lib/utils/allowListing.js';
 
-	export let linkClass = '';
+	let { linkClass = '' } = $props();
 
 	const labelCls = 'text-sm font-semibold text-pc-darkblue dark:text-white';
 </script>

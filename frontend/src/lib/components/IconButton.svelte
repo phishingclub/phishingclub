@@ -1,8 +1,12 @@
 <script>
-	export let variant = 'blue'; // blue, green, orange, red, gray, amber
-	export let icon = 'edit'; // edit, close, anonymize, export, upload, delete, copy, view, pause, play
-	export let disabled = false;
-	export let type = 'button';
+	let {
+		variant = 'blue', // blue, green, orange, red, gray, amber
+		icon = 'edit', // edit, close, anonymize, export, upload, delete, copy, view, pause, play
+		disabled = false,
+		type = 'button',
+		onclick = undefined,
+		children
+	} = $props();
 
 	// color mappings for variants
 	const variantClasses = {
@@ -14,13 +18,13 @@
 		amber: 'bg-amber-500 hover:bg-amber-600 focus-visible:ring-amber-400'
 	};
 
-	$: colorClass = variantClasses[variant] || variantClasses.blue;
+	const colorClass = $derived(variantClasses[variant] || variantClasses.blue);
 </script>
 
 <button
 	{type}
 	{disabled}
-	on:click
+	{onclick}
 	class="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white {colorClass} focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900 disabled:opacity-50 disabled:cursor-not-allowed"
 >
 	{#if icon === 'edit'}
@@ -186,5 +190,5 @@
 			/>
 		</svg>
 	{/if}
-	<slot />
+	{@render children?.()}
 </button>

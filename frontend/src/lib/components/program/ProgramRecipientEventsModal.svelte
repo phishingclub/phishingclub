@@ -10,15 +10,15 @@
 	import SessionCaptureModal from '$lib/components/SessionCaptureModal.svelte';
 
 	/** @type {{ programID: string, recipientID: string, title: string } | null} */
-	let selected = null;
+	let selected = $state(null);
 	const params = newTableParams({ sortBy: 'created_at', sortOrder: 'desc' });
-	let events = [];
-	let templates = {};
-	let hasNextPage = false;
-	let isLoading = false;
-	let eventNames = {};
-	let isCaptureVisible = false;
-	let captureData = '';
+	let events = $state.raw([]);
+	let templates = $state.raw({});
+	let hasNextPage = $state(false);
+	let isLoading = $state(false);
+	let eventNames = $state.raw({});
+	let isCaptureVisible = $state(false);
+	let captureData = $state('');
 	// only the newest request may set the rows
 	let seq = 0;
 
@@ -99,8 +99,8 @@
 	isGhost={isLoading}
 	showTemplate
 	{templates}
-	on:capture={(e) => {
-		captureData = e.detail;
+	oncapture={(data) => {
+		captureData = data;
 		isCaptureVisible = true;
 	}}
 />

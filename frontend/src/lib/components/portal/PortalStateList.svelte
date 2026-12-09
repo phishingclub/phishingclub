@@ -2,7 +2,7 @@
 	// The campaigns or programs of the company in tabs by state: active,
 	// completed and, when the policy shows it, upcoming. The tab is kept in the
 	// tab query parameter, the paging in the table parameters.
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { page } from '$app/stores';
 	import { replaceState } from '$app/navigation';
 	import TabBar from '$lib/components/TabBar.svelte';
@@ -25,37 +25,40 @@
 	} from '$lib/portal/format.js';
 	import { addToast } from '$lib/store/toast';
 
-	/** campaigns or programs */
-	export let kind = 'campaigns';
-	/** @type {(state: string, query: any) => Promise<any>} */
-	export let load;
+	/**
+	 * kind is campaigns or programs
+	 * @type {{ kind?: string, load: (state: string, query: any) => Promise<any> }}
+	 */
+	let { kind = 'campaigns', load } = $props();
 
-	const isCampaign = kind === 'campaigns';
+	// the kind is fixed for the life of the component
+	const isCampaign = untrack(() => kind) === 'campaigns';
 	const startKey = isCampaign ? 'sendStartAt' : 'startAt';
 	const endKey = isCampaign ? 'sendEndAt' : 'endAt';
 	const sortColumns = isCampaign
 		? { name: 'name', start: 'send_start_at', end: 'send_end_at', closed: 'closed_at' }
 		: { name: 'name', start: 'start_at', end: 'end_at', closed: 'closed_at' };
 
-	$: showUpcoming = $portalSession.policy.showUpcoming;
-	$: tabs = [
+	let showUpcoming = $derived($portalSession.policy.showUpcoming);
+	let tabs = $derived([
 		{ id: 'active', label: 'Active' },
 		...(showUpcoming ? [{ id: 'upcoming', label: 'Upcoming' }] : []),
 		{ id: 'completed', label: 'Completed' }
-	];
+	]);
 
 	const wanted = $page.url.searchParams.get('tab');
-	let tab =
+	let tab = $state(
 		wanted === 'completed' || (wanted === 'upcoming' && $portalSession.policy.showUpcoming)
 			? wanted
-			: 'active';
+			: 'active'
+	);
 
 	const tableParams = newTableURLParams({ sortBy: 'start', sortOrder: 'desc' });
-	let rows = [];
-	let hasNextPage = false;
-	let isLoading = false;
+	let rows = $state([]);
+	let hasNextPage = $state(false);
+	let isLoading = $state(false);
 	// the server turned this tab off (403), for example upcoming after a policy change
-	let turnedOff = false;
+	let turnedOff = $state(false);
 	let seq = 0;
 
 	const refresh = async () => {
@@ -93,8 +96,10 @@
 	};
 
 	// a tab the policy no longer shows, such as upcoming, falls back to the first
-	$: if (mounted && !tabs.some((t) => t.id === tab)) selectTab(tabs[0].id);
-	let mounted = false;
+	let mounted = $state(false);
+	$effect(() => {
+		if (mounted && !tabs.some((t) => t.id === tab)) untrack(() => selectTab(tabs[0].id));
+	});
 
 	onMount(() => {
 		mounted = true;
@@ -115,9 +120,9 @@
 
 	// the training column shows only when a row of the page has training. It
 	// costs the Start column below 2xl so the table fits at 1280 px
-	$: showTraining = rows.some((row) => row.totals?.trainingSent != null);
-	$: endLabel = tab === 'completed' ? 'Closed' : 'End';
-	$: columns = [
+	let showTraining = $derived(rows.some((row) => row.totals?.trainingSent != null));
+	let endLabel = $derived(tab === 'completed' ? 'Closed' : 'End');
+	let columns = $derived([
 		{ column: 'Name', size: 'large', compact: true },
 		{ column: 'Status', size: 'small', compact: true },
 		{ column: 'Start', size: 'medium', hideBelow: showTraining ? '2xl' : 'md' },
@@ -128,12 +133,12 @@
 		...(showTraining
 			? [{ column: 'Training completed', size: 'medium', alignText: 'right', hideBelow: 'lg' }]
 			: [])
-	];
-	$: sortable = ['Name', 'Start', endLabel];
-	$: base = isCampaign ? '/campaigns' : '/programs';
+	]);
+	let sortable = $derived(['Name', 'Start', endLabel]);
+	let base = $derived(isCampaign ? '/campaigns' : '/programs');
 </script>
 
-<TabBar items={tabs} active={tab} label={isCampaign ? 'Campaign states' : 'Program states'} on:select={(e) => selectTab(e.detail)} />
+<TabBar items={tabs} active={tab} label={isCampaign ? 'Campaign states' : 'Program states'} onselect={(id) => selectTab(id)} />
 
 <div class="mt-4">
 	{#if turnedOff}

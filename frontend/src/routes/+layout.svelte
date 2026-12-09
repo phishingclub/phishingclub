@@ -33,17 +33,19 @@
 	const isDevelopement = false;
 
 	// local state
-	let loginStatus = AppStateService.LOGIN.UNKNOWN;
-	let installState = AppStateService.INSTALL.UNKNOWN;
+	let { children } = $props();
 
-	let isProfileMenuVisible = false;
-	let isMobileMenuVisible = false;
-	let isChangeCompanyModalVisible = false;
-	let isCommandPaletteVisible = false;
-	let isReady = false;
+	let loginStatus = $state(AppStateService.LOGIN.UNKNOWN);
+	let installState = $state(AppStateService.INSTALL.UNKNOWN);
+
+	let isProfileMenuVisible = $state(false);
+	let isMobileMenuVisible = $state(false);
+	let isChangeCompanyModalVisible = $state(false);
+	let isCommandPaletteVisible = $state(false);
+	let isReady = $state(false);
 
 	// pin state for menu
-	let isMenuPinned = false;
+	let isMenuPinned = $state(false);
 
 	// interval IDs for cleanup
 	let updateCheckIntervalId;
@@ -72,7 +74,9 @@
 	});
 
 	// show loading spinner during navigation
-	$: setNavigationLoading(!!$navigating);
+	$effect.pre(() => {
+		setNavigationLoading(!!$navigating);
+	});
 
 	// styled selects keep the width of their widest option
 	onMount(() => startStableSelectWidth());
@@ -280,7 +284,7 @@
 	};
 
 	// pin toggle handler
-	let desktopMenuRef;
+	let desktopMenuRef = $state.raw();
 	function handlePinToggle() {
 		if (isMenuPinned) {
 			isMenuPinned = false;
@@ -303,14 +307,14 @@
 	{#if !isReady}
 		<RootLoader />
 	{:else if loginStatus === AppStateService.LOGIN.LOGGED_OUT && $page.route.id === '/login'}
-		<slot />
+		{@render children?.()}
 	{:else if loginStatus === AppStateService.LOGIN.LOGGED_IN && $page.route.id !== '/login'}
 		<Header bind:isProfileMenuVisible bind:isMobileMenuVisible />
 		{#if installState === AppStateService.INSTALL.INSTALLED}
 			<DesktopMenu
 				bind:this={desktopMenuRef}
 				isPinned={isMenuPinned}
-				on:pinToggle={handlePinToggle}
+				onpinToggle={handlePinToggle}
 			/>
 		{/if}
 		<div
@@ -325,7 +329,7 @@
 				<ProfileMenu {logout} bind:visible={isProfileMenuVisible} {toggleChangeCompanyModal} />
 			{/if}
 			<div class="col-start-1 col-end-13 row-start-1 min-w-0">
-				<slot />
+				{@render children?.()}
 			</div>
 		</div>
 	{/if}

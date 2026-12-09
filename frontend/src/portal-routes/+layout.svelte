@@ -22,13 +22,20 @@
 	import PortalHeader from '$lib/components/portal/PortalHeader.svelte';
 	import PortalUnavailable from '$lib/components/portal/PortalUnavailable.svelte';
 
-	$: setNavigationLoading(!!$navigating);
+	let { children } = $props();
 
-	$: isLogin = $page.route.id === '/login';
+	$effect.pre(() => {
+		setNavigationLoading(!!$navigating);
+	});
+
+	const isLogin = $derived($page.route.id === '/login');
 	// the sign in page uses the login color, every page after it the portal color
-	$: applyAccent(isLogin ? $portalBranding.accentColor : $portalBranding.portalColor);
-	$: unavailable =
-		$portalBranding.status === 'unavailable' || $portalSession.status === 'unavailable';
+	$effect.pre(() => {
+		applyAccent(isLogin ? $portalBranding.accentColor : $portalBranding.portalColor);
+	});
+	const unavailable = $derived(
+		$portalBranding.status === 'unavailable' || $portalSession.status === 'unavailable'
+	);
 
 	// every page but login needs a session; a missing one goes to login
 	let checking = false;
@@ -45,9 +52,11 @@
 		}
 	};
 	// an error waits for the retry button, so a failing server is not polled
-	$: if (!isLogin && ['loading', 'signedOut'].includes($portalSession.status)) {
-		ensureSession();
-	}
+	$effect.pre(() => {
+		if (!isLogin && ['loading', 'signedOut'].includes($portalSession.status)) {
+			ensureSession();
+		}
+	});
 
 	const logout = async () => {
 		try {
@@ -79,7 +88,7 @@
 {#if unavailable}
 	<PortalUnavailable />
 {:else if isLogin}
-	<slot />
+	{@render children?.()}
 {:else if $portalSession.status === 'error'}
 	<PortalUnavailable onRetry={ensureSession} />
 {:else if $portalSession.status === 'signedIn'}
@@ -95,7 +104,7 @@
 			tabindex="-1"
 			class="flex-1 w-full max-w-screen-2xl mx-auto px-4 lg:px-10 pt-6 pb-10 min-w-0 focus:outline-none"
 		>
-			<slot />
+			{@render children?.()}
 		</div>
 	</div>
 {/if}

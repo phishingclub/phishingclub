@@ -54,30 +54,31 @@
 	// the 'company' route shows the company asset folder, which is stored under
 	// the shared directory keyed by the company assets slug
 	const isCompanyFolder = $page.params.domain === 'company';
-	$: domainParts = ($page.params.domain || '').split('.');
+	let domainParts = $derived(($page.params.domain || '').split('.'));
 	let domainContext =
 		$page.params.domain === 'shared' || isCompanyFolder ? '' : $page.params.domain;
 	// the company assets slug, fetched on mount for company folder view
-	let companyAssetsKey = '';
-	let pathTooltip = 'Web root relative path to the file(s).';
-	if (isCompanyFolder) {
-		pathTooltip = 'Reference as {{.BaseURL}}/<key>/<path> in templates and emails.';
-	} else if (!domainContext) {
-		pathTooltip = 'Web root relative path to the file(s) on any domain.';
-	}
-	let contextCompanyID = '';
-	let assets = [];
-	let assetsHasNextPage = true;
+	let companyAssetsKey = $state('');
+	const pathTooltip = isCompanyFolder
+		? 'Reference as {{.BaseURL}}/<key>/<path> in templates and emails.'
+		: !domainContext
+			? 'Web root relative path to the file(s) on any domain.'
+			: 'Web root relative path to the file(s).';
+	let contextCompanyID = $state('');
+	let assets = $state.raw([]);
+	let assetsHasNextPage = $state(true);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (a) => globalButtonDisabledAttributes(a, contextCompanyID).disabled;
-	$: selectablePageIds = assets
-		.filter((a) => !globalButtonDisabledAttributes(a, contextCompanyID).disabled)
-		.map((a) => a.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = assets.length > 0;
+	let selectablePageIds = $derived(
+		assets
+			.filter((a) => !globalButtonDisabledAttributes(a, contextCompanyID).disabled)
+			.map((a) => a.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(assets.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({ ids: [...$selection], deleteFn: api.asset.delete, noun: 'asset' });
 		await refreshAssets();
@@ -85,30 +86,30 @@
 	};
 
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let modalError = '';
-	let form = null;
-	let formValues = {
+	let isModalVisible = $state(false);
+	let modalError = $state('');
+	let form = $state.raw(null);
+	let formValues = $state({
 		id: '',
 		name: '',
 		description: '',
 		path: '',
 		contentType: ''
-	};
+	});
 	// the type found from the file extension, shown as the content type placeholder
-	let detectedContentType = '';
+	let detectedContentType = $state('');
 
 	// response headers modal
-	let isHeaderModalVisible = false;
-	let headerForm = null;
-	let headerError = '';
-	let headers = [];
-	let headerFormValues = {
+	let isHeaderModalVisible = $state(false);
+	let headerForm = $state.raw(null);
+	let headerError = $state('');
+	let headers = $state.raw([]);
+	let headerFormValues = $state({
 		id: null,
 		path: '',
 		key: '',
 		value: ''
-	};
+	});
 
 	// filters modal, picks the allow / deny lists of an asset
 	const filteringOptions = [
@@ -116,34 +117,30 @@
 		{ label: 'Allow', value: 'allow', icon: '' },
 		{ label: 'Deny', value: 'deny', icon: '' }
 	];
-	let isFilterModalVisible = false;
-	let filterForm = null;
-	let filterError = '';
+	let isFilterModalVisible = $state(false);
+	let filterForm = $state.raw(null);
+	let filterError = $state('');
 	let filterAssetID = null;
-	let filterAssetPath = '';
-	let allowDenyType = 'none';
+	let filterAssetPath = $state('');
+	let allowDenyType = $state('none');
 	let allAllowDeny = [];
-	let allowDenyMap = new BiMap({});
-	let selectedAllowDeny = [];
+	let allowDenyMap = $state.raw(new BiMap({}));
+	let selectedAllowDeny = $state([]);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null,
 		path: null
-	};
-	let modalMode = null;
-	let modalText = '';
-	let isSubmitting = false;
-	let isTableLoading = false;
-	let hoveredImageUrl = null;
-	let hoveredImageName = '';
-	let popoverPosition = { x: 0, y: 0 };
+	});
+	let modalMode = $state(null);
+	let modalText = $derived(modalMode === 'create' ? 'New asset' : 'Update asset');
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
+	let hoveredImageUrl = $state(null);
+	let hoveredImageName = $state('');
+	let popoverPosition = $state({ x: 0, y: 0 });
 	let hideTimeout = null;
-
-	$: {
-		modalText = modalMode === 'create' ? 'New asset' : 'Update asset';
-	}
 
 	// hooks
 	onMount(() => {
@@ -384,13 +381,13 @@
 	};
 
 	// text content editing, folded into the edit modal for text files
-	let editContent = { id: '', path: '', value: '', language: 'plaintext' };
-	let editContentEditable = false;
+	let editContent = $state({ id: '', path: '', value: '', language: 'plaintext' });
+	let editContentEditable = $state(false);
 	// an HTML asset uses the same editor as a landing page, with its live domain
 	// preview; other text files use a plain code editor
-	let editIsHtml = false;
+	let editIsHtml = $state(false);
 	// domains for the editor's preview dropdown, same source as the page editor
-	let domainMap = new BiMap({});
+	let domainMap = $state.raw(new BiMap({}));
 
 	const loadDomainMap = async () => {
 		try {
@@ -407,11 +404,11 @@
 	let editOriginalPath = '';
 
 	// replace file modal
-	let isReplaceVisible = false;
-	let replaceValues = { id: '', path: '' };
-	let replaceError = '';
-	let isReplacing = false;
-	let replaceForm = null;
+	let isReplaceVisible = $state(false);
+	let replaceValues = $state({ id: '', path: '' });
+	let replaceError = $state('');
+	let isReplacing = $state(false);
+	let replaceForm = $state.raw(null);
 
 	// extensions whose content can be edited as text, mirrors the backend
 	const textEditableExtensions = [
@@ -896,17 +893,17 @@
 			<span class="inline-block max-w-full select-all [overflow-wrap:anywhere]">{domainParts.join('.')}</span>
 		{/if}
 	</Headline>
-	<BigButton on:click={openCreateModal}>New asset</BigButton>
+	<BigButton onclick={openCreateModal}>New asset</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="asset"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(detail) => selection.setPageSelection(selectablePageIds, detail)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			{ column: 'Preview', size: 'small' },
@@ -926,14 +923,14 @@
 					<TableCellCheckbox
 						checked={$selection.has(asset.id)}
 						disabled={isRowDisabled(asset)}
-						on:change={() => selection.toggle(asset.id)}
+						onchange={() => selection.toggle(asset.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<div class="!flex items-center">
 						<button
 							class="pc-cell-link truncate py-1 text-left"
-							on:click={() => {
+							onclick={() => {
 								onClickPreview(asset.path);
 							}}
 						>
@@ -970,15 +967,15 @@
 								<button
 									type="button"
 									class="w-8 h-8 rounded cursor-pointer hover:opacity-80 pc-focus"
-									on:click={() => onClickPreview(asset.path)}
-									on:mouseenter={(e) => handleImageMouseEnter(e, asset.path, asset.name)}
-									on:mouseleave={handleImageMouseLeave}
+									onclick={() => onClickPreview(asset.path)}
+									onmouseenter={(e) => handleImageMouseEnter(e, asset.path, asset.name)}
+									onmouseleave={handleImageMouseLeave}
 								>
 									<img
 										src={imageUrl}
 										alt={asset.name}
 										class="w-8 h-8 object-cover rounded"
-										on:error={() => console.error('Failed to load image preview')}
+										onerror={() => console.error('Failed to load image preview')}
 									/>
 								</button>
 							{:else}
@@ -1015,38 +1012,38 @@
 				<TableCellEmpty />
 				<TableCellAction>
 					<TableDropDownEllipsis>
-						<TableViewButton on:click={() => onClickPreview(asset.path)} />
+						<TableViewButton onclick={() => onClickPreview(asset.path)} />
 						{#if isCompanyFolder}
 							<TableDropDownButton
 								name="Copy path"
 								title="Copy template reference"
-								on:click={() => onClickCopyPath(asset.path)}
+								onclick={() => onClickCopyPath(asset.path)}
 							/>
 						{/if}
 						<TableUpdateButton
-							on:click={() => onClickEdit(asset)}
+							onclick={() => onClickEdit(asset)}
 							{...globalButtonDisabledAttributes(asset, contextCompanyID)}
 						/>
 						<TableDropDownButton
 							name="Response headers"
 							title="Headers sent when the file is served"
-							on:click={() => openHeaderModal(asset.id)}
+							onclick={() => openHeaderModal(asset.id)}
 							{...globalButtonDisabledAttributes(asset, contextCompanyID)}
 						/>
 						<TableDropDownButton
 							name="Filters"
 							title="Allow or deny lists that decide who can get the file"
-							on:click={() => openFilterModal(asset.id)}
+							onclick={() => openFilterModal(asset.id)}
 							{...globalButtonDisabledAttributes(asset, contextCompanyID)}
 						/>
 						<TableDropDownButton
 							name="Replace file"
 							title="Replace the file content with an upload"
-							on:click={() => openReplaceModal(asset)}
+							onclick={() => openReplaceModal(asset)}
 							{...globalButtonDisabledAttributes(asset, contextCompanyID)}
 						/>
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(asset)}
+							onclick={() => openDeleteAlert(asset)}
 							{...globalButtonDisabledAttributes(asset, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -1055,7 +1052,7 @@
 		{/each}
 	</Table>
 	<Modal headerText={modalText} visible={isModalVisible} onClose={closeModal} {isSubmitting}>
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
 			{#if modalMode === 'update' && editContentEditable && editIsHtml}
 				<!-- HTML asset: the same editor as a landing page, with live domain preview -->
 				<Editor
@@ -1215,7 +1212,7 @@
 		onClose={() => (isReplaceVisible = false)}
 		isSubmitting={isReplacing}
 	>
-		<FormGrid on:submit={submitReplace} bind:bindTo={replaceForm} isSubmitting={isReplacing}>
+		<FormGrid onsubmit={submitReplace} bind:bindTo={replaceForm} isSubmitting={isReplacing}>
 			<FormColumns>
 				<FormColumn>
 					<FileField id="asset-replace-file" name="replaceFile" multiple={false}>File</FileField>
@@ -1232,7 +1229,7 @@
 		onClose={closeHeaderModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onClickCreateHeader} bind:bindTo={headerForm} {isSubmitting}>
+		<FormGrid onsubmit={onClickCreateHeader} bind:bindTo={headerForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextField
@@ -1262,7 +1259,7 @@
 								<TableCellAction>
 									<TableDropDownEllipsis>
 										<TableDeleteButton
-											on:click={() => onClickDeleteHeader(headerFormValues.id, header.id)}
+											onclick={() => onClickDeleteHeader(headerFormValues.id, header.id)}
 										/>
 									</TableDropDownEllipsis>
 								</TableCellAction>
@@ -1282,7 +1279,7 @@
 		onClose={closeFilterModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onSubmitFilters} bind:bindTo={filterForm} {isSubmitting}>
+		<FormGrid onsubmit={onSubmitFilters} bind:bindTo={filterForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<SelectSquare
@@ -1333,8 +1330,8 @@
 		<div
 			class="fixed z-50 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg shadow-lg p-2 max-w-xs"
 			style="left: {popoverPosition.x}px; top: {popoverPosition.y}px;"
-			on:mouseenter={handlePopoverMouseEnter}
-			on:mouseleave={handlePopoverMouseLeave}
+			onmouseenter={handlePopoverMouseEnter}
+			onmouseleave={handlePopoverMouseLeave}
 			role="tooltip"
 			aria-label="Image preview"
 		>
@@ -1342,7 +1339,7 @@
 				src={hoveredImageUrl}
 				alt={hoveredImageName}
 				class="max-w-full max-h-64 object-contain rounded"
-				on:error={() => console.error('Failed to load popover image')}
+				onerror={() => console.error('Failed to load popover image')}
 			/>
 			<div class="text-xs text-gray-600 dark:text-gray-300 mt-1 truncate">{hoveredImageName}</div>
 		</div>

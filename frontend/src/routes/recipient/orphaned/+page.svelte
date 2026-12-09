@@ -27,17 +27,17 @@
 
 	const tableURLParams = newTableURLParams();
 	let contextCompanyID = null;
-	let recipients = [];
+	let recipients = $state([]);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		title: 'Delete Recipient',
 		id: null,
 		email: null
-	};
+	});
 
-	let isRecipientsTableLoading = false;
-	let isDeleteAllAlertVisible = false;
+	let isRecipientsTableLoading = $state(false);
+	let isDeleteAllAlertVisible = $state(false);
 
 	// hooks
 	onMount(() => {
@@ -132,8 +132,7 @@
 
 	<div class="flex flex-wrap gap-3 mt-6 mb-10 [&>button]:m-0">
 		{#if recipients.length > 0}
-			<BigButton variant="danger-outline" on:click={openDeleteAllAlert}
-				>Delete all orphans</BigButton
+			<BigButton variant="danger-outline" onclick={openDeleteAllAlert}>Delete all orphans</BigButton
 			>
 		{/if}
 	</div>
@@ -197,11 +196,11 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableViewButton
-							on:click={() => {
+							onclick={() => {
 								goto(`/recipient/${recipient.id}`);
 							}}
 						/>
-						<TableDeleteButton on:click={() => openDeleteAlert(recipient)} />
+						<TableDeleteButton onclick={() => openDeleteAlert(recipient)} />
 					</TableDropDownEllipsis>
 				</TableCellAction>
 			</TableRow>

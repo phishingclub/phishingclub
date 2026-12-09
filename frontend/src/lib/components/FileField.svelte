@@ -1,24 +1,29 @@
 <script>
-	import { afterUpdate, onDestroy, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import FieldLabel from './form/FieldLabel.svelte';
 
 	// bind a element to this component input field
 	// use like <TextField bind:bindTo={varYouWantToBindTheInputFieldTo} />
-	export let bindTo = null;
-	// placeholder
-	export let placeholder = '';
-	export let resets = true; // reset value on parent form reset
-	export let toolTipText = '';
-	export let optional = false;
-	export let required = false;
-	export let multiple = false;
-	export let name = 'files';
-	export let accept = '*';
-	export let disabled = false;
-	// pages look up the input by this id, so the default stays 'files'
-	export let id = 'files';
-	// fills the column on every screen size instead of a fixed width from sm up
-	export let fullWidth = false;
+	let {
+		bindTo = $bindable(),
+		// placeholder
+		placeholder = '',
+		resets = true, // reset value on parent form reset
+		toolTipText = '',
+		optional = false,
+		required = false,
+		multiple = false,
+		name = 'files',
+		accept = '*',
+		disabled = false,
+		// pages look up the input by this id, so the default stays 'files'
+		id = 'files',
+		// fills the column on every screen size instead of a fixed width from sm up
+		fullWidth = false,
+		onchange = () => {},
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
 	// bind to parent form element, if there is one
 	let parentForm = null;
 	// listen to parent form reset event, if one exists
@@ -26,28 +31,29 @@
 
 	onMount(() => {});
 
-	afterUpdate(() => {
-		if (!parentForm && resets) {
-			parentForm = bindTo.closest('form');
-			if (!parentForm) {
-				return;
-			}
-			parentFormResetListener = parentForm.addEventListener('reset', (event) => {
-				event.preventDefault();
-			});
+	$effect(() => {
+		if (!bindTo || parentForm || !resets) {
+			return;
 		}
-	});
-
-	onDestroy(() => {
-		if (parentFormResetListener && resets) {
-			parentForm.removeEventListener('reset', parentFormResetListener);
+		const form = bindTo.closest('form');
+		if (!form) {
+			return;
 		}
+		parentForm = form;
+		parentFormResetListener = (event) => {
+			event.preventDefault();
+		};
+		form.addEventListener('reset', parentFormResetListener);
+		return () => {
+			form.removeEventListener('reset', parentFormResetListener);
+			parentForm = null;
+		};
 	});
 </script>
 
 <label for={id} class="flex flex-col py-2 w-full" class:sm:w-60={!fullWidth}>
-	{#if $$slots.default || toolTipText.length > 0 || optional === true}
-		<FieldLabel {toolTipText} {optional}><slot /></FieldLabel>
+	{#if children || toolTipText.length > 0 || optional === true}
+		<FieldLabel {toolTipText} {optional}>{@render children?.()}</FieldLabel>
 	{/if}
 	<input
 		{id}
@@ -55,7 +61,7 @@
 		{name}
 		{accept}
 		bind:this={bindTo}
-		on:change
+		{onchange}
 		autocomplete="off"
 		{multiple}
 		{required}

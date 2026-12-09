@@ -43,18 +43,18 @@
 	// services
 	const appStateService = AppStateService.instance;
 
-	let contextCompanyID = null; // companyID or if empty the context is the global context
-	let form = null;
-	let formValues = {
+	let contextCompanyID = $state(null); // companyID or if empty the context is the global context
+	let form = $state.raw(null);
+	let formValues = $state({
 		name: '',
 		description: '',
 		embeddedContent: false,
 		sendAsCalendar: false,
 		fileName: ''
-	};
+	});
 
 	// the send as calendar option only applies to ics calendar files
-	let showCalendarOption = false;
+	let showCalendarOption = $state(false);
 	const isCalendarFileName = (name) => {
 		if (!name) {
 			return false;
@@ -70,18 +70,20 @@
 		}
 	};
 
-	let attachments = [];
-	let attachmentsHasNextPage = false;
+	let attachments = $state.raw([]);
+	let attachmentsHasNextPage = $state(false);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (a) => globalButtonDisabledAttributes(a, contextCompanyID).disabled;
-	$: selectablePageIds = attachments
-		.filter((a) => !globalButtonDisabledAttributes(a, contextCompanyID).disabled)
-		.map((a) => a.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = attachments.length > 0;
+	let selectablePageIds = $derived(
+		attachments
+			.filter((a) => !globalButtonDisabledAttributes(a, contextCompanyID).disabled)
+			.map((a) => a.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(attachments.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({
 			ids: [...$selection],
@@ -91,23 +93,20 @@
 		await refreshAttachments();
 		return { success: true };
 	};
-	let isModalVisible = false;
-	let isSubmitting = false;
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
 	const tableURLParams = newTableURLParams();
 	// @type {null|'create'|'update'}
-	let modalMode = null;
-	let modalError = '';
+	let modalMode = $state(null);
+	let modalError = $state('');
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
-	let modalText = '';
-	$: {
-		modalText = modalMode === 'create' ? 'New attachment' : 'Update attachment';
-	}
+	let modalText = $derived(modalMode === 'create' ? 'New attachment' : 'Update attachment');
 
 	// hooks
 	onMount(() => {
@@ -297,17 +296,17 @@
 <HeadTitle title="Attachments" />
 <main>
 	<Headline docSlug="attachments">Attachments</Headline>
-	<BigButton on:click={openCreateModal}>New attachment</BigButton>
+	<BigButton onclick={openCreateModal}>New attachment</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="attachment"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(detail) => selection.setPageSelection(selectablePageIds, detail)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			{ column: 'Description', size: 'large' },
@@ -335,12 +334,12 @@
 					<TableCellCheckbox
 						checked={$selection.has(attachment.id)}
 						disabled={isRowDisabled(attachment)}
-						on:change={() => selection.toggle(attachment.id)}
+						onchange={() => selection.toggle(attachment.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openUpdateModal(attachment.id);
 						}}
 						{...globalButtonDisabledAttributes(attachment, contextCompanyID)}
@@ -353,7 +352,7 @@
 				<TableCell>
 					{#if attachment.description}
 						<button
-							on:click={() => {
+							onclick={() => {
 								openUpdateModal(attachment.id);
 							}}
 							{...globalButtonDisabledAttributes(attachment, contextCompanyID)}
@@ -369,7 +368,7 @@
 				<TableCell>
 					{#if attachment.fileName}
 						<button
-							on:click={() => {
+							onclick={() => {
 								openUpdateModal(attachment.id);
 							}}
 							{...globalButtonDisabledAttributes(attachment, contextCompanyID)}
@@ -390,13 +389,13 @@
 				<TableCellEmpty />
 				<TableCellAction>
 					<TableDropDownEllipsis>
-						<TableViewButton on:click={() => onClickPreview(attachment.id)} />
+						<TableViewButton onclick={() => onClickPreview(attachment.id)} />
 						<TableUpdateButton
-							on:click={() => openUpdateModal(attachment.id)}
+							onclick={() => openUpdateModal(attachment.id)}
 							{...globalButtonDisabledAttributes(attachment, contextCompanyID)}
 						/>
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(attachment)}
+							onclick={() => openDeleteAlert(attachment)}
 							{...globalButtonDisabledAttributes(attachment, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -405,7 +404,7 @@
 		{/each}
 	</Table>
 	<Modal headerText={modalText} visible={isModalVisible} onClose={closeModal} {isSubmitting}>
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					{#if modalMode === 'update' && formValues.fileName}
@@ -445,7 +444,7 @@
 						>
 					{/if}
 					{#if modalMode === 'create'}
-						<FileField id="attachment-files" name="files" multiple fullWidth on:change={onFilesSelected}
+						<FileField id="attachment-files" name="files" multiple fullWidth onchange={onFilesSelected}
 							>Files</FileField
 						>
 					{/if}

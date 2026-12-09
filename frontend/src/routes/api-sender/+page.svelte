@@ -101,10 +101,10 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let form = null;
-	let contextCompanyID = null;
-	let oauthProviderMap = new BiMap({});
-	let formValues = {
+	let form = $state.raw(null);
+	let contextCompanyID = $state(null);
+	let oauthProviderMap = $state.raw(new BiMap({}));
+	let formValues = $state({
 		name: '',
 		companyID: '',
 		apiKey: '',
@@ -121,19 +121,21 @@
 		expectedResponseStatusCode: null,
 		expectedResponseHeaders: null,
 		expectedResponseBody: null
-	};
-	let apiSenders = [];
-	let apiSendersHasNextPage = true;
+	});
+	let apiSenders = $state.raw([]);
+	let apiSendersHasNextPage = $state(true);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (s) => globalButtonDisabledAttributes(s, contextCompanyID).disabled;
-	$: selectablePageIds = apiSenders
-		.filter((s) => !globalButtonDisabledAttributes(s, contextCompanyID).disabled)
-		.map((s) => s.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = apiSenders.length > 0;
+	let selectablePageIds = $derived(
+		apiSenders
+			.filter((s) => !globalButtonDisabledAttributes(s, contextCompanyID).disabled)
+			.map((s) => s.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(apiSenders.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({
 			ids: [...$selection],
@@ -143,24 +145,24 @@
 		await refreshConfigurations();
 		return { success: true };
 	};
-	let modalError = '';
+	let modalError = $state('');
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = false;
-	let modalMode = null;
-	let modalText = '';
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
+	let modalMode = $state(null);
+	let modalText = $derived(getModalText('api sender', modalMode));
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
 	// defined by response
-	let testResponse = {};
+	let testResponse = $state({});
 
-	let isTestModalVisible = false;
-	let isTestSubmitting = false;
+	let isTestModalVisible = $state(false);
+	let isTestSubmitting = $state(false);
 	let selectedTestID = null;
 
 	// defaults mirror the backend test defaults, empty fields fall back to them
@@ -173,7 +175,7 @@
 		subject: 'Test Email Subject',
 		content: 'Hi {{.FirstName}},\n\nThis is a test email.\n\nBest,\nBob'
 	});
-	let testValues = testValuesDefault();
+	let testValues = $state(testValuesDefault());
 
 	// optional recipient variables the user can add to a test on demand
 	const extraVariableDefs = [
@@ -195,13 +197,15 @@
 		{ key: 'country', label: 'Country', variable: '{{.Country}}', value: 'Denmark' },
 		{ key: 'misc', label: 'Misc', variable: '{{.Misc}}', value: 'This is a test recipient' }
 	];
-	let extraOverrides = [];
-	let selectedExtra = '';
+	let extraOverrides = $state([]);
+	let selectedExtra = $state('');
 	// remembers an edited value so a removed variable keeps it when added again
 	let extraValueCache = {};
-	$: availableExtras = extraVariableDefs
-		.filter((d) => !extraOverrides.some((o) => o.key === d.key))
-		.map((d) => ({ value: d.key, label: d.label }));
+	let availableExtras = $derived(
+		extraVariableDefs
+			.filter((d) => !extraOverrides.some((o) => o.key === d.key))
+			.map((d) => ({ value: d.key, label: d.label }))
+	);
 
 	/** @param {string} key */
 	const addExtra = (key) => {
@@ -222,10 +226,6 @@
 		}
 		extraOverrides = extraOverrides.filter((o) => o.key !== key);
 	};
-
-	$: {
-		modalText = getModalText('api sender', modalMode);
-	}
 
 	// hook
 	onMount(() => {
@@ -289,7 +289,7 @@
 	const onSubmit = async (event) => {
 		try {
 			isSubmitting = true;
-			const saveOnly = event?.detail?.saveOnly || false;
+			const saveOnly = event?.saveOnly || false;
 			if (modalMode === 'create' || modalMode === 'copy') {
 				await onClickCreate();
 				return;
@@ -489,23 +489,23 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="API Senders" />
 <main>
 	<Headline docSlug="api-senders">API Senders</Headline>
-	<BigButton on:click={openCreateModal}>New API sender</BigButton>
+	<BigButton onclick={openCreateModal}>New API sender</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="API sender"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(detail) => selection.setPageSelection(selectablePageIds, detail)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			...(contextCompanyID ? [{ column: 'Scope', size: 'small' }] : [])
@@ -523,12 +523,12 @@
 					<TableCellCheckbox
 						checked={$selection.has(apiSender.id)}
 						disabled={isRowDisabled(apiSender)}
-						on:change={() => selection.toggle(apiSender.id)}
+						onchange={() => selection.toggle(apiSender.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openEditModal(apiSender.id);
 						}}
 						{...globalButtonDisabledAttributes(apiSender, contextCompanyID)}
@@ -545,17 +545,17 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openEditModal(apiSender.id)}
+							onclick={() => openEditModal(apiSender.id)}
 							{...globalButtonDisabledAttributes(apiSender, contextCompanyID)}
 						/>
 						<TableCopyButton
 							title={'Copy'}
-							on:click={() => openCopyModal(apiSender.id)}
+							onclick={() => openCopyModal(apiSender.id)}
 							{...globalButtonDisabledAttributes(apiSender, contextCompanyID)}
 						/>
-						<TableViewButton name="Send test" on:click={() => openTestModal(apiSender.id)} />
+						<TableViewButton name="Send test" onclick={() => openTestModal(apiSender.id)} />
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(apiSender)}
+							onclick={() => openDeleteAlert(apiSender)}
 							{...globalButtonDisabledAttributes(apiSender, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -571,7 +571,7 @@
 		width="lg"
 	>
 		<div class="w-full">
-			<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
+			<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
 				<FormColumns>
 					<FormColumn stretch>
 						{#if modalMode === 'update'}
@@ -763,7 +763,12 @@
 			class="col-span-3 w-[800px] max-w-full overflow-y-auto px-6 py-4 space-y-6 select-text overflow-x-hidden"
 		>
 			<!-- Test values, empty fields fall back to the defaults -->
-			<form on:submit|preventDefault={runTest}>
+			<form
+				onsubmit={(e) => {
+					e.preventDefault();
+					runTest();
+				}}
+			>
 				<div class="pt-4 pb-2 w-full">
 					<h3 class="text-lg font-semibold text-pc-darkblue dark:text-white mb-3">Test values</h3>
 					<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -835,7 +840,7 @@
 								<button
 									type="button"
 									class="mb-3 px-3 py-2 text-sm font-medium text-gray-600 dark:text-gray-300 hover:text-red-600"
-									on:click={() => removeExtra(extra.key)}
+									onclick={() => removeExtra(extra.key)}
 									aria-label={'Remove ' + extra.label}>Remove</button
 								>
 							</div>
@@ -1020,7 +1025,7 @@
 					<button
 						type="button"
 						class="px-4 py-2 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md shadow-sm text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-						on:click={closeTestModal}
+						onclick={closeTestModal}
 					>
 						Close
 					</button>

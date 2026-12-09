@@ -1,7 +1,7 @@
 <script>
 	// trail above a detail page title, the last entry is the current page
 	/** @type {{ label: string, href?: string }[]} */
-	export let crumbs = [];
+	let { crumbs = [] } = $props();
 </script>
 
 <nav class="mt-2 mb-1 text-sm min-w-0 break-words" aria-label="Breadcrumb">

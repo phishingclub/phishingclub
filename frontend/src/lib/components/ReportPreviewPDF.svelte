@@ -4,12 +4,13 @@
 	import ActionButton from './ActionButton.svelte';
 
 	// the report template text as it is in the editor, saved or not
-	export let content = '';
-	// the report kind whose sample data the PDF is rendered with: simulation,
-	// training or program
-	export let kind = 'simulation';
-
-	let isRendering = false;
+	let {
+		content = '',
+		// the report kind whose sample data the PDF is rendered with: simulation,
+		// training or program
+		kind = 'simulation'
+	} = $props();
+	let isRendering = $state(false);
 
 	// renders the PDF and shows it in a new tab. The tab is opened on the click,
 	// as browsers block a tab opened later, and gets the PDF once it is ready
@@ -51,7 +52,7 @@
 	variant="secondary"
 	icon={isRendering ? 'spinner' : 'pdf'}
 	disabled={isRendering || !content?.trim()}
-	on:click={render}
+	onclick={render}
 >
 	{isRendering ? 'Rendering PDF' : 'Preview PDF'}
 </ActionButton>

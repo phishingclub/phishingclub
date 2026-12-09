@@ -20,10 +20,10 @@
 		{ id: 'asn', label: 'ASN Lookup', component: ASN, doc: ['filtering', 'geoip-asn'] }
 	];
 
-	let active = 'calendar';
+	let active = $state('calendar');
 
-	$: activeTab = tabs.find((t) => t.id === active) || tabs[0];
-	$: ActiveComponent = activeTab.component;
+	let activeTab = $derived(tabs.find((t) => t.id === active) || tabs[0]);
+	let ActiveComponent = $derived(activeTab.component);
 
 	onMount(() => {
 		const hash = window.location.hash.replace('#', '');
@@ -43,9 +43,9 @@
 	<!-- the guide has no tools page, so help links to where each tool is described -->
 	<Headline docSlug={activeTab.doc[0]} docAnchor={activeTab.doc[1]}>Tools</Headline>
 
-	<TabBar items={tabs} {active} label="Tools" on:select={(e) => selectTab(e.detail)} />
+	<TabBar items={tabs} {active} label="Tools" onselect={(id) => selectTab(id)} />
 
 	<div>
-		<svelte:component this={ActiveComponent} />
+		<ActiveComponent />
 	</div>
 </main>

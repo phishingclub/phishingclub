@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import {
 		format,
 		addMonths,
@@ -28,48 +28,50 @@
 	const STORAGE_KEY_FILTERS = 'calendar_filters';
 	const STORAGE_KEY_WEEK_STARTS_ON = 'calendar_week_starts_on';
 
-	/** @type * */
-	export let campaigns = [];
-	/** @type * - programs from GET /program/calendar, shown from start to close or end */
-	export let programs = [];
-	/** @type {Date} */
-	export let start = startOfMonth(new Date());
-	/** @type {Date} */
-	export let end = endOfMonth(new Date());
-
-	export let onChangeDate;
-
-	/** @type {boolean} - when true, shows company name on campaign items (for global context) */
-	export let showCompany = false;
+	let {
+		/** @type * */
+		campaigns = [],
+		/** @type * - programs from GET /program/calendar, shown from start to close or end */
+		programs = [],
+		/** @type {Date} */
+		start = $bindable(),
+		/** @type {Date} */
+		end = $bindable(),
+		onChangeDate,
+		/** @type {boolean} - when true, shows company name on campaign items (for global context) */
+		showCompany = false
+	} = $props();
+	if (start === undefined) start = startOfMonth(new Date());
+	if (end === undefined) end = endOfMonth(new Date());
 
 	let container;
-	let currentDate = new Date();
-	let isLoadingNewMonth = false;
-	let weeks = [];
-	let isInitialized = false;
+	let currentDate = $state(new Date());
+	let isLoadingNewMonth = $state(false);
+	let weeks = $state.raw([]);
+	let isInitialized = $state(false);
 
 	// view options with localStorage persistence
 	/** @type {'month' | 'week'} */
-	let viewMode = 'month';
-	let startFromToday = false;
+	let viewMode = $state('month');
+	let startFromToday = $state(false);
 	/** @type {0 | 1} - 0 = Sunday, 1 = Monday */
-	let weekStartsOn = 0;
+	let weekStartsOn = $state(0);
 
-	let activeFilters = {
+	let activeFilters = $state({
 		SCHEDULED: true,
 		ACTIVE: true,
 		COMPLETED: true,
 		SELF_MANAGED: true
-	};
+	});
 
-	let isGeneratingCalendar = false;
+	let isGeneratingCalendar = $state(false);
 
 	// a day cell shows this many lines, then the last line becomes "+N more".
 	// a week is one row, so its days have room for more lines than a month
 	const MONTH_CELL_MAX = 4;
 	const WEEK_CELL_MAX = 10;
-	$: dayCellMax = viewMode === 'week' ? WEEK_CELL_MAX : MONTH_CELL_MAX;
-	let expandedDays = new Set();
+	const dayCellMax = $derived(viewMode === 'week' ? WEEK_CELL_MAX : MONTH_CELL_MAX);
+	let expandedDays = $state.raw(new Set());
 	const dayKey = (day) => day.date.toDateString();
 	const visibleCampaigns = (day, expanded, max) => {
 		if (day.campaigns.length <= max || expanded.has(dayKey(day))) {
@@ -79,12 +81,13 @@
 	};
 	const toggleDay = (day) => {
 		const key = dayKey(day);
-		if (expandedDays.has(key)) {
-			expandedDays.delete(key);
+		const next = new Set(expandedDays);
+		if (next.has(key)) {
+			next.delete(key);
 		} else {
-			expandedDays.add(key);
+			next.add(key);
 		}
-		expandedDays = expandedDays;
+		expandedDays = next;
 	};
 
 	// use consistent colors that match the design system - these work well in both light and dark modes
@@ -276,7 +279,7 @@
 	}
 
 	/** @type * */
-	$: calendarCampaigns = campaigns.map((campaign) => {
+	const calendarCampaigns = $derived(campaigns.map((campaign) => {
 		const campaignStart = campaign.sendStartAt
 			? new Date(campaign.sendStartAt)
 			: new Date(campaign.createdAt);
@@ -312,12 +315,12 @@
 			color: getCampaignColor(campaign)
 		};
 		return c;
-	});
+	}));
 
 	// a program runs from its start to its close, or its end, or on without either.
 	// programs are only shown in the modes that show them
 	/** @type * */
-	$: calendarPrograms = (showsSimulation($displayMode) ? programs || [] : []).map((program) => {
+	const calendarPrograms = $derived((showsSimulation($displayMode) ? programs || [] : []).map((program) => {
 		const programStart = new Date(program.startAt);
 		let programEnd;
 		if (program.closedAt) {
@@ -344,9 +347,9 @@
 			filterKey,
 			color: COLORS[filterKey]
 		};
-	});
+	}));
 
-	$: calendarItems = [...calendarCampaigns, ...calendarPrograms];
+	const calendarItems = $derived([...calendarCampaigns, ...calendarPrograms]);
 
 	function getCampaignColor(campaign) {
 		if (campaign.anonymizedAt || campaign.closedAt) {
@@ -438,7 +441,7 @@
 		const dayMap = calculateCampaignLayers(calendarItems, start, end);
 
 		// create weeks array
-		weeks = [];
+		const newWeeks = [];
 		let week = [];
 		let currentDateIter = new Date(start);
 
@@ -485,7 +488,7 @@
 
 			// start a new week if we've filled one
 			if (week.length === 7) {
-				weeks.push(week);
+				newWeeks.push(week);
 				week = [];
 			}
 
@@ -495,8 +498,9 @@
 
 		// for week view, we might have a partial week
 		if (week.length > 0) {
-			weeks.push(week);
+			newWeeks.push(week);
 		}
+		weeks = newWeeks;
 
 		isGeneratingCalendar = false;
 	}
@@ -634,9 +638,11 @@
 		isInitialized = true;
 	});
 
-	$: if (calendarItems && isInitialized) {
-		generateCalendarData();
-	}
+	$effect(() => {
+		if (calendarItems && isInitialized) {
+			untrack(() => generateCalendarData());
+		}
+	});
 </script>
 
 <div
@@ -655,7 +661,7 @@
 						View:
 						<select
 							value={viewMode}
-							on:change={(e) =>
+							onchange={(e) =>
 								handleViewModeChange(/** @type {HTMLSelectElement} */ (e.target).value)}
 							class="pc-select py-1"
 						>
@@ -671,7 +677,7 @@
 						<input
 							type="checkbox"
 							checked={startFromToday}
-							on:change={handleStartFromTodayChange}
+							onchange={handleStartFromTodayChange}
 							class="pc-checkbox"
 						/>
 					</label>
@@ -683,7 +689,7 @@
 							Week starts:
 							<select
 								value={weekStartsOn}
-								on:change={(e) =>
+								onchange={(e) =>
 									handleWeekStartsOnChange(
 										/** @type {0 | 1} */ (
 											parseInt(/** @type {HTMLSelectElement} */ (e.target).value)
@@ -702,7 +708,7 @@
 				<div class="flex items-center gap-1 sm:gap-2">
 					<button
 						class="p-2 sm:p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-colors duration-200"
-						on:click={navigatePrevious}
+						onclick={navigatePrevious}
 						disabled={isLoadingNewMonth}
 						title="Previous {viewMode}"
 					>
@@ -724,7 +730,7 @@
 
 					<button
 						class="px-3 py-1 sm:px-2 sm:py-0.5 text-xs font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 border border-gray-300 dark:border-gray-600 hover:border-cta-blue dark:hover:border-highlight-blue rounded transition-colors duration-200"
-						on:click={goToToday}
+						onclick={goToToday}
 						disabled={isLoadingNewMonth}
 					>
 						Today
@@ -738,7 +744,7 @@
 
 					<button
 						class="p-2 sm:p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800/60 transition-colors duration-200"
-						on:click={navigateNext}
+						onclick={navigateNext}
 						disabled={isLoadingNewMonth}
 						title="Next {viewMode}"
 					>
@@ -766,7 +772,7 @@
 							type="button"
 							aria-pressed={activeFilters[item.key]}
 							class="pc-focus rounded flex items-center cursor-pointer select-none hover:opacity-80 transition-opacity duration-200 text-xs text-gray-700 dark:text-gray-300"
-							on:click={() => toggleFilter(item.key)}
+							onclick={() => toggleFilter(item.key)}
 						>
 							<div
 								class="w-2.5 h-2.5 rounded-full mr-1.5 transition-opacity duration-200"
@@ -822,7 +828,7 @@
 				<label class="flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300">
 					<select
 						value={viewMode}
-						on:change={(e) =>
+						onchange={(e) =>
 							handleViewModeChange(/** @type {HTMLSelectElement} */ (e.target).value)}
 						class="pc-select py-1"
 					>
@@ -836,7 +842,7 @@
 					<input
 						type="checkbox"
 						checked={startFromToday}
-						on:change={handleStartFromTodayChange}
+						onchange={handleStartFromTodayChange}
 						class="pc-checkbox"
 					/>
 				</label>
@@ -845,7 +851,7 @@
 					<label class="flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300">
 						<select
 							value={weekStartsOn}
-							on:change={(e) =>
+							onchange={(e) =>
 								handleWeekStartsOnChange(
 									/** @type {0 | 1} */ (parseInt(/** @type {HTMLSelectElement} */ (e.target).value))
 								)}
@@ -865,7 +871,7 @@
 						type="button"
 						aria-pressed={activeFilters[item.key]}
 						class="pc-focus rounded flex items-center cursor-pointer select-none hover:opacity-80 transition-opacity duration-200 text-xs text-gray-700 dark:text-gray-300"
-						on:click={() => toggleFilter(item.key)}
+						onclick={() => toggleFilter(item.key)}
 					>
 						<div
 							class="w-2 h-2 rounded-full mr-1 transition-opacity duration-200"
@@ -1049,7 +1055,7 @@
 												type="button"
 												class="pc-focus w-full rounded px-1 sm:px-2 py-0.5 text-left text-[10px] sm:text-xs font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100 hover:underline"
 												aria-expanded={expandedDays.has(dayKey(day))}
-												on:click={() => toggleDay(day)}
+												onclick={() => toggleDay(day)}
 											>
 												{expandedDays.has(dayKey(day))
 													? 'Show less'

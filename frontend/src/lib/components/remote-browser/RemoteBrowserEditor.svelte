@@ -1,6 +1,6 @@
 <script>
 	import { pcDarkTheme } from '$lib/components/editor/monacoTheme.js';
-	import { onMount, afterUpdate, createEventDispatcher } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import * as monaco from 'monaco-editor';
 	import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 	import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
@@ -17,33 +17,30 @@
 	import { api } from '$lib/api/apiProxy.js';
 	import RemoteBrowserStream from '$lib/components/remote-browser/RemoteBrowserStream.svelte';
 
-	const dispatch = createEventDispatcher();
-
 	// -------------------------------------------------------------------------
 	// Props
 	// -------------------------------------------------------------------------
-	/** @type {string} */
-	export let name = '';
-	/** @type {string} */
-	export let description = '';
-	/** @type {string} */
-	export let script = '';
-	/** @type {string} script is the JS source to edit */
-	export let config = JSON.stringify(
-		{ mode: 'local', remote: '', proxy: '', timeout: 300000 },
-		null,
-		2
-	);
-	/** @type {string|null} */
-	export let id = null;
-	/** @type {string} last persisted script - used to show unsaved-changes warning */
-	export let savedScript = '';
+	// script is the JS source to edit, savedScript is the last persisted script
+	// used to show the unsaved-changes warning, id is string|null
+	let {
+		name = $bindable(),
+		description = $bindable(),
+		script = $bindable(),
+		config = $bindable(),
+		id = null,
+		savedScript = '',
+		onchange = undefined
+	} = $props();
+	if (name === undefined) name = '';
+	if (description === undefined) description = '';
+	if (script === undefined) script = '';
+	if (config === undefined) config = JSON.stringify({ mode: 'local', remote: '', proxy: '', timeout: 300000 }, null, 2);
 
 	// -------------------------------------------------------------------------
 	// Editor state
 	// -------------------------------------------------------------------------
 	let editorContainer;
-	let editor = null;
+	let editor = $state.raw(null);
 	let isDark = false;
 	let vimStatusBarEl = null;
 	let vimModeInstance = null;
@@ -53,14 +50,14 @@
 	// -------------------------------------------------------------------------
 	// Config panel state (parsed from JSON config string)
 	// -------------------------------------------------------------------------
-	let cfgMode = 'local'; // "local" | "remote"
-	let cfgRemote = '';
-	let cfgProxy = '';
-	let cfgHeadless = true;
-	let cfgTimeout = 5; // minutes (converted to ms on save)
-	let cfgLang = ''; // BCP 47 locale, e.g. "en-US" (local mode only)
-	let cfgExtraFlags = ''; // one --flag=value per line, passed to Chrome at launch (local mode only)
-	let cfgAllowInternal = ''; // one IP address or CIDR range per line the browser may reach (local mode only)
+	let cfgMode = $state('local'); // "local" | "remote"
+	let cfgRemote = $state('');
+	let cfgProxy = $state('');
+	let cfgHeadless = $state(true);
+	let cfgTimeout = $state(5); // minutes (converted to ms on save)
+	let cfgLang = $state(''); // BCP 47 locale, e.g. "en-US" (local mode only)
+	let cfgExtraFlags = $state(''); // one --flag=value per line, passed to Chrome at launch (local mode only)
+	let cfgAllowInternal = $state(''); // one IP address or CIDR range per line the browser may reach (local mode only)
 
 	function parseConfig(raw) {
 		try {
@@ -96,56 +93,68 @@
 	}
 
 	// Only rebuild config from form fields after mount (prevents overwriting the incoming prop).
-	let _mounted = false;
-	$: if (_mounted) config = buildConfig();
+	let _mounted = $state(false);
+	$effect.pre(() => {
+		if (_mounted) {
+			untrack(() => {
+				config = buildConfig();
+			});
+		}
+	});
 
 	// When the parent passes a new config (e.g. opening a different record),
 	// re-parse it into the form fields - but only if it differs from what we'd build ourselves.
 	let _lastBuilt = '';
-	$: if (_mounted && config !== _lastBuilt) {
-		const built = buildConfig();
-		if (config !== built) {
-			parseConfig(config);
+	$effect.pre(() => {
+		if (_mounted && config !== _lastBuilt) {
+			untrack(() => {
+				const built = buildConfig();
+				if (config !== built) {
+					parseConfig(config);
+				}
+				_lastBuilt = config;
+			});
 		}
-		_lastBuilt = config;
-	}
+	});
 
 	// -------------------------------------------------------------------------
 	// Right panel tabs
 	// -------------------------------------------------------------------------
-	let activeTab = 'config'; // 'config' | 'run'
-	let isScriptDirty = false;
-	$: isScriptDirty = editor ? editor.getValue() !== savedScript : script !== savedScript;
+	let activeTab = $state('config'); // 'config' | 'run'
+	let isScriptDirty = $derived.by(() => {
+		const current = script;
+		return editor ? editor.getValue() !== savedScript : current !== savedScript;
+	});
 
 	// -------------------------------------------------------------------------
 	// Run / Test
 	// -------------------------------------------------------------------------
 	/** @type {WebSocket|null} */
 	let ws = null;
-	let isRunning = false;
+	let isRunning = $state(false);
 	/** @type {Array<Record<string, any>>} */
-	let runLog = [];
-	let logContainer;
+	let runLog = $state.raw([]);
+	let logContainer = $state(null);
 	let userScrolledUp = false;
 
 	// live stream (View / Control), populated once the backend sends {"type":"session","id":"..."}
-	let streamSessionID = '';
-	let streamVisible = false;
-	let streamControlMode = false;
+	let streamSessionID = $state('');
+	let streamVisible = $state(false);
+	let streamControlMode = $state(false);
 
 	// -------------------------------------------------------------------------
 	// Event injection (simulate victim input)
 	// -------------------------------------------------------------------------
-	let injectEvent = '';
-	let injectData = '';
+	let injectEvent = $state('');
+	let injectData = $state('');
 
 	// -------------------------------------------------------------------------
 	// Screenshot modal
 	// -------------------------------------------------------------------------
 	/** @type {string|null} */
-	let screenshotModalSrc = null;
-	let screenshotModalLabel = '';
-	let screenshotModalURL = '';
+	let screenshotModalSrc = $state(null);
+	let screenshotModalLabel = $state('');
+	let screenshotModalURL = $state('');
 
 	function sendEvent() {
 		if (!ws || ws.readyState !== WebSocket.OPEN || !injectEvent.trim()) return;
@@ -171,7 +180,10 @@
 		if (distFromBottom <= 32) userScrolledUp = false;
 	}
 
-	afterUpdate(() => {
+	// keeps the log scrolled to the newest entry unless the admin scrolled up
+	$effect(() => {
+		runLog;
+		runLog.length;
 		if (logContainer && !userScrolledUp) {
 			logContainer.scrollTop = logContainer.scrollHeight;
 		}
@@ -1135,7 +1147,7 @@ declare var Infinity: number;
 
 		editor.onDidChangeModelContent(() => {
 			script = editor.getValue();
-			dispatch('change', getModel());
+			onchange?.(getModel());
 		});
 
 		// vim mode
@@ -1168,11 +1180,15 @@ declare var Infinity: number;
 	}
 
 	// Keep the editor value in sync when script prop changes externally (e.g. when opening a saved record).
-	let prevScript = script;
-	$: if (editor && script !== prevScript && script !== editor.getValue()) {
-		editor.setValue(script);
-		prevScript = script;
-	}
+	let prevScript = untrack(() => script);
+	$effect.pre(() => {
+		if (editor && script !== prevScript && script !== editor.getValue()) {
+			untrack(() => {
+				editor.setValue(script);
+				prevScript = script;
+			});
+		}
+	});
 </script>
 
 <div class="flex flex-col lg:flex-1 lg:min-h-0">
@@ -1182,7 +1198,6 @@ declare var Infinity: number;
 			<TextField
 				width="full"
 				bind:value={name}
-				on:change={() => dispatch('change', getModel())}
 				placeholder="my-remote-browser">Name</TextField
 			>
 		</div>
@@ -1190,7 +1205,6 @@ declare var Infinity: number;
 			<TextField
 				width="full"
 				bind:value={description}
-				on:change={() => dispatch('change', getModel())}
 				optional={true}
 				placeholder="What this browser flow does">Description</TextField
 			>
@@ -1236,7 +1250,7 @@ declare var Infinity: number;
 					'config'
 						? 'text-cta-blue dark:text-highlight-blue border-b-2 border-cta-blue dark:border-highlight-blue'
 						: 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}"
-					on:click={() => (activeTab = 'config')}
+					onclick={() => (activeTab = 'config')}
 				>
 					Config
 				</button>
@@ -1248,7 +1262,7 @@ declare var Infinity: number;
 					'run'
 						? 'text-cta-blue dark:text-highlight-blue border-b-2 border-cta-blue dark:border-highlight-blue'
 						: 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}"
-					on:click={() => (activeTab = 'run')}
+					onclick={() => (activeTab = 'run')}
 				>
 					Run / Test
 					{#if isRunning}
@@ -1278,9 +1292,9 @@ declare var Infinity: number;
 										option.value
 											? 'bg-cta-blue text-white'
 											: 'bg-white text-gray-600 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}"
-										on:click={() => {
+										onclick={() => {
 											cfgMode = option.value;
-											dispatch('change', getModel());
+											onchange?.(getModel());
 										}}
 									>
 										{option.label}
@@ -1300,7 +1314,7 @@ declare var Infinity: number;
 						{#if cfgMode === 'remote'}
 							<TextField
 								bind:value={cfgRemote}
-								on:keyup={() => dispatch('change', getModel())}
+								onkeyup={() => onchange?.(getModel())}
 								placeholder="e.g. http://localhost:9222">Remote DevTools URL</TextField
 							>
 							<p class="text-xs text-gray-500 dark:text-gray-400 -mt-2">
@@ -1309,7 +1323,7 @@ declare var Infinity: number;
 						{:else}
 							<TextField
 								bind:value={cfgProxy}
-								on:keyup={() => dispatch('change', getModel())}
+								onkeyup={() => onchange?.(getModel())}
 								optional={true}
 								width="full"
 								placeholder="e.g. socks5://127.0.0.1:1080">Proxy</TextField
@@ -1319,7 +1333,7 @@ declare var Infinity: number;
 									<input
 										type="checkbox"
 										bind:checked={cfgHeadless}
-										on:change={() => dispatch('change', getModel())}
+										onchange={() => onchange?.(getModel())}
 										class="w-4 h-4 rounded border-gray-300 dark:border-gray-600 text-cta-blue focus:ring-cta-blue"
 									/>
 									<span class="text-sm text-gray-700 dark:text-gray-300">Headless</span>
@@ -1327,7 +1341,7 @@ declare var Infinity: number;
 							</div>
 							<TextField
 								bind:value={cfgLang}
-								on:keyup={() => dispatch('change', getModel())}
+								onkeyup={() => onchange?.(getModel())}
 								optional={true}
 								width="full"
 								placeholder="e.g. en-US">Language</TextField
@@ -1343,7 +1357,7 @@ declare var Infinity: number;
 								<textarea
 									id="rb-flags"
 									bind:value={cfgExtraFlags}
-									on:keyup={() => dispatch('change', getModel())}
+									onkeyup={() => onchange?.(getModel())}
 									rows="3"
 									placeholder="e.g. --use-gl=egl"
 									class="font-mono rounded-md py-2 px-3 text-slate-800 dark:text-gray-300 border bg-grayblue-light dark:bg-gray-900/60 transition-colors duration-200 border-transparent dark:border-gray-700/60 focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 resize-y w-full text-sm"
@@ -1360,7 +1374,7 @@ declare var Infinity: number;
 								<textarea
 									id="rb-allow-internal"
 									bind:value={cfgAllowInternal}
-									on:keyup={() => dispatch('change', getModel())}
+									onkeyup={() => onchange?.(getModel())}
 									rows="2"
 									placeholder="e.g. 10.20.0.0/16"
 									class="font-mono rounded-md py-2 px-3 text-slate-800 dark:text-gray-300 border bg-grayblue-light dark:bg-gray-900/60 transition-colors duration-200 border-transparent dark:border-gray-700/60 focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 resize-y w-full text-sm"
@@ -1371,7 +1385,7 @@ declare var Infinity: number;
 						<TextField
 							type="number"
 							bind:value={cfgTimeout}
-							on:keyup={() => dispatch('change', getModel())}
+							onkeyup={() => onchange?.(getModel())}
 							placeholder="e.g. 5">Timeout (minutes)</TextField
 						>
 
@@ -1387,7 +1401,7 @@ declare var Infinity: number;
 								<button
 									type="button"
 									class="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-green-600 hover:bg-green-700 text-white rounded transition-colors"
-									on:click={startRun}
+									onclick={startRun}
 								>
 									<svg
 										xmlns="http://www.w3.org/2000/svg"
@@ -1405,7 +1419,7 @@ declare var Infinity: number;
 								<button
 									type="button"
 									class="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-red-600 hover:bg-red-700 text-white rounded transition-colors"
-									on:click={stopRun}
+									onclick={stopRun}
 								>
 									<svg
 										xmlns="http://www.w3.org/2000/svg"
@@ -1424,7 +1438,7 @@ declare var Infinity: number;
 								<button
 									type="button"
 									class="px-3 py-1.5 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 border border-gray-300 dark:border-gray-600 rounded transition-colors"
-									on:click={() => {
+									onclick={() => {
 										runLog = [];
 									}}
 								>
@@ -1435,7 +1449,7 @@ declare var Infinity: number;
 								<button
 									type="button"
 									class="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-cta-blue hover:bg-active-blue text-white rounded transition-colors"
-									on:click={() => { streamControlMode = false; streamVisible = true; }}
+									onclick={() => { streamControlMode = false; streamVisible = true; }}
 								>
 									<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
 										<path d="M10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" />
@@ -1446,7 +1460,7 @@ declare var Infinity: number;
 								<button
 									type="button"
 									class="flex items-center gap-1.5 px-3 py-1.5 text-sm bg-purple-600 hover:bg-purple-700 text-white rounded transition-colors"
-									on:click={() => { streamControlMode = true; streamVisible = true; }}
+									onclick={() => { streamControlMode = true; streamVisible = true; }}
 								>
 									<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-4 h-4">
 										<path fill-rule="evenodd" d="M2 4.25A2.25 2.25 0 0 1 4.25 2h11.5A2.25 2.25 0 0 1 18 4.25v8.5A2.25 2.25 0 0 1 15.75 15h-3.105a3.501 3.501 0 0 0 1.1 1.677A.75.75 0 0 1 13.26 18H6.74a.75.75 0 0 1-.484-1.323A3.501 3.501 0 0 0 7.355 15H4.25A2.25 2.25 0 0 1 2 12.75v-8.5Zm1.5 0a.75.75 0 0 1 .75-.75h11.5a.75.75 0 0 1 .75.75v7.5a.75.75 0 0 1-.75.75H4.25a.75.75 0 0 1-.75-.75v-7.5Z" clip-rule="evenodd" />
@@ -1459,8 +1473,8 @@ declare var Infinity: number;
 						<!-- Event log -->
 						<div
 							bind:this={logContainer}
-							on:wheel={onLogWheel}
-							on:scroll={onLogScroll}
+							onwheel={onLogWheel}
+							onscroll={onLogScroll}
 							class="flex-1 overflow-y-auto font-mono text-xs bg-gray-900 dark:bg-gray-950 text-gray-200 rounded p-2 space-y-0.5 min-h-[12rem] lg:min-h-0 select-text"
 							style="max-height: calc(100vh - 18rem);"
 						>
@@ -1508,13 +1522,13 @@ declare var Infinity: number;
 												<span class="text-gray-500 text-xs font-mono ml-1 truncate max-w-xs inline-block align-middle" title={entry.url}>{entry.url}</span>
 											{/if}
 											<div class="mt-1">
-												<!-- svelte-ignore a11y-click-events-have-key-events -->
-												<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+												<!-- svelte-ignore a11y_click_events_have_key_events -->
+												<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 												<img
 													src={entry.value}
 													alt={entry.key || 'screenshot'}
 													class="max-h-32 rounded border border-teal-700/40 cursor-pointer hover:opacity-90 transition-opacity"
-													on:click={() => {
+													onclick={() => {
 														screenshotModalSrc = entry.value;
 														screenshotModalLabel = entry.key || 'screenshot';
 														screenshotModalURL = entry.url || '';
@@ -1567,19 +1581,19 @@ declare var Infinity: number;
 										bind:value={injectEvent}
 										placeholder="event name"
 										class="w-32 px-2 py-1 text-xs rounded border border-gray-600 bg-gray-800 text-gray-200 font-mono focus:outline-none focus:ring-1 focus:ring-orange-500"
-										on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendEvent(); } }}
+										onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendEvent(); } }}
 									/>
 									<input
 										type="text"
 										bind:value={injectData}
 										placeholder="data JSON, e.g. {`{"username":"foo"}`}"
 										class="flex-1 px-2 py-1 text-xs rounded border border-gray-600 bg-gray-800 text-gray-200 font-mono focus:outline-none focus:ring-1 focus:ring-orange-500"
-										on:keydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendEvent(); } }}
+										onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendEvent(); } }}
 									/>
 									<button
 										type="button"
 										class="px-3 py-1 text-xs bg-orange-600 hover:bg-orange-700 text-white rounded transition-colors whitespace-nowrap"
-										on:click={sendEvent}
+										onclick={sendEvent}
 									>
 										Send
 									</button>
@@ -1601,15 +1615,15 @@ declare var Infinity: number;
 
 <!-- Screenshot fullscreen modal -->
 {#if screenshotModalSrc}
-	<!-- svelte-ignore a11y-click-events-have-key-events -->
-	<!-- svelte-ignore a11y-no-static-element-interactions -->
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm"
-		on:click={() => { screenshotModalSrc = null; screenshotModalURL = ''; }}
+		onclick={() => { screenshotModalSrc = null; screenshotModalURL = ''; }}
 	>
 		<div
 			class="relative max-w-[90vw] max-h-[90vh] flex flex-col items-center"
-			on:click|stopPropagation
+			onclick={(e) => e.stopPropagation()}
 		>
 			<div class="flex items-center justify-between w-full mb-2 px-1">
 				<div class="flex flex-col min-w-0">
@@ -1618,10 +1632,11 @@ declare var Infinity: number;
 						<span class="text-gray-400 text-xs font-mono truncate" title={screenshotModalURL}>{screenshotModalURL}</span>
 					{/if}
 				</div>
+				<!-- svelte-ignore a11y_consider_explicit_label -->
 				<button
 					type="button"
 					class="text-gray-400 hover:text-white transition-colors ml-4"
-					on:click={() => { screenshotModalSrc = null; screenshotModalURL = ''; }}
+					onclick={() => { screenshotModalSrc = null; screenshotModalURL = ''; }}
 				>
 					<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5">
 						<path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22Z" />
@@ -1644,9 +1659,9 @@ declare var Infinity: number;
 	{runLog}
 	{isRunning}
 	showLog={true}
-	on:inject={(e) => {
+	oninject={(detail) => {
 		if (!ws || ws.readyState !== WebSocket.OPEN) return;
-		const { event, data } = e.detail;
+		const { event, data } = detail;
 		ws.send(JSON.stringify({ event, data }));
 		runLog = [...runLog, { type: 'sent', event, data, time: now() }];
 	}}

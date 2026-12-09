@@ -3,13 +3,28 @@
 	import { activeFormElement } from '$lib/store/activeFormElement';
 	import { scrollBarClassesVertical } from '$lib/utils/scrollbar';
 
-	export let label = 'Row actions';
-	// when set, the trigger is a labelled button with this text instead of the ellipsis
-	export let text = '';
-	// look of the labelled trigger, 'danger-outline' for a menu of permanent actions
-	/** @type {'secondary'|'danger-outline'} */
-	export let variant = 'secondary';
-	export let disabled = false;
+	let {
+		label = 'Row actions',
+		// when set, the trigger is a labelled button with this text instead of the ellipsis
+		text = '',
+		// look of the labelled trigger, 'danger-outline' for a menu of permanent actions
+		/** @type {'secondary'|'danger-outline'} */
+		variant = 'secondary',
+		disabled = false,
+		icon,
+		children
+	} = $props();
+
+	// adds a native listener, so stopPropagation keeps ending the event at the element
+	const listen = (node, handlers) => {
+		const entries = Object.entries(handlers);
+		entries.forEach(([type, handler]) => node.addEventListener(type, handler));
+		return {
+			destroy() {
+				entries.forEach(([type, handler]) => node.removeEventListener(type, handler));
+			}
+		};
+	};
 
 	const textTriggerClasses = {
 		secondary: {
@@ -21,9 +36,9 @@
 			open: 'bg-red-50 dark:bg-red-900/30'
 		}
 	};
-	$: textTrigger = textTriggerClasses[variant] || textTriggerClasses.secondary;
+	const textTrigger = $derived(textTriggerClasses[variant] || textTriggerClasses.secondary);
 
-	let isMenuVisible = false;
+	let isMenuVisible = $state(false);
 	let menuRef = null;
 	let buttonRef = null;
 
@@ -256,11 +271,17 @@
 						? 'bg-white/80 dark:bg-highlight-blue/30 ring-1 ring-cta-blue/40 dark:ring-highlight-blue/50'
 						: ''
 				}`}
-		on:click|stopPropagation|preventDefault={() => toggle(false)}
-		on:keydown={handleKeydown}
+		use:listen={{
+			click: (e) => {
+				e.stopPropagation();
+				e.preventDefault();
+				toggle(false);
+			},
+			keydown: handleKeydown
+		}}
 	>
 		{#if text}
-			<slot name="icon" />
+			{@render icon?.()}
 			{text}
 			<svg
 				class="h-4 w-4 transition-transform duration-200"
@@ -309,16 +330,15 @@
 		{/if}
 	</button>
 
-	<!-- svelte-ignore a11y-no-static-element-interactions -->
 	<div
 		bind:this={menuRef}
 		id={menuId}
 		class="absolute z-[70] min-w-44 w-max max-w-64 py-1 bg-white dark:bg-gray-800 shadow-lg dark:shadow-black/40 border border-gray-200 dark:border-gray-600 rounded-md overflow-y-auto text-left {scrollBarClassesVertical}"
 		class:hidden={!isMenuVisible}
-		on:keydown={handleMenuKeydown}
+		use:listen={{ keydown: handleMenuKeydown }}
 	>
 		<ul role="menu" aria-label={label} class="flex flex-col text-left">
-			<slot />
+			{@render children?.()}
 		</ul>
 	</div>
 </div>

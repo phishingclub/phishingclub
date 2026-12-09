@@ -1,5 +1,5 @@
 <script>
-	export let value = false;
+	let { value = false } = $props();
 </script>
 
 <td class="px-4 text-center border-hidden">

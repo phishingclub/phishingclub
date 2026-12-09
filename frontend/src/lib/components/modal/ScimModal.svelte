@@ -5,48 +5,35 @@
 	import Alert from '../Alert.svelte';
 	import Button from '../Button.svelte';
 	import { api } from '$lib/api/apiProxy.js';
+	import { untrack } from 'svelte';
 
 	// external
-	export let visible = false;
-	/** @type {{ id: string, name: string } | null} */
-	export let company = null;
+	/** @type {{ visible?: boolean, company?: { id: string, name: string } | null }} */
+	let { visible = $bindable(), company = null } = $props();
+	if (visible === undefined) visible = false;
 
 	// local state
-	let scimConfig = null;
+	let scimConfig = $state.raw(null);
 	// the global domain SCIM is served on; SCIM lives on the phishing server, not
 	// this admin origin, so the base URL must use the configured domain
-	let scimDomain = '';
-	let isLoading = false;
-	let isTogglingEnabled = false;
-	let isRotating = false;
-	let isSettingUp = false;
-	let isDeleting = false;
-	let isPruning = false;
-	let isRestoring = false;
+	let scimDomain = $state('');
+	let isLoading = $state(false);
+	let isTogglingEnabled = $state(false);
+	let isRotating = $state(false);
+	let isSettingUp = $state(false);
+	let isDeleting = $state(false);
+	let isPruning = $state(false);
+	let isRestoring = $state(false);
 
 	// token reveal, only populated immediately after create or rotate
-	let revealedToken = '';
-	let showTokenReveal = false;
+	let revealedToken = $state('');
+	let showTokenReveal = $state(false);
 
 	// confirmation dialogs
-	let isRotateAlertVisible = false;
-	let isDeleteAlertVisible = false;
-	let isPruneAlertVisible = false;
-	let isRestoreAlertVisible = false;
-
-	// reactive: reload when modal opens
-	$: {
-		if (visible && company) {
-			loadAll();
-		}
-	}
-
-	// reactive: clean up when modal closes
-	$: {
-		if (!visible) {
-			resetState();
-		}
-	}
+	let isRotateAlertVisible = $state(false);
+	let isDeleteAlertVisible = $state(false);
+	let isPruneAlertVisible = $state(false);
+	let isRestoreAlertVisible = $state(false);
 
 	const resetState = () => {
 		scimConfig = null;
@@ -246,11 +233,27 @@
 		}
 	};
 
-	$: scimBaseURL =
-		company && scimDomain ? `https://${scimDomain}/api/v1/scim/v2/${company.id}` : '';
+	const scimBaseURL = $derived(
+		company && scimDomain ? `https://${scimDomain}/api/v1/scim/v2/${company.id}` : ''
+	);
 
-	$: isBusy =
-		isSettingUp || isTogglingEnabled || isRotating || isDeleting || isPruning || isRestoring;
+	const isBusy = $derived(
+		isSettingUp || isTogglingEnabled || isRotating || isDeleting || isPruning || isRestoring
+	);
+
+	// reactive: reload when modal opens
+	$effect.pre(() => {
+		if (visible && company) {
+			untrack(() => loadAll());
+		}
+	});
+
+	// reactive: clean up when modal closes
+	$effect.pre(() => {
+		if (!visible) {
+			untrack(() => resetState());
+		}
+	});
 </script>
 
 <Modal headerText={`SCIM`} bind:visible>
@@ -273,7 +276,7 @@
 						/>
 						<button
 							type="button"
-							on:click={() => copyToClipboard(revealedToken)}
+							onclick={() => copyToClipboard(revealedToken)}
 							class="pc-focus px-3 py-2 text-sm rounded-md border border-gray-300 bg-white hover:bg-gray-100 text-slate-700 dark:bg-gray-700 dark:hover:bg-gray-600 dark:border-gray-500 dark:text-gray-100 transition-colors duration-200"
 						>
 							Copy
@@ -282,7 +285,7 @@
 					<button
 						type="button"
 						class="pc-focus rounded-sm text-xs font-medium text-cta-blue dark:text-highlight-blue hover:underline"
-						on:click={dismissToken}
+						onclick={dismissToken}
 					>
 						I have copied the token, dismiss
 					</button>
@@ -299,7 +302,7 @@
 				<button
 					type="button"
 					disabled={isBusy}
-					on:click={onSetUp}
+					onclick={onSetUp}
 					class="bg-cta-blue dark:bg-highlight-blue/80 hover:bg-blue-700 dark:hover:bg-highlight-blue text-sm uppercase font-bold px-4 py-2 text-white rounded-md disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
 				>
 					{isSettingUp ? 'Setting up...' : 'Configure SCIM'}
@@ -336,7 +339,7 @@
 							/>
 							<button
 								type="button"
-								on:click={() => copyToClipboard(scimBaseURL)}
+								onclick={() => copyToClipboard(scimBaseURL)}
 								class="pc-focus px-3 py-2 text-sm rounded-md border border-gray-300 bg-white hover:bg-gray-100 text-slate-700 dark:bg-gray-700 dark:hover:bg-gray-600 dark:border-gray-500 dark:text-gray-100 transition-colors duration-200"
 							>
 								Copy
@@ -366,14 +369,14 @@
 					role="switch"
 					aria-checked={scimConfig.enabled}
 					disabled={isBusy}
-					on:click={onToggleEnabled}
+					onclick={onToggleEnabled}
 					class="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed
 						{scimConfig.enabled ? 'bg-cta-blue dark:bg-highlight-blue/80' : 'bg-gray-300 dark:bg-gray-600'}"
 				>
 					<span
 						class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200
 							{scimConfig.enabled ? 'translate-x-5' : 'translate-x-0'}"
-					/>
+					></span>
 				</button>
 			</div>
 
@@ -386,7 +389,7 @@
 					variant="secondary"
 					css="whitespace-nowrap"
 					disabled={isBusy}
-					on:click={() => (isRestoreAlertVisible = true)}
+					onclick={() => (isRestoreAlertVisible = true)}
 					title="Clear the disabled mark from this company's disabled recipients"
 				>
 					{isRestoring ? 'Removing...' : 'Remove Disabled Mark'}
@@ -396,7 +399,7 @@
 					variant="danger-outline"
 					css="whitespace-nowrap"
 					disabled={isBusy}
-					on:click={() => (isPruneAlertVisible = true)}
+					onclick={() => (isPruneAlertVisible = true)}
 					title="Permanently delete this company's disabled users"
 				>
 					{isPruning ? 'Pruning...' : 'Prune Disabled Users'}
@@ -406,7 +409,7 @@
 					variant="secondary"
 					css="whitespace-nowrap"
 					disabled={isBusy}
-					on:click={() => (isRotateAlertVisible = true)}
+					onclick={() => (isRotateAlertVisible = true)}
 				>
 					Rotate Token
 				</Button>
@@ -415,7 +418,7 @@
 					variant="danger-outline"
 					css="whitespace-nowrap"
 					disabled={isBusy}
-					on:click={() => (isDeleteAlertVisible = true)}
+					onclick={() => (isDeleteAlertVisible = true)}
 				>
 					Delete
 				</Button>

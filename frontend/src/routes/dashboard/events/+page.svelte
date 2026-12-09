@@ -22,7 +22,7 @@
 	const appStateService = AppStateService.instance;
 
 	// local state
-	let contextCompanyID = null;
+	let contextCompanyID = $state(null);
 	let eventsTableURLParams = newTableURLParams({
 		prefix: 'events',
 		sortBy: 'created_at',
@@ -30,17 +30,17 @@
 		noScroll: true
 	});
 
-	let isEventsLoading = false;
-	let isLoading = false;
+	let isEventsLoading = $state(false);
+	let isLoading = $state(false);
 
-	let events = [];
-	let eventsHasNextPage = true;
-	let eventTypesIDToNameMap = {};
-	let eventTypeOptions = [];
+	let events = $state.raw([]);
+	let eventsHasNextPage = $state(true);
+	let eventTypesIDToNameMap = $state.raw({});
+	let eventTypeOptions = $state.raw([]);
 
 	// the event type filter lives in the url as ?eventType=, by event name
 	const readEventType = () => new URL(window.location.href).searchParams.get('eventType') || '';
-	let eventType = readEventType();
+	let eventType = $state(readEventType());
 
 	const onEventTypeChange = async () => {
 		const url = new URL(window.location.href);
@@ -123,7 +123,7 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="Dashboard - Events" />
@@ -137,7 +137,7 @@
 		allCompanies={!contextCompanyID}
 		pageId="dashboard-events"
 		onRefresh={() => refreshEvents(false)}
-		on:change={() => refreshEvents(true)}
+		onchange={() => refreshEvents(true)}
 	/>
 
 	<div class="mt-4 mb-8">
@@ -158,13 +158,14 @@
 			noSearch={true}
 			hasActions={false}
 		>
-			<TableFilterSelect
-				slot="toolbar"
-				label="Event"
-				options={eventTypeOptions}
-				bind:value={eventType}
-				on:change={onEventTypeChange}
-			/>
+			{#snippet toolbar()}
+				<TableFilterSelect
+					label="Event"
+					options={eventTypeOptions}
+					bind:value={eventType}
+					onchange={onEventTypeChange}
+				/>
+			{/snippet}
 			{#each events as event (event.id)}
 				<TableRow>
 					<TableCell isDate isRelative value={event.createdAt} />

@@ -23,14 +23,14 @@
 	const MIN_PASSWORD = 15;
 	const MAX_PASSWORD = 65;
 
-	$: user = $portalSession.user || {};
+	const user = $derived($portalSession.user || {});
 
-	let currentPassword = '';
-	let newPassword = '';
-	let repeatPassword = '';
-	let passwordError = '';
-	let passwordSaved = false;
-	let isSaving = false;
+	let currentPassword = $state('');
+	let newPassword = $state('');
+	let repeatPassword = $state('');
+	let passwordError = $state('');
+	let passwordSaved = $state(false);
+	let isSaving = $state(false);
 
 	const changePassword = async () => {
 		passwordError = '';
@@ -68,10 +68,10 @@
 
 	const sessionParams = newTableURLParams({ sortBy: 'last seen', sortOrder: 'desc' });
 	const sessionSort = { 'signed in': 'created_at', 'last seen': 'last_seen_at' };
-	let sessions = [];
-	let sessionsNext = false;
-	let sessionsLoading = false;
-	let revoking = '';
+	let sessions = $state.raw([]);
+	let sessionsNext = $state(false);
+	let sessionsLoading = $state(false);
+	let revoking = $state('');
 
 	const refreshSessions = async () => {
 		sessionsLoading = true;
@@ -138,7 +138,10 @@
 
 		{#if user.hasPassword !== false}
 			<SettingsCard title="Password">
-				<form id="portal-password-form" on:submit|preventDefault={changePassword}>
+				<form id="portal-password-form" onsubmit={(e) => {
+					e.preventDefault();
+					changePassword();
+				}}>
 					<Note class="mb-2">{MIN_PASSWORD} to {MAX_PASSWORD} characters</Note>
 					<PasswordField bind:value={currentPassword} required width="full">Current password</PasswordField>
 					<PasswordField
@@ -156,15 +159,15 @@
 						<Note role="status" class="mt-2">Password changed, other sessions signed out</Note>
 					{/if}
 				</form>
-				<svelte:fragment slot="footer">
+				{#snippet footer()}
 					<Button
 						type="button"
 						backgroundColor={ACCENT_BUTTON}
 						size="large"
 						disabled={isSaving || !currentPassword || !newPassword || !repeatPassword}
-						on:click={changePassword}>Change password</Button
+						onclick={changePassword}>Change password</Button
 					>
-				</svelte:fragment>
+				{/snippet}
 			</SettingsCard>
 		{/if}
 	</div>
@@ -209,7 +212,7 @@
 									type="button"
 									class="pc-focus rounded-sm text-sm font-semibold uppercase text-red-700 dark:text-red-400 hover:underline disabled:opacity-50"
 									disabled={revoking === s.id}
-									on:click={() => revoke(s)}>Revoke</button
+									onclick={() => revoke(s)}>Revoke</button
 								>
 							{/if}
 						</TableCellAction>

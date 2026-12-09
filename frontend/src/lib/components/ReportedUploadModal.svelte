@@ -20,32 +20,34 @@
 	import { addToast } from '$lib/store/toast';
 	import { showIsLoading, hideIsLoading } from '$lib/store/loading.js';
 
-	/** @type {(file: File, emailColumn: number, dateColumn: number|null) => Promise<any>} */
-	export let upload;
-	/** @type {(data: any) => Promise<void>|void} */
-	export let onImported = () => {};
-	// without a date column each report lands on the latest send
-	export let dateOptional = false;
-	export let id = 'reported';
+	let {
+		/** @type {(file: File, emailColumn: number, dateColumn: number|null) => Promise<any>} */
+		upload,
+		/** @type {(data: any) => Promise<void>|void} */
+		onImported = () => {},
+		// without a date column each report lands on the latest send
+		dateOptional = false,
+		id = 'reported'
+	} = $props();
 
 	// the date select entry that sends no date column
 	const NO_DATE = 'No date column';
 
-	let fileInput;
-	let isVisible = false;
-	let isSubmitting = false;
-	let file = null;
-	let preview = [];
+	let fileInput = $state();
+	let isVisible = $state(false);
+	let isSubmitting = $state(false);
+	let file = $state.raw(null);
+	let preview = $state([]);
 	// option labels for the column selects, one per column in file order, so the
 	// label position is the column index sent to the server
-	let columnLabels = [];
-	let emailColumn = '';
-	let dateColumn = '';
+	let columnLabels = $state([]);
+	let emailColumn = $state('');
+	let dateColumn = $state('');
 	// set when an import finished with failed rows, switches the modal to a result view
-	let result = null;
+	let result = $state(null);
 	// whole file error from the server, shown in the form
-	let error = '';
-	$: errorsHeading = (() => {
+	let error = $state('');
+	let errorsHeading = $derived.by(() => {
 		if (!result) return '';
 		const shown = result.errors.length;
 		const total = result.failed;
@@ -53,7 +55,7 @@
 			return `Some rows could not be imported. First ${shown} of ${total} errors:`;
 		}
 		return `Some rows could not be imported. ${total === 1 ? 'Error' : 'Errors'}:`;
-	})();
+	});
 
 	export const pick = () => {
 		fileInput?.click();
@@ -204,7 +206,7 @@
 	class="hidden"
 	tabindex="-1"
 	aria-hidden="true"
-	on:change={onPick}
+	onchange={onPick}
 />
 
 <Modal
@@ -248,11 +250,11 @@
 				</div>
 			</div>
 			<div class="mt-6 flex justify-end">
-				<Button on:click={close}>Close</Button>
+				<Button onclick={close}>Close</Button>
 			</div>
 		</div>
 	{:else}
-		<FormGrid on:submit={onConfirm} {isSubmitting}>
+		<FormGrid onsubmit={onConfirm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<p class="text-sm text-gray-600 dark:text-gray-300 mb-4 transition-colors duration-200">

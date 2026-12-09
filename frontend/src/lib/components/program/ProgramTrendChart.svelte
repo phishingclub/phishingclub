@@ -6,7 +6,7 @@
 	import { onMount } from 'svelte';
 	import { NONE_YET, PROGRAM_MIN_GROUP, ratePercent } from '$lib/utils/programText.js';
 
-	export let months = [];
+	let { months = [] } = $props();
 
 	// months with fewer sends than this get a note in the tooltip
 	const FEW_SENDS = PROGRAM_MIN_GROUP;
@@ -41,7 +41,7 @@
 		}
 	];
 
-	let width = 600;
+	let width = $state(600);
 	let box;
 	// the chart follows the width of its box
 	onMount(() => {
@@ -52,8 +52,8 @@
 		observer.observe(box);
 		return () => observer.disconnect();
 	});
-	let hoverIdx = -1;
-	let hoverSeries = '';
+	let hoverIdx = $state(-1);
+	let hoverSeries = $state('');
 
 	const rateOf = (m, key) => ratePercent(m[key], m.sent);
 
@@ -64,17 +64,22 @@
 		return 25;
 	};
 
-	$: innerW = Math.max(width - margin.left - margin.right, 10);
-	$: innerH = height - margin.top - margin.bottom;
-	$: maxRate = Math.max(0, ...months.flatMap((m) => series.map((s) => rateOf(m, s.key) ?? 0)));
-	$: step = maxRate > 0 ? niceStep(maxRate) : 5;
-	$: yMax = Math.max(step * 2, Math.ceil(maxRate / step) * step);
-	$: ticks = Array.from({ length: Math.round(yMax / step) + 1 }, (_, i) => i * step);
-	$: xAt = (i) =>
-		margin.left + (months.length > 1 ? (i * innerW) / (months.length - 1) : innerW / 2);
-	$: yAt = (v) => margin.top + innerH - (v / yMax) * innerH;
-	$: labelEvery = Math.max(1, Math.ceil(months.length / Math.max(1, Math.floor(innerW / 72))));
-	$: slotW = months.length > 1 ? innerW / (months.length - 1) : innerW;
+	let innerW = $derived(Math.max(width - margin.left - margin.right, 10));
+	let innerH = $derived(height - margin.top - margin.bottom);
+	let maxRate = $derived(
+		Math.max(0, ...months.flatMap((m) => series.map((s) => rateOf(m, s.key) ?? 0)))
+	);
+	let step = $derived(maxRate > 0 ? niceStep(maxRate) : 5);
+	let yMax = $derived(Math.max(step * 2, Math.ceil(maxRate / step) * step));
+	let ticks = $derived(Array.from({ length: Math.round(yMax / step) + 1 }, (_, i) => i * step));
+	let xAt = $derived(
+		(i) => margin.left + (months.length > 1 ? (i * innerW) / (months.length - 1) : innerW / 2)
+	);
+	let yAt = $derived((v) => margin.top + innerH - (v / yMax) * innerH);
+	let labelEvery = $derived(
+		Math.max(1, Math.ceil(months.length / Math.max(1, Math.floor(innerW / 72))))
+	);
+	let slotW = $derived(months.length > 1 ? innerW / (months.length - 1) : innerW);
 
 	// builds the path, leaving gaps for months without sends
 	const pathFor = (key, list, x, y) => {
@@ -98,15 +103,17 @@
 		m.suppressed || (m.sent != null && m[key] == null) ? 'Hidden' : fmt(rateOf(m, key));
 
 	// the hovered series is drawn last so it sits on top
-	$: drawOrder = hoverSeries
-		? [
-				...series.filter((s) => s.key !== hoverSeries),
-				...series.filter((s) => s.key === hoverSeries)
-			]
-		: series;
+	let drawOrder = $derived(
+		hoverSeries
+			? [
+					...series.filter((s) => s.key !== hoverSeries),
+					...series.filter((s) => s.key === hoverSeries)
+				]
+			: series
+	);
 
 	// last known value per series, labels pushed apart so they do not overlap
-	$: endLabels = (() => {
+	let endLabels = $derived.by(() => {
 		const list = [];
 		for (const s of series) {
 			for (let i = months.length - 1; i >= 0; i--) {
@@ -134,18 +141,19 @@
 			if (merged[i - 1].y - merged[i].y < 12) merged[i].y = merged[i - 1].y - 12;
 		}
 		return merged;
-	})();
+	});
 
 	const monthLabel = (m) =>
 		`${m.name}${m.partial ? ', partial month' : ''}: ${series.map((s) => `${s.short} ${fmtOf(m, s.key)}`).join(', ')}, ${m.sent ?? 0} sent`;
-	$: hasPartial = months.some((m) => m.partial);
+	let hasPartial = $derived(months.some((m) => m.partial));
 
-	$: hovered = hoverIdx >= 0 ? months[hoverIdx] : null;
-	$: tipLeft = hoverIdx >= 0 ? Math.min(Math.max(xAt(hoverIdx), 80), width - 80) : 0;
-	$: ariaLabel =
+	let hovered = $derived(hoverIdx >= 0 ? months[hoverIdx] : null);
+	let tipLeft = $derived(hoverIdx >= 0 ? Math.min(Math.max(xAt(hoverIdx), 80), width - 80) : 0);
+	let ariaLabel = $derived(
 		months.length > 0
 			? `Monthly rates from ${months[0].name} to ${months[months.length - 1].name}`
-			: 'Monthly rates';
+			: 'Monthly rates'
+	);
 </script>
 
 <div class="w-full">
@@ -154,8 +162,8 @@
 			<span
 				class="inline-flex items-center gap-1.5"
 				role="presentation"
-				on:mouseenter={() => (hoverSeries = s.key)}
-				on:mouseleave={() => (hoverSeries = '')}
+				onmouseenter={() => (hoverSeries = s.key)}
+				onmouseleave={() => (hoverSeries = '')}
 			>
 				<svg width="18" height="4" aria-hidden="true" class="overflow-visible">
 					<line
@@ -278,12 +286,12 @@
 					height={innerH}
 					fill="transparent"
 					class="outline-none focus-visible:stroke-cta-blue dark:focus-visible:stroke-highlight-blue focus-visible:stroke-2"
-					on:mouseenter={() => (hoverIdx = i)}
-					on:mouseleave={() => (hoverIdx = -1)}
-					on:focus={() => (hoverIdx = i)}
-					on:blur={() => (hoverIdx = -1)}
-					on:click={() => (hoverIdx = i)}
-					on:keydown={(e) => {
+					onmouseenter={() => (hoverIdx = i)}
+					onmouseleave={() => (hoverIdx = -1)}
+					onfocus={() => (hoverIdx = i)}
+					onblur={() => (hoverIdx = -1)}
+					onclick={() => (hoverIdx = i)}
+					onkeydown={(e) => {
 						if (e.key === 'Enter' || e.key === ' ') hoverIdx = i;
 					}}
 				/>

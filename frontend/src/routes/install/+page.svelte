@@ -1,5 +1,5 @@
 <script>
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import Note from '$lib/components/Note.svelte';
 	import { goto } from '$app/navigation';
 	import { API } from '$lib/api/api';
@@ -29,25 +29,25 @@
 		{ name: 'Complete' }
 	];
 
-	let currentStep = 1;
-	let formError = '';
-	let isSubmitting = false;
-	let form = null;
+	let currentStep = $state(1);
+	let formError = $state('');
+	let isSubmitting = $state(false);
+	let form = $state.raw(null);
 
 	// form values
-	let installForm = {
+	let installForm = $state({
 		name: '',
 		username: '',
 		password: '',
 		repeatPassword: ''
-	};
+	});
 
 	// display mode step
-	let selectedDisplayMode = DISPLAY_MODE.WHITEBOX;
+	let selectedDisplayMode = $state(DISPLAY_MODE.WHITEBOX);
 
 	// templates step
-	let installTemplates = false;
-	let templatesError = '';
+	let installTemplates = $state(false);
+	let templatesError = $state('');
 
 	// dev
 	const isDevelopement = false;
@@ -76,20 +76,22 @@
 		'pc-focus rounded-sm font-medium text-cta-blue dark:text-highlight-blue underline hover:no-underline';
 
 	// move focus to the new step so keyboard and screen reader users follow along
-	let lastFocusedStep = currentStep;
-	$: if (currentStep !== lastFocusedStep) {
-		lastFocusedStep = currentStep;
-		tick().then(() => {
-			const el = document.getElementById(`step-${currentStep}`);
-			if (!el) return;
-			const first = el.querySelector('input:not([type="hidden"])');
-			if (currentStep === 1 && first instanceof HTMLElement) {
-				first.focus();
-			} else {
-				el.focus({ preventScroll: true });
-			}
-		});
-	}
+	let lastFocusedStep = untrack(() => currentStep);
+	$effect(() => {
+		if (currentStep !== lastFocusedStep) {
+			lastFocusedStep = currentStep;
+			tick().then(() => {
+				const el = document.getElementById(`step-${currentStep}`);
+				if (!el) return;
+				const first = el.querySelector('input:not([type="hidden"])');
+				if (currentStep === 1 && first instanceof HTMLElement) {
+					first.focus();
+				} else {
+					el.focus({ preventScroll: true });
+				}
+			});
+		}
+	});
 
 	const nextStep = () => {
 		if (validateCurrentStep()) {
@@ -256,7 +258,7 @@
 								class="absolute top-4 left-[calc(50%+1.25rem)] right-[calc(-50%+1.25rem)] h-0.5 -translate-y-1/2 rounded-full transition-colors duration-200 {isDone
 									? 'bg-cta-blue dark:bg-highlight-blue'
 									: 'bg-gray-200 dark:bg-gray-600'}"
-							/>
+							></span>
 						{/if}
 						<span
 							class="relative z-10 w-8 h-8 rounded-full flex items-center justify-center text-sm font-semibold transition-colors duration-200 {isDone
@@ -323,7 +325,7 @@
 									maxLength="64"
 									width="full"
 									bind:value={installForm.username}
-									on:keyup={(e) => {
+									onkeyup={(e) => {
 										const ele = /** @type {HTMLInputElement} */ (e.target);
 										ele.setCustomValidity('');
 									}}>Username</TextField
@@ -343,7 +345,7 @@
 									maxLength="64"
 									width="full"
 									bind:value={installForm.repeatPassword}
-									on:keyup={(e) => {
+									onkeyup={(e) => {
 										const ele = /** @type {HTMLInputElement} */ (e.target);
 										ele.setCustomValidity('');
 									}}
@@ -365,17 +367,17 @@
 									<RadioOption
 										label="Phishing Simulation"
 										checked={selectedDisplayMode === DISPLAY_MODE.WHITEBOX}
-										on:change={() => (selectedDisplayMode = DISPLAY_MODE.WHITEBOX)}
+										onchange={() => (selectedDisplayMode = DISPLAY_MODE.WHITEBOX)}
 									/>
 									<RadioOption
 										label="Red Team Phishing"
 										checked={selectedDisplayMode === DISPLAY_MODE.BLACKBOX}
-										on:change={() => (selectedDisplayMode = DISPLAY_MODE.BLACKBOX)}
+										onchange={() => (selectedDisplayMode = DISPLAY_MODE.BLACKBOX)}
 									/>
 									<RadioOption
 										label="Show All"
 										checked={selectedDisplayMode === DISPLAY_MODE.ALL}
-										on:change={() => (selectedDisplayMode = DISPLAY_MODE.ALL)}
+										onchange={() => (selectedDisplayMode = DISPLAY_MODE.ALL)}
 									/>
 								</div>
 								<p class="pt-3 text-sm text-slate-600 dark:text-gray-400">
@@ -453,7 +455,7 @@
 					class="-mx-4 sm:-mx-8 px-4 sm:px-8 py-4 mt-6 flex flex-wrap items-center justify-between gap-2 border-t-2 border-gray-200 dark:border-gray-700 transition-colors duration-200"
 				>
 					{#if currentStep > 1}
-						<button type="button" class={secondaryButtonClass} on:click={previousStep}>
+						<button type="button" class={secondaryButtonClass} onclick={previousStep}>
 							<svg
 								class="h-4 w-4"
 								xmlns="http://www.w3.org/2000/svg"
@@ -475,7 +477,7 @@
 						<div></div>
 					{/if}
 
-					<FormButton type="button" size="large" {isSubmitting} on:click={nextStep}>
+					<FormButton type="button" size="large" {isSubmitting} onclick={nextStep}>
 						{#if currentStep === steps.length}
 							Setup
 						{:else}

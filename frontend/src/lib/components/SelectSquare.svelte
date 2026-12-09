@@ -1,30 +1,33 @@
-<script context="module">
+<script module>
 	let instanceCount = 0;
 </script>
 
 <script>
 	import FieldLabel from './form/FieldLabel.svelte';
 
-	export let options = [];
-	export let value = null;
-	export let label = '';
-	// centers the options when there is no label above them
-	export let center = true;
-	export let optional = false;
-	export let toolTipText = '';
-	export let width = 'medium';
-	export let disabled = false;
-	/** @type {*} */
-	export let onChange = () => {};
+	let {
+		options = [],
+		value = $bindable(),
+		label = '',
+		// centers the options when there is no label above them
+		center = true,
+		optional = false,
+		toolTipText = '',
+		width = 'medium',
+		disabled = false,
+		/** @type {*} */
+		onChange = () => {}
+	} = $props();
+	if (value === undefined) value = null;
 
 	const labelId = `select-square-label-${++instanceCount}`;
-	let buttons = [];
+	let buttons = $state([]);
 
-	$: selectedIndex = options.findIndex((o) => o.value === value);
-	$: focusIndex = selectedIndex >= 0 ? selectedIndex : 0;
+	let selectedIndex = $derived(options.findIndex((o) => o.value === value));
+	let focusIndex = $derived(selectedIndex >= 0 ? selectedIndex : 0);
 	// with descriptions the cards can differ in height, so titles start at the top to line up,
 	// and on phones each card takes its own row so none is left alone at a different width
-	$: hasDescription = options.some((o) => o.description || o.note);
+	let hasDescription = $derived(options.some((o) => o.description || o.note));
 
 	const select = (option) => {
 		if (disabled) return;
@@ -85,8 +88,8 @@
 				class:sm:w-28={width === 'small'}
 				class:sm:w-40={width === 'medium'}
 				class:sm:w-64={width === 'large'}
-				on:click={() => select(option)}
-				on:keydown={(e) => onKeyDown(e, index)}
+				onclick={() => select(option)}
+				onkeydown={(e) => onKeyDown(e, index)}
 			>
 				{#if selected}
 					<svg

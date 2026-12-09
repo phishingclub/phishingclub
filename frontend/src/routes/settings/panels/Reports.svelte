@@ -28,34 +28,34 @@
 		reportApiKind
 	} from '$lib/utils/programReportSample.js';
 
-	let loaded = false;
+	let loaded = $state(false);
 
 	// seconds a page screenshot waits after the page has loaded
-	let screenshotWait = 0;
-	let screenshotWaitError = '';
+	let screenshotWait = $state(0);
+	let screenshotWaitError = $state('');
 
 	// PDF reports
-	let isReportPDFEnabled = false;
-	let isReportPDFEnableModalVisible = false;
-	let isTogglingReportPDF = false;
+	let isReportPDFEnabled = $state(false);
+	let isReportPDFEnableModalVisible = $state(false);
+	let isTogglingReportPDF = $state(false);
 
 	// global default report delivery. it only holds default fields and can not
 	// be enabled, so the card shows whether defaults are configured, null while
 	// unknown
-	let isReportDeliveryModalVisible = false;
-	let hasReportDeliveryDefaults = null;
+	let isReportDeliveryModalVisible = $state(false);
+	let hasReportDeliveryDefaults = $state(null);
 
 	// report template
-	let isReportTemplateModalVisible = false;
-	let reportTemplateContent = '';
-	let reportTemplateID = null;
-	let reportTemplateError = '';
-	let isReportTemplateSubmitting = false;
+	let isReportTemplateModalVisible = $state(false);
+	let reportTemplateContent = $state('');
+	let reportTemplateID = $state(null);
+	let reportTemplateError = $state('');
+	let isReportTemplateSubmitting = $state(false);
 	// the phishing, training and program reports are separate templates; edit one at a time
 	let reportRows = [];
-	let reportKind = 'phishing'; // 'phishing' | 'training' | 'program'
-	let reportEditor;
-	let isUseDefaultAlertVisible = false;
+	let reportKind = $state('phishing'); // 'phishing' | 'training' | 'program'
+	let reportEditor = $state.raw();
+	let isUseDefaultAlertVisible = $state(false);
 
 	onMount(async () => {
 		showIsLoading();
@@ -86,12 +86,13 @@
 
 	// the dialog can save or delete the defaults, so read them again once it closes
 	let wasReportDeliveryModalVisible = false;
-	$: {
-		if (wasReportDeliveryModalVisible && !isReportDeliveryModalVisible) {
+	$effect(() => {
+		const visible = isReportDeliveryModalVisible;
+		if (wasReportDeliveryModalVisible && !visible) {
 			loadReportDeliveryDefaults();
 		}
-		wasReportDeliveryModalVisible = isReportDeliveryModalVisible;
-	}
+		wasReportDeliveryModalVisible = visible;
+	});
 
 	const loadScreenshotWait = async () => {
 		const res = await api.option.get('report_screenshot_wait_seconds');
@@ -230,7 +231,7 @@
 	};
 
 	const onSubmitReportTemplate = async (event) => {
-		const saveOnly = event?.detail?.saveOnly || false;
+		const saveOnly = event?.saveOnly || false;
 		isReportTemplateSubmitting = true;
 		reportTemplateError = '';
 		try {
@@ -267,7 +268,7 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 {#if loaded}
@@ -281,23 +282,23 @@
 				</StatusBadge>
 			</div>
 		</div>
-		<svelte:fragment slot="footer">
+		{#snippet footer()}
 			<Button
 				size={'large'}
 				variant={isReportPDFEnabled ? 'danger-outline' : 'primary'}
 				disabled={isTogglingReportPDF}
-				on:click={onClickReportPDFToggle}
+				onclick={onClickReportPDFToggle}
 			>
 				{isReportPDFEnabled ? 'Disable' : 'Enable'}
 			</Button>
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 
 	{#if isReportPDFEnabled}
 		<SettingsCard title="Report Template" description="Default HTML templates used when generating {showPrograms ? 'campaign and program' : 'campaign'} PDF reports. Companies without their own template fall back to these.">
-			<svelte:fragment slot="footer">
-				<Button size={'large'} on:click={openReportTemplateModal}>Edit Template</Button>
-			</svelte:fragment>
+			{#snippet footer()}
+				<Button size={'large'} onclick={openReportTemplateModal}>Edit Template</Button>
+			{/snippet}
 		</SettingsCard>
 
 		<SettingsCard title="Report Delivery" description="Default delivery settings used to email {showPrograms ? 'campaign and program' : 'campaign'} reports. Companies without their own configuration fall back to this.">
@@ -311,15 +312,15 @@
 					</div>
 				</div>
 			{/if}
-			<svelte:fragment slot="footer">
-				<Button size={'large'} on:click={() => (isReportDeliveryModalVisible = true)}
+			{#snippet footer()}
+				<Button size={'large'} onclick={() => (isReportDeliveryModalVisible = true)}
 					>Configure</Button
 				>
-			</svelte:fragment>
+			{/snippet}
 		</SettingsCard>
 
 		<SettingsCard title="Report Screenshots" description="Screenshots of emails and pages in reports are taken once the page has loaded. A page that shows its content later can be given more time.">
-			<Form on:submit={onSaveScreenshotWait} fullWidth>
+			<Form onsubmit={onSaveScreenshotWait} fullWidth>
 				<TextField
 					required
 					width="full"
@@ -356,7 +357,7 @@
 			/>
 		{/if}
 		<FormGrid
-			on:submit={onSubmitReportTemplate}
+			onsubmit={onSubmitReportTemplate}
 			isSubmitting={isReportTemplateSubmitting}
 			modalMode="update"
 		>
@@ -373,7 +374,7 @@
 							class="px-3 py-1 transition-colors duration-200 {reportKind === 'phishing'
 								? 'bg-cta-blue text-white'
 								: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}"
-							on:click={() => selectReportKind('phishing')}
+							onclick={() => selectReportKind('phishing')}
 						>
 							Phishing
 						</button>
@@ -382,7 +383,7 @@
 							class="px-3 py-1 transition-colors duration-200 {reportKind === 'training'
 								? 'bg-training-completed text-white'
 								: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}"
-							on:click={() => selectReportKind('training')}
+							onclick={() => selectReportKind('training')}
 						>
 							Training
 						</button>
@@ -392,7 +393,7 @@
 								class="px-3 py-1 transition-colors duration-200 {reportKind === 'program'
 									? 'bg-cta-blue text-white'
 									: 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}"
-								on:click={() => selectReportKind('program')}
+								onclick={() => selectReportKind('program')}
 							>
 								Program
 							</button>
@@ -403,7 +404,7 @@
 						<ActionButton
 							variant="secondary"
 							icon="reset"
-							on:click={() => (isUseDefaultAlertVisible = true)}
+							onclick={() => (isUseDefaultAlertVisible = true)}
 						>
 							Use Latest Default
 						</ActionButton>

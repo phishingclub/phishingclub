@@ -21,18 +21,18 @@
 	const userService = UserService.instance;
 
 	// local state
-	let sessions = [];
-	let sessionsHasNextPage = true;
+	let sessions = $state([]);
+	let sessionsHasNextPage = $state(true);
 	const tableURLParams = newTableURLParams();
-	let isTableLoading = false;
+	let isTableLoading = $state(false);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		ip: null,
 		current: null
-	};
-	let isDeleteAllSessionsAlertVisible;
+	});
+	let isDeleteAllSessionsAlertVisible = $state(false);
 
 	const refreshSessions = async () => {
 		try {
@@ -126,7 +126,7 @@
 <HeadTitle title="Sessions" />
 <main>
 	<Headline docSlug="settings">Sessions</Headline>
-	<BigButton variant="danger-outline" on:click={openDeleteAllSessionsAlert}>Delete all sessions</BigButton>
+	<BigButton variant="danger-outline" onclick={openDeleteAllSessionsAlert}>Delete all sessions</BigButton>
 	<Table
 		columns={[
 			{ column: 'IP address', size: 'small' },
@@ -161,7 +161,7 @@
 				<TableCellEmpty />
 				<TableCellAction>
 					<TableDropDownEllipsis>
-						<TableDeleteButton on:click={() => openDeleteAlert(session)}></TableDeleteButton>
+						<TableDeleteButton onclick={() => openDeleteAlert(session)}></TableDeleteButton>
 					</TableDropDownEllipsis>
 				</TableCellAction>
 			</TableRow>

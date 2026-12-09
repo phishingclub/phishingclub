@@ -3,7 +3,7 @@
 	// Set program to open the dialog, it is set back to null on close.
 	// Fires "created" when the copy exists and "done" with { id, companyID }
 	// when the copy is in the current company and should be opened for editing.
-	import { createEventDispatcher } from 'svelte';
+	import { untrack } from 'svelte';
 	import Note from '$lib/components/Note.svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import Modal from '$lib/components/Modal.svelte';
@@ -17,13 +17,16 @@
 	import { addToast } from '$lib/store/toast';
 	import { plural } from '$lib/utils/programText.js';
 
-	/** @type {{ id: string, name: string, companyID?: string|null, endAt?: string|null } | null} */
-	export let program = null;
-	/** @type {{ id: string, name: string }[]} */
-	export let companies = [];
-	export let contextCompanyID = '';
-
-	const dispatch = createEventDispatcher();
+	let {
+		/** @type {{ id: string, name: string, companyID?: string|null, endAt?: string|null } | null} */
+		program = $bindable(),
+		/** @type {{ id: string, name: string }[]} */
+		companies = [],
+		contextCompanyID = '',
+		oncreated = () => {},
+		ondone = () => {}
+	} = $props();
+	if (program === undefined) program = null;
 
 	const cloneKindLabels = {
 		template: 'Template',
@@ -38,28 +41,27 @@
 	const noteClass =
 		'text-sm text-slate-500 dark:text-gray-400 max-w-sm transition-colors duration-200';
 
-	let isVisible = false;
-	let isCloning = false;
-	let cloneError = '';
+	let isVisible = $state(false);
+	let isCloning = $state(false);
+	let cloneError = $state('');
 	// the server refused the name, cleared once the name changes
-	let cloneNameTaken = false;
+	let cloneNameTaken = $state(false);
 	// the copy is a draft without an end, hadEnd tells the source had one
-	let cloneSource = { id: null, name: '', hadEnd: false };
-	let cloneName = '';
-	let cloneCompany = '';
-	let cloneResult = null;
-	let openedFor = null;
+	let cloneSource = $state({ id: null, name: '', hadEnd: false });
+	let cloneName = $state('');
+	let cloneCompany = $state('');
+	let cloneResult = $state(null);
+	let openedFor = $state.raw(null);
 
-	$: cloneName, (cloneNameTaken = false);
-	$: companyOptions = [sharedCompanyLabel, ...companies.map((c) => c.name)];
+	$effect.pre(() => {
+		cloneName;
+		cloneNameTaken = false;
+	});
+	let companyOptions = $derived([sharedCompanyLabel, ...companies.map((c) => c.name)]);
 	const companyIDByName = (name) =>
 		name && name !== sharedCompanyLabel ? companies.find((c) => c.name === name)?.id || null : null;
 	const companyNameByID = (id) =>
 		id ? companies.find((c) => c.id === id)?.name || 'another company' : sharedCompanyLabel;
-
-	$: if (program && program !== openedFor) {
-		openFor(program);
-	}
 
 	const openFor = (source) => {
 		openedFor = source;
@@ -74,6 +76,13 @@
 		cloneResult = null;
 		isVisible = true;
 	};
+
+	$effect.pre(() => {
+		if (program && program !== openedFor) {
+			const source = program;
+			untrack(() => openFor(source));
+		}
+	});
 
 	const closeCloneModal = () => {
 		isVisible = false;
@@ -115,7 +124,7 @@
 				companyID,
 				dropped: res.data?.dropped || []
 			};
-			dispatch('created', { id: cloneResult.id, companyID });
+			oncreated({ id: cloneResult.id, companyID });
 			// nothing to report, go straight to the copy
 			if (!cloneResult.dropped.length) {
 				openClone();
@@ -129,8 +138,9 @@
 	};
 
 	// the copy can only be edited here when it is in the current company
-	$: cloneInContext =
-		!!cloneResult && (cloneResult.companyID || null) === (contextCompanyID || null);
+	let cloneInContext = $derived(
+		!!cloneResult && (cloneResult.companyID || null) === (contextCompanyID || null)
+	);
 
 	const openClone = () => {
 		const result = cloneResult;
@@ -142,7 +152,7 @@
 		}
 		closeCloneModal();
 		addToast('Copy saved as a draft', 'Success');
-		dispatch('done', { id: result.id, companyID: result.companyID });
+		ondone({ id: result.id, companyID: result.companyID });
 	};
 </script>
 
@@ -152,7 +162,7 @@
 	onClose={closeCloneModal}
 	isSubmitting={isCloning}
 >
-	<FormGrid on:submit={onClone} isSubmitting={isCloning} novalidate>
+	<FormGrid onsubmit={onClone} isSubmitting={isCloning} novalidate>
 		<FormColumns>
 			<FormColumn>
 				{#if !cloneResult}

@@ -13,12 +13,14 @@
 
 	// load answers null on failure and { turnedOff: true } when the policy turned the view off
 	/** @type {(by: string) => Promise<{ outcomesHidden?: boolean, rows?: any[], omitted?: number, turnedOff?: boolean } | null>} */
-	export let load;
-	export let isTraining = false;
-	export let showTraining = false;
-	export let showPhishing = true;
-	/** the column name of the group size */
-	export let totalLabel = 'Recipients';
+	let {
+		load,
+		isTraining = false,
+		showTraining = false,
+		showPhishing = true,
+		/** the column name of the group size */
+		totalLabel = 'Recipients'
+	} = $props();
 
 	const OPTIONS = [
 		{ value: 'department', label: 'Department' },
@@ -26,10 +28,10 @@
 		{ value: 'language', label: 'Language' }
 	];
 
-	let by = 'department';
-	let result = null;
-	let isLoading = true;
-	let failed = false;
+	let by = $state('department');
+	let result = $state.raw(null);
+	let isLoading = $state(true);
+	let failed = $state(false);
 	let seq = 0;
 
 	const refresh = async () => {
@@ -48,7 +50,7 @@
 
 	// a phone names the group column Group, the picker above says by what,
 	// and Training completed only Completed
-	let isPhone = false;
+	let isPhone = $state(false);
 	let phoneQuery = null;
 	const onPhoneChange = () => (isPhone = !!phoneQuery?.matches);
 	onMount(() => {
@@ -59,14 +61,16 @@
 	});
 	onDestroy(() => phoneQuery?.removeEventListener('change', onPhoneChange));
 
-	$: phishing = showPhishing && !isTraining;
-	$: training = showTraining || isTraining;
-	$: hidden = !!result?.outcomesHidden;
-	$: groupLabel = isPhone ? 'Group' : (OPTIONS.find((o) => o.value === by)?.label ?? 'Group');
+	const phishing = $derived(showPhishing && !isTraining);
+	const training = $derived(showTraining || isTraining);
+	const hidden = $derived(!!result?.outcomesHidden);
+	const groupLabel = $derived(
+		isPhone ? 'Group' : (OPTIONS.find((o) => o.value === by)?.label ?? 'Group')
+	);
 	// a phone shows the group, its size and one outcome, Clicked or else
 	// Training completed, so the table fits without sideways scroll
-	$: completedHideBelow = phishing ? 'sm' : '';
-	$: columns = [
+	const completedHideBelow = $derived(phishing ? 'sm' : '');
+	const columns = $derived([
 		{ column: groupLabel, size: 'medium', compact: true },
 		{ column: totalLabel, size: 'small', alignText: 'right', compact: true },
 		...(!hidden && phishing
@@ -84,7 +88,7 @@
 		...(!hidden && phishing
 			? [{ column: 'Reported', size: 'small', alignText: 'right', compact: true, hideBelow: 'sm' }]
 			: [])
-	];
+	]);
 
 	const cell = (value, total) => {
 		if (value == null) return 'Hidden';
@@ -94,20 +98,27 @@
 	// the group size: a program without phishing counts its training sends,
 	// as the admin program page names them Sent
 	const totalOf = (row) => row.total ?? (phishing ? row.sent : row.trainingSent);
-	$: rows = result?.rows ?? [];
-	$: turnedOff = !!result?.turnedOff;
+	const rows = $derived(result?.rows ?? []);
+	const turnedOff = $derived(!!result?.turnedOff);
 	// a merged row of small groups, or a row whose outcomes are withheld
-	$: hasMerged = rows.some((r) => r.suppressed || r.key === 'other');
-	$: hasWithheld =
+	const hasMerged = $derived(rows.some((r) => r.suppressed || r.key === 'other'));
+	const hasWithheld = $derived(
 		!hidden &&
-		rows.some((r) => [r.clicked, r.submitted, r.reported, r.trainingStarted, r.trainingCompleted].some((v) => v === null) && (r.suppressed || r.key === 'other'));
+			rows.some(
+				(r) =>
+					[r.clicked, r.submitted, r.reported, r.trainingStarted, r.trainingCompleted].some(
+						(v) => v === null
+					) &&
+					(r.suppressed || r.key === 'other')
+			)
+	);
 </script>
 
 <div class="flex flex-wrap items-center justify-between gap-3">
 	<SubHeadline>Results by group</SubHeadline>
 	<label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300" class:hidden={turnedOff}>
 		Group by
-		<select bind:value={by} on:change={refresh} class="pc-select pc-focus h-8 text-sm">
+		<select bind:value={by} onchange={refresh} class="pc-select pc-focus h-8 text-sm">
 			{#each OPTIONS as option (option.value)}
 				<option value={option.value}>{option.label}</option>
 			{/each}

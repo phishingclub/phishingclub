@@ -1,8 +1,7 @@
 <script>
 	import { theme, toggleMode, modeLight, modeDark } from '$lib/theme.js';
 
-	// reactive statement to determine current theme
-	$: isDark = $theme === modeDark;
+	let isDark = $derived($theme === modeDark);
 
 	const handleToggle = () => {
 		toggleMode();
@@ -11,7 +10,7 @@
 
 <button
 	type="button"
-	on:click={handleToggle}
+	onclick={handleToggle}
 	class="relative inline-flex shrink-0 items-center justify-center w-10 h-10 rounded-full bg-white/10 dark:bg-gray-800/80 border border-gray-300/60 dark:border-gray-600/50 hover:bg-white/20 dark:hover:bg-gray-700/80 transition duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-highlight-blue shadow-sm"
 	title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
 	aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}

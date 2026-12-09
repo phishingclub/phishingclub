@@ -6,11 +6,18 @@
 	import { BiMap } from '$lib/utils/maps';
 	import { activeFormElement } from '$lib/store/activeFormElement';
 
-	export let onRefresh;
-	export let isLoading = false;
-	export let pageId = JSON.stringify($page.route);
-	// a small normal weight label, for a toolbar
-	export let plain = false;
+	let {
+		onRefresh,
+		isLoading = false,
+		pageId: pageIdProp = undefined,
+		// a small normal weight label, for a toolbar
+		plain = false
+	} = $props();
+
+	// fixed when the component is created, so a route change while the page
+	// is closing cannot save the old page's interval under the new route
+	// svelte-ignore state_referenced_locally
+	const pageId = pageIdProp ?? JSON.stringify($page.route);
 
 	const options = new BiMap({
 		Disabled: '0',
@@ -21,7 +28,7 @@
 	});
 
 	let intervalId;
-	let initialized = false;
+	let initialized = $state(false);
 
 	function handleIntervalChange(optKey) {
 		const value = Number(options.byKey(optKey));
@@ -51,12 +58,14 @@
 	};
 
 	// reactive statement to handle store changes and persist to localStorage
-	$: if (initialized && $autoRefreshStore) {
-		startAutoRefresh();
-		if (pageId) {
-			setPageAutoRefresh(pageId, $autoRefreshStore);
+	$effect(() => {
+		if (initialized && $autoRefreshStore) {
+			startAutoRefresh();
+			if (pageId) {
+				setPageAutoRefresh(pageId, $autoRefreshStore);
+			}
 		}
-	}
+	});
 
 	onMount(() => {
 		// load saved settings from localStorage only once on mount
@@ -75,7 +84,9 @@
 
 <div class="flex shrink-0 items-center gap-2">
 	<span
-		class="{plain ? 'font-normal text-sm' : 'font-semibold'} text-slate-600 dark:text-gray-300 transition-colors duration-200 whitespace-nowrap"
+		class="{plain
+			? 'font-normal text-sm'
+			: 'font-semibold'} text-slate-600 dark:text-gray-300 transition-colors duration-200 whitespace-nowrap"
 		aria-hidden="true">Auto-Refresh</span
 	>
 	<TextFieldSelect

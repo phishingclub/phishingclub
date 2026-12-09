@@ -7,9 +7,9 @@
 	import PortalBrandingImage from './PortalBrandingImage.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
 
-	export let onLogout = () => {};
+	let { onLogout = () => {} } = $props();
 
-	let menuOpen = false;
+	let menuOpen = $state(false);
 	let menuButton;
 
 	// Escape closes the phone menu and gives focus back to its button
@@ -20,8 +20,8 @@
 		}
 	};
 
-	$: policy = $portalSession.policy;
-	$: items = [
+	const policy = $derived($portalSession.policy);
+	const items = $derived([
 		{ href: '/dashboard/', label: 'Dashboard' },
 		{ href: '/campaigns/', label: 'Campaigns' },
 		...(policy.viewPrograms ? [{ href: '/programs/', label: 'Programs' }] : []),
@@ -32,19 +32,22 @@
 				]
 			: []),
 		{ href: '/account/', label: 'Account' }
-	];
-	$: path = $page.url.pathname;
-	$: isActive = (href) => path === href || path.startsWith(href);
-	$: logo = slotImage($portalBranding, PORTAL_SLOT.headerLogo);
-	$: logoDisplay = slotDisplay($portalBranding, PORTAL_SLOT.headerLogo);
-	$: userName = $portalSession.user?.name || $portalSession.user?.username || '';
-	$: companyName = $portalSession.company?.name || '';
+	]);
+	const path = $derived($page.url.pathname);
+	const isActive = $derived((href) => path === href || path.startsWith(href));
+	const logo = $derived(slotImage($portalBranding, PORTAL_SLOT.headerLogo));
+	const logoDisplay = $derived(slotDisplay($portalBranding, PORTAL_SLOT.headerLogo));
+	const userName = $derived($portalSession.user?.name || $portalSession.user?.username || '');
+	const companyName = $derived($portalSession.company?.name || '');
 
 	// a page change closes the phone menu
-	$: path, (menuOpen = false);
+	$effect.pre(() => {
+		path;
+		menuOpen = false;
+	});
 </script>
 
-<svelte:window on:keydown={onMenuKey} />
+<svelte:window onkeydown={onMenuKey} />
 
 <header
 	class="sticky top-0 z-20 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 transition-colors duration-200"
@@ -96,7 +99,7 @@
 			<button
 				type="button"
 				class="pc-focus rounded-md border border-gray-300 dark:border-gray-500 px-4 py-1.5 text-sm font-semibold uppercase text-slate-700 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors duration-200"
-				on:click={onLogout}>Sign out</button
+				onclick={onLogout}>Sign out</button
 			>
 		</div>
 
@@ -107,7 +110,7 @@
 			aria-expanded={menuOpen}
 			aria-controls="portal-mobile-menu"
 			bind:this={menuButton}
-			on:click={() => (menuOpen = !menuOpen)}
+			onclick={() => (menuOpen = !menuOpen)}
 		>
 			<svg class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
 				{#if menuOpen}
@@ -142,7 +145,7 @@
 				<button
 					type="button"
 					class="pc-focus rounded-md border border-gray-300 dark:border-gray-500 px-4 py-1.5 text-sm font-semibold uppercase text-slate-700 dark:text-gray-100"
-					on:click={onLogout}>Sign out</button
+					onclick={onLogout}>Sign out</button
 				>
 			</div>
 		</nav>

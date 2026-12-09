@@ -1,15 +1,11 @@
 <script>
 	import { toEvent } from '$lib/utils/events';
-	export let eventName;
-	// show the whole name on one line instead of cutting it short
-	export let full = false;
-	// wrap a long name onto more lines instead of cutting it short
-	export let wrap = false;
-	// shown in place of the event name, with the same color
-	export let label = '';
+	// full shows the whole name on one line instead of cutting it short
+	// wrap wraps a long name onto more lines instead of cutting it short
+	// label is shown in place of the event name, with the same color
+	let { eventName, full = false, wrap = false, label = '' } = $props();
 
-	// reactive statement to update event when eventName prop changes
-	$: event = toEvent(eventName);
+	let event = $derived(toEvent(eventName));
 </script>
 
 {#if event.name}

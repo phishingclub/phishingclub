@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { api } from '$lib/api/apiProxy.js';
 	import { addToast } from '$lib/store/toast';
@@ -16,42 +16,43 @@
 	import PortalSSOModal from '$lib/components/modal/PortalSSOModal.svelte';
 	import { policyFields } from '$lib/utils/portalPolicy.js';
 
-	/** @type {{ id: string, name: string }} */
-	export let company;
+	/** @type {{ company: { id: string, name: string } }} */
+	let { company } = $props();
 
-	$: companyId = company?.id;
+	let companyId = $derived(company?.id);
 
-	let loaded = false;
+	let loaded = $state(false);
 	// the stored company row, every field present, null when not set
-	let stored = policyFields(null);
-	let resolved = null;
+	let stored = $state.raw(policyFields(null));
+	let resolved = $state.raw(null);
 	// access card form: the portal switch and the login host, picked by name
 	// like the other pickers and mapped to its id
-	let access = { enabled: false, domainName: '' };
-	let accessError = '';
-	let isSavingAccess = false;
+	let access = $state({ enabled: false, domainName: '' });
+	let accessError = $state('');
+	let isSavingAccess = $state(false);
 
 	// portal domains this company may pick as its own host: global ones and
 	// its own, not the shared login host. allPortalDomains also holds the
 	// shared host
-	let portalDomains = [];
-	let allPortalDomains = [];
+	let allPortalDomains = $state.raw([]);
 	// the shared login host of the install, domainID null when none is set
-	let sharedHost = { domainID: null, name: '' };
-	let domainCheck = null;
-	let sso = null;
+	let sharedHost = $state.raw({ domainID: null, name: '' });
+	let domainCheck = $state.raw(null);
+	let sso = $state.raw(null);
 	// SSO is on without an email domain on the shared login host
-	let ssoNoEmailDomain = false;
+	let ssoNoEmailDomain = $state(false);
 
-	let isPolicyModalVisible = false;
-	let isSSOModalVisible = false;
+	let isPolicyModalVisible = $state(false);
+	let isSSOModalVisible = $state(false);
 
 	// at most this many domains are read to find the portal domains; the list
 	// is sorted by type, so portal domains come first
 	const DOMAIN_PAGE = 50;
 	const DOMAIN_PAGES = 10;
 
-	$: sharedLabel = sharedHost.domainID ? `Shared login host (${sharedHost.name})` : '';
+	let sharedLabel = $derived(
+		sharedHost.domainID ? `Shared login host (${sharedHost.name})` : ''
+	);
 	const hostNameOf = (id) => allPortalDomains.find((d) => d.id === id)?.name ?? '';
 	// the text the picker shows for a stored row
 	const pickedNameOf = (row) =>
@@ -94,7 +95,7 @@
 		found.sort((a, b) => a.name.localeCompare(b.name));
 		allPortalDomains = found;
 	};
-	$: portalDomains = allPortalDomains.filter((d) => d.id !== sharedHost.domainID);
+	let portalDomains = $derived(allPortalDomains.filter((d) => d.id !== sharedHost.domainID));
 
 	const loadSSO = async () => {
 		const res = await api.portal.sso.get(companyId);
@@ -145,7 +146,6 @@
 		if (seq !== checkSeq) return;
 		domainCheck = res?.success ? res.data : null;
 	};
-	$: if (loaded) checkDomain(pickedHostID);
 
 	// the login host choices: none, the shared login host when one is set,
 	// then the own portal domains by name
@@ -154,30 +154,40 @@
 		...(shared ? [shared] : []),
 		...domains.map((d) => d.name)
 	];
-	$: domainOptions = hostOptions(portalDomains, sharedLabel);
-	$: accessUsesShared = !!sharedLabel && access.domainName === sharedLabel;
-	$: accessDomainID = accessUsesShared
-		? ''
-		: (portalDomains.find((d) => d.name === access.domainName)?.id ?? '');
+	let domainOptions = $derived(hostOptions(portalDomains, sharedLabel));
+	let accessUsesShared = $derived(!!sharedLabel && access.domainName === sharedLabel);
+	let accessDomainID = $derived(
+		accessUsesShared ? '' : (portalDomains.find((d) => d.name === access.domainName)?.id ?? '')
+	);
 	// the domain the picked choice serves on
-	$: pickedHostID = accessUsesShared ? sharedHost.domainID : accessDomainID;
-	$: hasHost = !!pickedHostID;
+	let pickedHostID = $derived(accessUsesShared ? sharedHost.domainID : accessDomainID);
+	let hasHost = $derived(!!pickedHostID);
+	$effect.pre(() => {
+		if (loaded) {
+			const hostID = pickedHostID;
+			untrack(() => checkDomain(hostID));
+		}
+	});
 	// the host in use as stored, own or shared
 	// names allPortalDomains so the link shows once the domains have loaded
-	$: storedHost =
+	let storedHost = $derived(
 		allPortalDomains.find((d) => d.id === resolved?.loginDomainID)?.name ||
-		(resolved?.loginDomainID === sharedHost.domainID ? sharedHost.name : '');
-	$: isActive = !!resolved?.enabled && !!resolved?.loginDomainID;
+			(resolved?.loginDomainID === sharedHost.domainID ? sharedHost.name : '')
+	);
+	let isActive = $derived(!!resolved?.enabled && !!resolved?.loginDomainID);
 	// typed text that names no choice; only the None option clears the host
-	$: accessHostUnknown = !!access.domainName && !hasHost;
+	let accessHostUnknown = $derived(!!access.domainName && !hasHost);
 	// the portal can only be on with a login host. Only once loaded, as the
 	// host name is known after the domains arrive
-	$: if (loaded && !access.domainName && access.enabled) access.enabled = false;
-	$: accessDirty =
+	$effect.pre(() => {
+		if (loaded && !access.domainName && access.enabled) access.enabled = false;
+	});
+	let accessDirty = $derived(
 		!accessHostUnknown &&
-		(access.enabled !== !!stored.enabled ||
-			(accessDomainID || null) !== (stored.domainID ?? null) ||
-			accessUsesShared !== !!stored.useSharedHost);
+			(access.enabled !== !!stored.enabled ||
+				(accessDomainID || null) !== (stored.domainID ?? null) ||
+				accessUsesShared !== !!stored.useSharedHost)
+	);
 
 	const onSaveAccess = async () => {
 		accessError = '';
@@ -237,7 +247,10 @@
 					<StatusBadge tone="neutral">Off</StatusBadge>
 				{/if}
 			</div>
-			<form class="flex flex-col flex-1 mt-2" on:submit|preventDefault={onSaveAccess}>
+			<form class="flex flex-col flex-1 mt-2" onsubmit={(e) => {
+				e.preventDefault();
+				onSaveAccess();
+			}}>
 				<TextFieldSelect
 					id="portal-login-host"
 					size="full"
@@ -289,11 +302,9 @@
 				<div class="mt-2">
 					<PortalPolicyStatus row={stored} {companyId} />
 				</div>
-				<svelte:fragment slot="footer">
-					<Button size="medium" on:click={() => (isPolicyModalVisible = true)}
-						>Configure</Button
-					>
-				</svelte:fragment>
+				{#snippet footer()}
+					<Button size="medium" onclick={() => (isPolicyModalVisible = true)}>Configure</Button>
+				{/snippet}
 			</SettingsCard>
 
 			<SettingsCard widthClass="w-full flex-1" title="Single Sign-On">
@@ -326,20 +337,18 @@
 						{/if}
 					{/if}
 				</div>
-				<svelte:fragment slot="footer">
-					<Button size="medium" on:click={() => (isSSOModalVisible = true)}
-						>Configure</Button
-					>
-				</svelte:fragment>
+				{#snippet footer()}
+					<Button size="medium" onclick={() => (isSSOModalVisible = true)}>Configure</Button>
+				{/snippet}
 			</SettingsCard>
 		</div>
 	</div>
 
-	<PortalPolicyModal bind:visible={isPolicyModalVisible} {company} on:saved={onPolicySaved} />
+	<PortalPolicyModal bind:visible={isPolicyModalVisible} {company} onsaved={onPolicySaved} />
 	<PortalSSOModal
 		bind:visible={isSSOModalVisible}
 		{company}
 		usesSharedHost={!!stored.useSharedHost}
-		on:change={loadSSO}
+		onchange={loadSSO}
 	/>
 {/if}

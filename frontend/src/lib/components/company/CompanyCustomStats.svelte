@@ -22,7 +22,7 @@
 	import FormColumn from '$lib/components/FormColumn.svelte';
 
 	// external
-	export let companyId;
+	let { companyId } = $props();
 
 	function getStatPercentages(stats) {
 		const totalRecipients = stats.totalRecipients || 0;
@@ -66,8 +66,8 @@
 	}
 
 	// bindings
-	let form = null;
-	const formValues = {
+	let form = $state.raw(null);
+	const formValues = $state({
 		id: null,
 		campaignName: '',
 		totalRecipients: '',
@@ -77,27 +77,23 @@
 		dataSubmissions: '',
 		reported: '',
 		date: ''
-	};
+	});
 
 	// data
-	let modalError = '';
-	let customStats = [];
+	let modalError = $state('');
+	let customStats = $state.raw([]);
 
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = true;
-	let modalMode = null;
-	let modalText = '';
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(true);
+	let modalMode = $state(null);
+	let modalText = $derived(modalMode === 'create' ? 'New Custom Stats' : 'Update Custom Stats');
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
-
-	$: {
-		modalText = modalMode === 'create' ? 'New Custom Stats' : 'Update Custom Stats';
-	}
+	});
 
 	onMount(() => {
 		refreshCustomStats();
@@ -279,7 +275,7 @@
 </p>
 <!-- no table toolbar here, so pull the table up to a normal gap under the button -->
 <div class="flex -mb-8">
-	<BigButton on:click={openCreateModal}>Add custom stats</BigButton>
+	<BigButton onclick={openCreateModal}>Add custom stats</BigButton>
 </div>
 
 <Table
@@ -302,7 +298,7 @@
 		<TableRow>
 			<TableCell>
 				<button
-					on:click={() => openUpdateModal(stats.id)}
+					onclick={() => openUpdateModal(stats.id)}
 					class="block w-full py-1 text-left font-medium text-gray-900 dark:text-gray-100"
 				>
 					{stats.campaignName}
@@ -326,8 +322,8 @@
 			<TableCellEmpty />
 			<TableCellAction>
 				<TableDropDownEllipsis>
-					<TableUpdateButton on:click={() => openUpdateModal(stats.id)} />
-					<TableDeleteButton on:click={() => openDeleteAlert(stats)} />
+					<TableUpdateButton onclick={() => openUpdateModal(stats.id)} />
+					<TableDeleteButton onclick={() => openDeleteAlert(stats)} />
 				</TableDropDownEllipsis>
 			</TableCellAction>
 		</TableRow>
@@ -335,7 +331,7 @@
 </Table>
 
 <Modal headerText={modalText} visible={isModalVisible} onClose={closeModal} {isSubmitting}>
-	<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
+	<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
 		<FormColumns>
 			<FormColumn>
 				<TextField

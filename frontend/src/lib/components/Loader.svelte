@@ -2,7 +2,7 @@
 	import { isLoading } from '$lib/store/loading.js';
 	import { fade } from 'svelte/transition';
 
-	let isAnimating = false;
+	let isAnimating = $state(false);
 	const duration = 250; //ms
 
 	isLoading.subscribe((s) => {

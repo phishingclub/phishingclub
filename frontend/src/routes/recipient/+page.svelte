@@ -54,51 +54,54 @@
 
 	// data
 	let recipientModal;
-	let importForm = null;
-	let importModalError = '';
-	let importFormValues = {
-		recipients: [],
+	let importForm = $state(null);
+	let importModalError = $state('');
+	// replaced whole, never changed in place, so no deep proxy over a large import
+	let importRecipients = $state.raw([]);
+	let importFormValues = $state({
 		ignoreOverwriteEmptyFields: true
-	};
-	let csvSkippedRows = [];
+	});
+	let csvSkippedRows = $state.raw([]);
 	// the first line of each chosen file that is not UTF-8, sent with the import
 	let csvNotUTF8 = [];
 	// set when the server refused the chosen files as not UTF-8, the next file
 	// chosen starts the list again so the fixed file replaces the refused rows
 	let csvNotUTF8Refused = false;
-	let importResult = null;
-	let isImportResultModalVisible = false;
+	let importResult = $state.raw(null);
+	let isImportResultModalVisible = $state(false);
 	const tableImportParams = newTableParams({ sortBy: 'email' });
-	let selectedRecipientsImportPaginatedChunk = [];
-	let isImportModalVisible = false;
+	let selectedRecipientsImportPaginatedChunk = $state.raw([]);
+	let isImportModalVisible = $state(false);
 	// @ts-ignore
 	const tableURLParams = newTableURLParams({
 		sortBy: 'email'
 	});
-	let contextCompanyID = null;
-	let recipients = [];
-	let recipientsHasNextPage = true;
-	let isSubmitting = false;
+	let contextCompanyID = $state(null);
+	let recipients = $state.raw([]);
+	let recipientsHasNextPage = $state(true);
+	let isSubmitting = $state(false);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		email: null
-	};
+	});
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	// a row cannot be selected when its delete action is disabled in shared view
 	const isRowDisabled = (recipient) =>
 		globalButtonDisabledAttributes(recipient, contextCompanyID).disabled;
-	$: selectablePageIds = recipients
-		.filter((r) => !globalButtonDisabledAttributes(r, contextCompanyID).disabled)
-		.map((r) => r.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = recipients.length > 0;
+	let selectablePageIds = $derived(
+		recipients
+			.filter((r) => !globalButtonDisabledAttributes(r, contextCompanyID).disabled)
+			.map((r) => r.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(recipients.length > 0);
 
-	let isRecipientsTableLoading = false;
+	let isRecipientsTableLoading = $state(false);
 
 	// hooks
 	onMount(() => {
@@ -140,7 +143,7 @@
 		try {
 			isSubmitting = true;
 			const res = await api.recipient.import({
-				recipients: importFormValues.recipients,
+				recipients: importRecipients,
 				ignoreOverwriteEmptyFields: importFormValues.ignoreOverwriteEmptyFields,
 				companyID: contextCompanyID,
 				notUTF8: csvNotUTF8
@@ -190,7 +193,7 @@
 			csvNotUTF8Refused = false;
 			csvNotUTF8 = [];
 			csvSkippedRows = [];
-			importFormValues.recipients = [];
+			importRecipients = [];
 			importModalError = '';
 		}
 		try {
@@ -208,10 +211,10 @@
 					console.info(`CSV import: ${result.skipped.length} rows skipped`, result.skipped);
 				}
 
-				importFormValues.recipients = importFormValues.recipients.concat(
+				importRecipients = importRecipients.concat(
 					result.recipients.filter(
 						(recipient) =>
-							!importFormValues.recipients.some(
+							!importRecipients.some(
 								(existingRecipient) => existingRecipient.email === recipient.email
 							)
 					)
@@ -239,21 +242,18 @@
 	};
 
 	const refreshImportsPaginated = async () => {
-		selectedRecipientsImportPaginatedChunk = getPaginatedChunkWithParams(
-			importFormValues.recipients,
-			{
-				page: tableImportParams.currentPage,
-				perPage: tableImportParams.perPage,
-				search: tableImportParams.search,
-				sortBy: tableImportParams.sortBy,
-				sortOrder: tableImportParams.sortOrder
-			}
-		);
+		selectedRecipientsImportPaginatedChunk = getPaginatedChunkWithParams(importRecipients, {
+			page: tableImportParams.currentPage,
+			perPage: tableImportParams.perPage,
+			search: tableImportParams.search,
+			sortBy: tableImportParams.sortBy,
+			sortOrder: tableImportParams.sortOrder
+		});
 	};
 
 	/** @param {string} email */
 	const onClickRemoveImportRecipient = (email) => {
-		importFormValues.recipients = importFormValues.recipients.filter((r) => r.email !== email);
+		importRecipients = importRecipients.filter((r) => r.email !== email);
 		refreshImportsPaginated();
 	};
 
@@ -270,7 +270,7 @@
 		isImportModalVisible = false;
 		importForm.reset();
 		importModalError = '';
-		importFormValues.recipients = [];
+		importRecipients = [];
 		selectedRecipientsImportPaginatedChunk = [];
 		tableImportParams.reset();
 	};
@@ -323,7 +323,7 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="Recipients" />
@@ -333,23 +333,23 @@
 	<div
 		class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-3 mt-6 mb-10 [&>button]:m-0 [&>button:first-child]:col-span-2"
 	>
-		<BigButton on:click={openCreateModal}>New recipient</BigButton>
-		<BigButton variant="secondary" on:click={openImportModal}>Import from CSV</BigButton>
-		<BigButton variant="secondary" on:click={() => goto('/recipient/orphaned/')}
+		<BigButton onclick={openCreateModal}>New recipient</BigButton>
+		<BigButton variant="secondary" onclick={openImportModal}>Import from CSV</BigButton>
+		<BigButton variant="secondary" onclick={() => goto('/recipient/orphaned/')}
 			>View orphaned</BigButton
 		>
 	</div>
 	<BulkActionBar
 		count={$selection.size}
 		noun="recipient"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		isGhost={isRecipientsTableLoading}
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(checked) => selection.setPageSelection(selectablePageIds, checked)}
 		columns={[
 			{ column: 'Email', size: 'xlarge' },
 			{ column: 'Repeat offender', title: 'Repeat', size: 'small', alignText: 'center' },
@@ -396,7 +396,7 @@
 					<TableCellCheckbox
 						checked={$selection.has(recipient.id)}
 						disabled={isRowDisabled(recipient)}
-						on:change={() => selection.toggle(recipient.id)}
+						onchange={() => selection.toggle(recipient.id)}
 					/>
 				{/if}
 				<TableCellLink href={`/recipient/${recipient.id}`} title={recipient.email} wrap>
@@ -415,7 +415,7 @@
 				<TableCell>
 					{#if recipient.firstName}
 						<button
-							on:click={() => {
+							onclick={() => {
 								openUpdateModal(recipient.id);
 							}}
 							class="block w-full py-1 text-left"
@@ -427,7 +427,7 @@
 				<TableCell>
 					{#if recipient.lastName}
 						<button
-							on:click={() => {
+							onclick={() => {
 								openUpdateModal(recipient.id);
 							}}
 							class="block w-full py-1 text-left"
@@ -451,22 +451,22 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableViewButton
-							on:click={() => {
+							onclick={() => {
 								goto(`/recipient/${recipient.id}`);
 							}}
 						/>
 						<TableUpdateButton
-							on:click={() => openUpdateModal(recipient.id)}
+							onclick={() => openUpdateModal(recipient.id)}
 							{...globalButtonDisabledAttributes(recipient, contextCompanyID)}
 						/>
 						<TableCopyButton
 							title={'Copy'}
-							on:click={() => openCopyModal(recipient.id)}
+							onclick={() => openCopyModal(recipient.id)}
 							{...globalButtonDisabledAttributes(recipient, contextCompanyID)}
 						/>
 
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(recipient)}
+							onclick={() => openDeleteAlert(recipient)}
 							{...globalButtonDisabledAttributes(recipient, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -486,7 +486,7 @@
 		onClose={closeImportModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onClickImport} bind:bindTo={importForm} {isSubmitting}>
+		<FormGrid onsubmit={onClickImport} bind:bindTo={importForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<div class="flex flex-col py-2 w-full sm:w-72">
@@ -494,7 +494,7 @@
 							accept=".csv"
 							toolTipText="Select a CSV file to import recipients"
 							multiple={true}
-							on:change={onHandleCSVFile}>Files</FileField
+							onchange={onHandleCSVFile}>Files</FileField
 						>
 						<CheckboxField
 							toolTipText="Ignores empty fields in the CSV file on existing recipients"
@@ -509,7 +509,7 @@
 					</div>
 				</FormColumn>
 				<FormColumn overflowX={true}>
-					{#if importFormValues.recipients.length}
+					{#if importRecipients.length}
 						<Table
 							columns={[
 								{ column: 'Email', size: 'xlarge' },
@@ -538,7 +538,7 @@
 								'Language',
 								'country'
 							]}
-							hasData={!!importFormValues.recipients.length}
+							hasData={!!importRecipients.length}
 							plural="recipients"
 							pagination={tableImportParams}
 						>
@@ -559,7 +559,7 @@
 									<TableCellAction>
 										<TableDropDownEllipsis>
 											<TableDeleteButton
-												on:click={() => onClickRemoveImportRecipient(recipient.email)}
+												onclick={() => onClickRemoveImportRecipient(recipient.email)}
 												{...globalButtonDisabledAttributes(recipient, contextCompanyID)}
 											/>
 										</TableDropDownEllipsis>
@@ -576,7 +576,7 @@
 			<FormFooter
 				closeModal={closeImportModal}
 				{isSubmitting}
-				disabled={!importFormValues.recipients.length}
+				disabled={!importRecipients.length}
 			/>
 		</FormGrid>
 	</Modal>
@@ -822,7 +822,7 @@
 					</div>
 
 					<div class="mt-4 flex justify-end">
-						<Button on:click={() => (isImportResultModalVisible = false)}>Close</Button>
+						<Button onclick={() => (isImportResultModalVisible = false)}>Close</Button>
 					</div>
 				</div>
 			</div>

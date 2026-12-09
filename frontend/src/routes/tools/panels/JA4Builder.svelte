@@ -1,5 +1,5 @@
 <script>
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import TextField from '$lib/components/TextField.svelte';
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 	import TextFieldMultiSelect from '$lib/components/TextFieldMultiSelect.svelte';
@@ -7,14 +7,14 @@
 	import Button from '$lib/components/Button.svelte';
 	import { addToast } from '$lib/store/toast';
 
-	let ja4Protocol = 't';
-	let ja4Version = '13';
-	let ja4Sni = 'i';
-	let ja4Alpn = 'h2';
-	let ja4Result = '';
-	let customCipherInput = '';
-	let customExtensionInput = '';
-	let customSignatureAlgorithmInput = '';
+	let ja4Protocol = $state('t');
+	let ja4Version = $state('13');
+	let ja4Sni = $state('i');
+	let ja4Alpn = $state('h2');
+	let ja4Result = $state('');
+	let customCipherInput = $state('');
+	let customExtensionInput = $state('');
+	let customSignatureAlgorithmInput = $state('');
 
 	const cipherSuites = [
 		'* - Match Any',
@@ -77,9 +77,9 @@
 		'080b - RSA-PSS-PSS-SHA512'
 	];
 
-	let selectedCiphers = ['* - Match Any'];
-	let selectedExtensions = ['* - Match Any'];
-	let selectedSignatureAlgorithms = ['* - Match Any'];
+	let selectedCiphers = $state(['* - Match Any']);
+	let selectedExtensions = $state(['* - Match Any']);
+	let selectedSignatureAlgorithms = $state(['* - Match Any']);
 
 	async function handleCipherSelect(option) {
 		await tick();
@@ -262,17 +262,19 @@
 		'00 - No ALPN'
 	];
 
-	$: ja4Protocol,
-		ja4Version,
-		ja4Sni,
-		ja4Alpn,
-		selectedCiphers,
-		selectedExtensions,
-		selectedSignatureAlgorithms,
-		customCipherInput,
-		customExtensionInput,
-		customSignatureAlgorithmInput,
-		buildJA4();
+	$effect.pre(() => {
+		ja4Protocol;
+		ja4Version;
+		ja4Sni;
+		ja4Alpn;
+		selectedCiphers;
+		selectedExtensions;
+		selectedSignatureAlgorithms;
+		customCipherInput;
+		customExtensionInput;
+		customSignatureAlgorithmInput;
+		untrack(() => buildJA4());
+	});
 
 	onMount(() => {
 		buildJA4();
@@ -386,10 +388,10 @@
 			Pick the client settings to build the fingerprint.
 		</p>
 	{/if}
-	<svelte:fragment slot="footer">
+	{#snippet footer()}
 		{#if ja4Result}
-			<Button variant="secondary" type="button" size="large" on:click={copyJA4}>Copy</Button>
+			<Button variant="secondary" type="button" size="large" onclick={copyJA4}>Copy</Button>
 		{/if}
-	</svelte:fragment>
+	{/snippet}
 </SettingsCard>
 </div>

@@ -78,78 +78,81 @@
 	}));
 
 	// data
-	let form = null;
-	let dynamicForm = null;
-	let modalError = '';
-	let dynamicModalError = '';
+	let form = $state(null);
+	let dynamicForm = $state(null);
+	let modalError = $state('');
+	let dynamicModalError = $state('');
 
-	let formValues = {
+	let formValues = $state({
 		name: null,
 		companyID: null,
 		recipients: []
-	};
+	});
 
-	let dynamicFormValues = {
+	let dynamicFormValues = $state({
 		name: null,
 		filterField: dynamicFilterFields[0],
 		filterValue: null
-	};
+	});
 
-	let isModalVisible = false;
-	let isDynamicModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = false;
+	let isModalVisible = $state(false);
+	let isDynamicModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
 	const tableURLParams = newTableURLParams();
-	let contextCompanyID = '';
-	let groups = [];
-	let groupsHasNextPage = true;
-	let modalMode = null;
-	let modalText = '';
+	let contextCompanyID = $state('');
+	let groups = $state.raw([]);
+	let groupsHasNextPage = $state(true);
+	let modalMode = $state(null);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	// a row cannot be selected when its delete action is disabled in shared view
 	const isRowDisabled = (group) => globalButtonDisabledAttributes(group, contextCompanyID).disabled;
-	$: selectablePageIds = groups
-		.filter((g) => !globalButtonDisabledAttributes(g, contextCompanyID).disabled)
-		.map((g) => g.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = groups.length > 0;
+	let selectablePageIds = $derived(
+		groups
+			.filter((g) => !globalButtonDisabledAttributes(g, contextCompanyID).disabled)
+			.map((g) => g.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(groups.length > 0);
 
 	// dynamic update modal state
-	let isDynamicUpdateModalVisible = false;
-	let dynamicUpdateForm = null;
-	let dynamicUpdateError = '';
-	let dynamicUpdateValues = {
+	let isDynamicUpdateModalVisible = $state(false);
+	let dynamicUpdateForm = $state(null);
+	let dynamicUpdateError = $state('');
+	let dynamicUpdateValues = $state({
 		id: null,
 		name: null,
 		filterField: dynamicFilterFields[0],
 		filterValue: null
-	};
+	});
 
 	// a filter value only fits the field it was entered for, so it is cleared
 	// when the field changes
-	let dynamicCreateField = dynamicFormValues.filterField;
-	$: if (dynamicFormValues.filterField !== dynamicCreateField) {
-		dynamicCreateField = dynamicFormValues.filterField;
-		dynamicFormValues.filterValue = null;
-	}
-	let dynamicUpdateField = dynamicUpdateValues.filterField;
-	$: if (dynamicUpdateValues.filterField !== dynamicUpdateField) {
-		dynamicUpdateField = dynamicUpdateValues.filterField;
-		dynamicUpdateValues.filterValue = '';
-	}
+	let dynamicCreateField = dynamicFilterFields[0];
+	$effect.pre(() => {
+		if (dynamicFormValues.filterField !== dynamicCreateField) {
+			dynamicCreateField = dynamicFormValues.filterField;
+			dynamicFormValues.filterValue = null;
+		}
+	});
+	let dynamicUpdateField = dynamicFilterFields[0];
+	$effect.pre(() => {
+		if (dynamicUpdateValues.filterField !== dynamicUpdateField) {
+			dynamicUpdateField = dynamicUpdateValues.filterField;
+			dynamicUpdateValues.filterValue = '';
+		}
+	});
 
-	$: {
-		modalText = modalMode === 'create' ? 'New group' : 'Update group';
-	}
+	let modalText = $derived(modalMode === 'create' ? 'New group' : 'Update group');
 
 	// hooks
 	onMount(() => {
@@ -198,7 +201,9 @@
 			watchDeleting(groups);
 		}, deletingRefreshEvery);
 	};
-	$: watchDeleting(groups);
+	$effect(() => {
+		watchDeleting(groups);
+	});
 	onDestroy(() => {
 		isDestroyed = true;
 		clearTimeout(deletingTimer);
@@ -454,19 +459,19 @@
 <main>
 	<Headline docSlug="groups">Groups</Headline>
 	<div class="flex flex-wrap gap-3 mt-6 mb-10 [&>button]:m-0">
-		<BigButton on:click={openCreateModal}>New group</BigButton>
-		<BigButton variant="secondary" on:click={openDynamicCreateModal}>New dynamic group</BigButton>
+		<BigButton onclick={openCreateModal}>New group</BigButton>
+		<BigButton variant="secondary" onclick={openDynamicCreateModal}>New dynamic group</BigButton>
 	</div>
 	<BulkActionBar
 		count={$selection.size}
 		noun="group"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(checked) => selection.setPageSelection(selectablePageIds, checked)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			{ column: 'Count', size: 'small', alignText: 'center' },
@@ -485,7 +490,7 @@
 					<TableCellCheckbox
 						checked={$selection.has(group.id)}
 						disabled={isRowDisabled(group)}
-						on:change={() => selection.toggle(group.id)}
+						onchange={() => selection.toggle(group.id)}
 					/>
 				{/if}
 				<TableCellLink href={`/recipient/group/${group.id}`} title={group.name} wrap>
@@ -520,24 +525,24 @@
 					<TableDropDownEllipsis>
 						<TableDropDownButton
 							name="View"
-							on:click={() => gotoEditGroupRecipients(group.id)}
+							onclick={() => gotoEditGroupRecipients(group.id)}
 							{...globalButtonDisabledAttributes(group, contextCompanyID)}
 						/>
 						{#if group.isDynamic}
 							<TableUpdateButton
-								on:click={() => openDynamicUpdateModal(group.id)}
+								onclick={() => openDynamicUpdateModal(group.id)}
 								{...globalButtonDisabledAttributes(group, contextCompanyID)}
 								{...deletingAttributes(group)}
 							/>
 						{:else}
 							<TableUpdateButton
-								on:click={() => openUpdateModal(group.id)}
+								onclick={() => openUpdateModal(group.id)}
 								{...globalButtonDisabledAttributes(group, contextCompanyID)}
 								{...deletingAttributes(group)}
 							/>
 						{/if}
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(group)}
+							onclick={() => openDeleteAlert(group)}
 							{...globalButtonDisabledAttributes(group, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -548,7 +553,7 @@
 
 	<!-- static group modal -->
 	<Modal headerText={modalText} bind:visible={isModalVisible} onClose={closeModal} {isSubmitting}>
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextField
@@ -572,7 +577,7 @@
 		onClose={closeDynamicModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onSubmitDynamicCreate} bind:bindTo={dynamicForm} {isSubmitting}>
+		<FormGrid onsubmit={onSubmitDynamicCreate} bind:bindTo={dynamicForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextField
@@ -623,7 +628,7 @@
 		onClose={closeDynamicUpdateModal}
 		{isSubmitting}
 	>
-		<FormGrid on:submit={onSubmitDynamicUpdate} bind:bindTo={dynamicUpdateForm} {isSubmitting}>
+		<FormGrid onsubmit={onSubmitDynamicUpdate} bind:bindTo={dynamicUpdateForm} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextField

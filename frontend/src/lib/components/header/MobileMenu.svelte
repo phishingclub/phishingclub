@@ -11,19 +11,16 @@
 	import BrandingImage from '$lib/components/BrandingImage.svelte';
 
 	onMount(() => loadBranding());
-	$: logoSrc = headerLogoSrc($branding);
-	$: logoDisplay = brandingDisplayFor($branding, BRANDING_SLOT.headerLogo);
+	let logoSrc = $derived(headerLogoSrc($branding));
+	let logoDisplay = $derived(brandingDisplayFor($branding, BRANDING_SLOT.headerLogo));
 
-	export let visible = false;
-	export let onClickLogout;
-	export let toggleChangeCompanyModal;
+	let { visible = $bindable(), onClickLogout, toggleChangeCompanyModal } = $props();
+	if (visible === undefined) visible = false;
 
-	let closeButton;
+	let closeButton = $state();
 	let opener = null;
 	let lastPointerAt = -Infinity;
 	let wasVisible = false;
-
-	$: handleVisibility(visible);
 
 	const handleVisibility = async (isVisible) => {
 		if (typeof window === 'undefined') return;
@@ -47,7 +44,7 @@
 		}
 	};
 
-	let panel;
+	let panel = $state();
 
 	const onKeydown = (e) => {
 		if (!visible) return;
@@ -225,7 +222,7 @@
 		return icons[iconMap[route] || 'dashboard'];
 	};
 
-	$: isCurrent = (route) => $page.url.pathname === route;
+	let isCurrent = $derived((route) => $page.url.pathname === route);
 	const singleOf = (link) => (link.type === 'submenu' ? link.items[0] : link);
 	const currentClass = 'bg-active-blue text-white shadow-lg';
 	const idleClass =
@@ -246,18 +243,22 @@
 
 		return icons[iconMap[label] || 'profile'];
 	};
+
+	$effect.pre(() => {
+		handleVisibility(visible);
+	});
 </script>
 
 <svelte:window
-	on:keydown={onKeydown}
-	on:pointerdown|capture={() => (lastPointerAt = performance.now())}
+	onkeydown={onKeydown}
+	onpointerdowncapture={() => (lastPointerAt = performance.now())}
 />
 
 {#if visible}
 	<button
 		class="fixed inset-0 bg-black bg-opacity-50 z-40 cursor-default"
 		tabindex="-1"
-		on:click={() => (visible = false)}
+		onclick={() => (visible = false)}
 		aria-label="Close menu"
 	></button>
 
@@ -289,7 +290,7 @@
 					bind:this={closeButton}
 					type="button"
 					class="flex items-center justify-center w-10 h-10 rounded-full border border-white/20 text-white hover:bg-white/10 dark:hover:bg-gray-600/30 transition-colors duration-200 pc-focus-dark"
-					on:click={() => (visible = false)}
+					onclick={() => (visible = false)}
 					aria-label="Close menu"
 				>
 					<svg
@@ -312,7 +313,7 @@
 			<button
 				type="button"
 				class="pc-focus-dark flex items-center w-full py-3 px-4 text-white bg-white/10 border border-white/15 dark:border-transparent dark:bg-slate-800 rounded-lg transition-colors duration-200 hover:bg-white/15 dark:hover:bg-slate-700 font-medium"
-				on:click={() => {
+				onclick={() => {
 					visible = false;
 					toggleChangeCompanyModal();
 				}}
@@ -351,7 +352,7 @@
 												? currentClass
 												: idleClass}"
 											href={item.route}
-											on:click={() => (visible = false)}
+											onclick={() => (visible = false)}
 										>
 											<div class="flex-shrink-0 mr-3">
 												{@html getIconForRoute(item.route)}
@@ -378,7 +379,7 @@
 									? currentClass
 									: idleClass}"
 								href={singleOf(link).route}
-								on:click={() => (visible = false)}
+								onclick={() => (visible = false)}
 							>
 								<div class="flex-shrink-0 mr-3">
 									{@html getIconForRoute(singleOf(link).route)}
@@ -409,7 +410,7 @@
 								? currentClass
 								: idleClass}"
 							class:hidden={shouldHideMenuItem(link.route)}
-							on:click={() => (visible = false)}
+							onclick={() => (visible = false)}
 							target={link.external ? '_blank' : undefined}
 							rel={link.external ? 'noreferrer' : undefined}
 							href={link.route}
@@ -430,7 +431,7 @@
 		<div class="p-4 sm:p-6 border-t border-white/20 dark:border-highlight-blue/30 mt-auto">
 			<button
 				type="button"
-				on:click={onClickLogout}
+				onclick={onClickLogout}
 				class="pc-focus-dark w-full border-2 border-white/30 dark:border-highlight-blue/50 hover:border-highlight-blue/60 dark:hover:border-highlight-blue hover:bg-highlight-blue/20 dark:hover:bg-highlight-blue/20 uppercase font-medium py-2.5 px-6 rounded-lg transition duration-200 text-sm text-white/90 dark:text-highlight-blue hover:text-white dark:hover:text-white"
 			>
 				Log Out

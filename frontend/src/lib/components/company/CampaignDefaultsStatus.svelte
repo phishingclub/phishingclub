@@ -4,12 +4,11 @@
 
 	// status and short summary of the stored campaign defaults, for the settings cards.
 	// companyId null shows the global defaults.
-	export let companyId = null;
 	// the card's modal visibility; the row loads again each time the modal closes
-	export let modalVisible = false;
+	let { companyId = null, modalVisible = false } = $props();
 
-	let row = null;
-	let loaded = false;
+	let row = $state.raw(null);
+	let loaded = $state(false);
 
 	const load = async (id) => {
 		try {
@@ -24,35 +23,39 @@
 	};
 
 	// runs on mount and again when the modal closes or the company changes
-	$: if (!modalVisible) load(companyId);
+	$effect.pre(() => {
+		if (!modalVisible) load(companyId);
+	});
 
 	const isSet = (v) => v !== null && v !== undefined;
 	const yesNo = (v) => (v ? 'Yes' : 'No');
 
-	$: items = row
-		? [
-				isSet(row.closeAfterDays) && {
-					label: 'Close',
-					value: `${row.closeAfterDays} days after last send`
-				},
-				isSet(row.anonymizeAfterDays) && {
-					label: 'Anonymize all data',
-					value: `${row.anonymizeAfterDays} days after close`
-				},
-				isSet(row.dataAnonymizeAfterDays) && {
-					label: 'Anonymize submitted data',
-					value: `${row.dataAnonymizeAfterDays} days after close`
-				},
-				isSet(row.isAnonymous) && { label: 'Anonymous', value: yesNo(row.isAnonymous) },
-				isSet(row.saveSubmittedData) && {
-					label: 'Save submitted data',
-					value: yesNo(row.saveSubmittedData)
-				}
-			].filter(Boolean)
-		: [];
+	let items = $derived(
+		row
+			? [
+					isSet(row.closeAfterDays) && {
+						label: 'Close',
+						value: `${row.closeAfterDays} days after last send`
+					},
+					isSet(row.anonymizeAfterDays) && {
+						label: 'Anonymize all data',
+						value: `${row.anonymizeAfterDays} days after close`
+					},
+					isSet(row.dataAnonymizeAfterDays) && {
+						label: 'Anonymize submitted data',
+						value: `${row.dataAnonymizeAfterDays} days after close`
+					},
+					isSet(row.isAnonymous) && { label: 'Anonymous', value: yesNo(row.isAnonymous) },
+					isSet(row.saveSubmittedData) && {
+						label: 'Save submitted data',
+						value: yesNo(row.saveSubmittedData)
+					}
+				].filter(Boolean)
+			: []
+	);
 
-	$: isGlobal = !companyId;
-	$: configured = items.length > 0;
+	let isGlobal = $derived(!companyId);
+	let configured = $derived(items.length > 0);
 </script>
 
 {#if loaded}

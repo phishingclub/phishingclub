@@ -1,4 +1,4 @@
-<script context="module">
+<script module>
 	let modalCounter = 0;
 </script>
 
@@ -9,21 +9,27 @@
 	import { scrollBarClassesVertical } from '$lib/utils/scrollbar';
 	import { guideURL } from '$lib/consts/docs';
 
-	export let headerText = '';
-	export let description = '';
-	export let visible = false;
-	export let isSubmitting = false;
-	export let onClose = () => {};
-	export let bindTo = null;
-	export let resetTabFocus = () => {};
-	export let noAutoFocus = false;
-	export let fullscreen = false;
-	// a fixed width so the modal never grows sideways from its content
-	// '' sizes to the content, 'md' 42rem, 'lg' 48rem, 'xl' 64rem
-	export let width = '';
-	// when set, a help icon next to the title links to the matching guide page
-	export let docSlug = '';
-	export let docAnchor = '';
+	let {
+		headerText = '',
+		description = '',
+		visible = $bindable(),
+		isSubmitting = false,
+		onClose = () => {},
+		bindTo = $bindable(),
+		resetTabFocus = $bindable(),
+		noAutoFocus = false,
+		fullscreen = false,
+		// a fixed width so the modal never grows sideways from its content
+		// '' sizes to the content, 'md' 42rem, 'lg' 48rem, 'xl' 64rem
+		width = '',
+		// when set, a help icon next to the title links to the matching guide page
+		docSlug = '',
+		docAnchor = '',
+		children
+	} = $props();
+	if (visible === undefined) visible = false;
+	if (bindTo === undefined) bindTo = null;
+	if (resetTabFocus === undefined) resetTabFocus = () => {};
 
 	const widthClasses = {
 		md: 'sm:max-w-2xl',
@@ -32,7 +38,7 @@
 	};
 
 	const modalID = `modal-${++modalCounter}`;
-	let modalElement;
+	let modalElement = $state.raw();
 	let previousActiveElement;
 	let focusableElements = [];
 	let firstFocusableElement;
@@ -42,30 +48,11 @@
 	let wasVisible = false;
 
 	// a modal that fills the phone screen gets an opaque backdrop so no page rows show at its edges
-	let sectionHeight = 0;
-	let viewportHeight = 0;
-	$: isTall = sectionHeight > 0 && viewportHeight > 0 && sectionHeight >= viewportHeight - 24;
-
-	$: {
-		// only handle focus when modal visibility actually changes and not during submission
-		if (visible && !modalInitialized) {
-			window.addEventListener('keydown', keyHandler);
-			// prevent body scrolling when modal is open
-			document.body.style.overflow = 'hidden';
-			if (!isSubmitting) {
-				handleModalOpen();
-			}
-			modalInitialized = true;
-			wasVisible = true;
-		} else if (!visible && modalInitialized) {
-			window.removeEventListener('keydown', keyHandler);
-			// restore body scrolling when modal is closed
-			document.body.style.overflow = '';
-			handleModalClose();
-			modalInitialized = false;
-			wasVisible = false;
-		}
-	}
+	let sectionHeight = $state(0);
+	let viewportHeight = $state(0);
+	let isTall = $derived(
+		sectionHeight > 0 && viewportHeight > 0 && sectionHeight >= viewportHeight - 24
+	);
 
 	const keyHandler = (e) => {
 		// a confirm alert opened above this modal handles its own keys
@@ -296,7 +283,9 @@
 		if (noAutoFocus) return;
 		const closeButton = modalElement?.querySelector('[data-close-button]');
 		// a view only modal has no fields, so a button would get the ring before any key press
-		const hasFields = focusableElements.some((el) => el.matches('input, select, textarea, [contenteditable="true"]'));
+		const hasFields = focusableElements.some((el) =>
+			el.matches('input, select, textarea, [contenteditable="true"]')
+		);
 		if (autoFocusTarget && autoFocusTarget !== closeButton && hasFields) {
 			autoFocusTarget.focus();
 		} else {
@@ -322,17 +311,24 @@
 	};
 
 	// call resetTabFocus when it changes
-	$: if (resetTabFocus) {
-		resetTabFocus = handleResetTabFocus;
-	}
+	$effect.pre(() => {
+		if (resetTabFocus) {
+			resetTabFocus = handleResetTabFocus;
+		}
+	});
 
 	onMount(() => {
 		return () => {
 			window.removeEventListener('keydown', keyHandler);
 			// ensure body scrolling is restored when component is destroyed
 			document.body.style.overflow = '';
-			// restore focus if modal was open when component was destroyed
-			if (visible && previousActiveElement && typeof previousActiveElement.focus === 'function') {
+			// restore focus if the modal was open when it was destroyed, also when a parent
+			// block removed it after the visible flag was already cleared
+			if (
+				modalInitialized &&
+				previousActiveElement &&
+				typeof previousActiveElement.focus === 'function'
+			) {
 				previousActiveElement.focus();
 			}
 		};
@@ -359,6 +355,27 @@
 		document.body.style.overflow = '';
 		onClose();
 	};
+
+	$effect.pre(() => {
+		// only handle focus when modal visibility actually changes and not during submission
+		if (visible && !modalInitialized) {
+			window.addEventListener('keydown', keyHandler);
+			// prevent body scrolling when modal is open
+			document.body.style.overflow = 'hidden';
+			if (!isSubmitting) {
+				handleModalOpen();
+			}
+			modalInitialized = true;
+			wasVisible = true;
+		} else if (!visible && modalInitialized) {
+			window.removeEventListener('keydown', keyHandler);
+			// restore body scrolling when modal is closed
+			document.body.style.overflow = '';
+			handleModalClose();
+			modalInitialized = false;
+			wasVisible = false;
+		}
+	});
 </script>
 
 <svelte:window bind:innerHeight={viewportHeight} />
@@ -370,7 +387,7 @@
 			class="fixed top-0 left-0 w-full h-full z-40 {isTall || fullscreen
 				? 'bg-overlay sm:bg-overlay/[0.92]'
 				: 'bg-overlay/[0.92]'}"
-		/>
+		></div>
 		<div
 			class="fixed top-0 left-0 w-full h-full flex justify-center items-center z-50 {fullscreen
 				? ''
@@ -431,7 +448,7 @@
 					<button
 						type="button"
 						class="inline-flex items-center justify-center w-10 h-10 flex-shrink-0 rounded-md hover:bg-white/15 transition-colors duration-200 pc-focus-dark disabled:opacity-50"
-						on:click={close}
+						onclick={close}
 						disabled={isSubmitting}
 						data-close-button
 						aria-label="Close modal"
@@ -444,7 +461,7 @@
 						? 'flex-1'
 						: ''}"
 				>
-					<slot />
+					{@render children?.()}
 				</div>
 			</section>
 		</div>

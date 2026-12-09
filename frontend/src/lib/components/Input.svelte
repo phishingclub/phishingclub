@@ -2,11 +2,15 @@
 	// TODO consider renaming component this to ? as it is more than just an input
 
 	// props
-	export let fieldName = '';
-	export let type = 'text';
-	export let value = '';
-	export let element = {};
-	export let submitOnEnter = false; // new prop to control Enter behavior
+	let {
+		fieldName = '',
+		type = 'text',
+		value = $bindable(),
+		element = $bindable(),
+		submitOnEnter = false // controls Enter behavior
+	} = $props();
+	if (value === undefined) value = '';
+	if (element === undefined) element = {};
 </script>
 
 <div class="flex flex-col w-full p-4 h-24">
@@ -17,7 +21,7 @@
 	>
 	<input
 		bind:this={element}
-		on:keyup={(event) => {
+		onkeyup={(event) => {
 			const t = /** @type {HTMLInputElement} */ (event.target);
 			value = t.value;
 			// If submitOnEnter is true and Enter was pressed, submit the closest form

@@ -8,9 +8,9 @@
 	import Button from '$lib/components/Button.svelte';
 	import { showIsLoading, hideIsLoading } from '$lib/store/loading';
 
-	let loaded = false;
-	let packages = [];
-	let busy = {};
+	let loaded = $state(false);
+	let packages = $state([]);
+	let busy = $state({});
 
 	const meta = {
 		geoip: {
@@ -137,23 +137,23 @@
 						</Note>
 					{/if}
 				</div>
-				<svelte:fragment slot="footer">
+				{#snippet footer()}
 					<div class="flex gap-3">
 						{#if p.info && p.info.downloaded}
 							<Button
 								size="large"
 								variant="danger-outline"
 								disabled={busy[p.kind]}
-								on:click={() => remove(p.kind)}
+								onclick={() => remove(p.kind)}
 							>
 								Remove
 							</Button>
 						{/if}
-						<Button size="large" disabled={busy[p.kind]} on:click={() => download(p.kind)}>
+						<Button size="large" disabled={busy[p.kind]} onclick={() => download(p.kind)}>
 							{p.info && p.info.downloaded ? 'Update' : 'Download'}
 						</Button>
 					</div>
-				</svelte:fragment>
+				{/snippet}
 			</SettingsCard>
 		{/each}
 	</div>

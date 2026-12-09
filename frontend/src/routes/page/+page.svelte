@@ -2,7 +2,7 @@
 	import { displayMode, showsSimulation } from '$lib/store/displayMode';
 	import { page } from '$app/stores';
 	import { api } from '$lib/api/apiProxy.js';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { newTableURLParams } from '$lib/service/tableURLParams.js';
 	import { globalButtonDisabledAttributes } from '$lib/utils/form.js';
 	import Headline from '$lib/components/Headline.svelte';
@@ -61,25 +61,25 @@
 	const appStateService = AppStateService.instance;
 
 	// bindings
-	let form = null;
-	let formValues = {
+	let form = $state.raw(null);
+	let formValues = $state({
 		id: null,
 		name: null,
 		content: null
-	};
-	let isSubmitting = false;
+	});
+	let isSubmitting = $state(false);
 
 	// data
 	const tableURLParams = newTableURLParams();
 
 	// the tag filter keeps the rows that carry the tag
-	let tagFilter = readTagFilter();
+	let tagFilter = $state(readTagFilter());
 	// the tags come with the installed resources, loaded here so the filter
 	// shows on an empty list too
 	loadInstalledResources();
 	// the tags admins gave the rows, by row id, and the ones in use on the list
-	let ownTags = {};
-	let ownTagNames = [];
+	let ownTags = $state.raw({});
+	let ownTagNames = $state.raw([]);
 	let ownTagSeq = 0;
 	const refreshOwnTags = async (rows) => {
 		const seq = ++ownTagSeq;
@@ -89,17 +89,14 @@
 		ownTags = res.tags;
 		ownTagNames = res.names;
 	};
-	$: refreshOwnTags(pages);
-	$: tagOptions = mergeTagOptions(
-		tagOptionsFor($installedResources, 'page'),
-		ownTagNames,
-		tagFilter
+	const tagOptions = $derived(
+		mergeTagOptions(tagOptionsFor($installedResources, 'page'), ownTagNames, tagFilter)
 	);
 	// the tags in the form of the entity being created or edited
-	let formTags = [];
+	let formTags = $state([]);
 	// false while the tags of the edited entity are not read, they are then
 	// neither edited nor saved
-	let formTagsReady = true;
+	let formTagsReady = $state(true);
 	const formTagLoader = newFormTagLoader('page');
 	const resetFormTags = () => {
 		formTagLoader.reset();
@@ -123,40 +120,42 @@
 			refreshPages();
 		}
 	};
-	let contextCompanyID = null;
-	let pages = [];
-	let pagesHasNextPage = true;
+	let contextCompanyID = $state(null);
+	let pages = $state.raw([]);
+	$effect.pre(() => {
+		const rows = pages;
+		untrack(() => refreshOwnTags(rows));
+	});
+	let pagesHasNextPage = $state(true);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (p) => globalButtonDisabledAttributes(p, contextCompanyID).disabled;
-	$: selectablePageIds = pages
-		.filter((p) => !globalButtonDisabledAttributes(p, contextCompanyID).disabled)
-		.map((p) => p.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = pages.length > 0;
+	const selectablePageIds = $derived(
+		pages
+			.filter((p) => !globalButtonDisabledAttributes(p, contextCompanyID).disabled)
+			.map((p) => p.id)
+	);
+	const headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	const showMultiSelect = $derived(pages.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({ ids: [...$selection], deleteFn: api.page.delete, noun: 'page' });
 		await refreshPages();
 		return { success: true };
 	};
-	let domainMap = new BiMap({});
-	let formError = '';
-	let isModalVisible = false;
-	let isPageTableLoading = false;
-	let modalMode = null;
-	let modalText = '';
+	let domainMap = $state.raw(new BiMap({}));
+	let formError = $state('');
+	let isModalVisible = $state(false);
+	let isPageTableLoading = $state(false);
+	let modalMode = $state(null);
+	const modalText = $derived(getModalText('page', modalMode));
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
-
-	$: {
-		modalText = getModalText('page', modalMode);
-	}
+	});
 
 	// hooks
 	onMount(() => {
@@ -238,7 +237,7 @@
 	const onSubmit = async (event) => {
 		try {
 			isSubmitting = true;
-			const saveOnly = event?.detail?.saveOnly || false;
+			const saveOnly = event?.saveOnly || false;
 			if (modalMode === 'create' || modalMode === 'copy') {
 				await create();
 				return;
@@ -416,7 +415,7 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	const showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="Pages" />
@@ -430,17 +429,17 @@
 			}}
 		/>
 	</div>
-	<BigButton on:click={openCreateModal}>New Page</BigButton>
+	<BigButton onclick={openCreateModal}>New Page</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="page"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(detail) => selection.setPageSelection(selectablePageIds, detail)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			...(contextCompanyID ? [{ column: 'Scope', size: 'small' }] : [])
@@ -452,28 +451,28 @@
 		pagination={tableURLParams}
 		isGhost={isPageTableLoading}
 	>
-		<svelte:fragment slot="toolbar">
+		{#snippet toolbar()}
 			{#if tagOptions.length}
 				<TableFilterSelect
 					label="Tag"
 					options={tagOptions}
 					bind:value={tagFilter}
-					on:change={onTagFilterChange}
+					onchange={onTagFilterChange}
 				/>
 			{/if}
-		</svelte:fragment>
+		{/snippet}
 		{#each pages as page}
 			<TableRow>
 				{#if showMultiSelect}
 					<TableCellCheckbox
 						checked={$selection.has(page.id)}
 						disabled={isRowDisabled(page)}
-						on:change={() => selection.toggle(page.id)}
+						onchange={() => selection.toggle(page.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openUpdateModal(page.id);
 						}}
 						{...globalButtonDisabledAttributes(page, contextCompanyID)}
@@ -496,12 +495,12 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openUpdateModal(page.id)}
+							onclick={() => openUpdateModal(page.id)}
 							{...globalButtonDisabledAttributes(page, contextCompanyID)}
 						/>
-						<TableCopyButton title={'Copy'} on:click={() => openCopyModal(page.id)} />
+						<TableCopyButton title={'Copy'} onclick={() => openCopyModal(page.id)} />
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(page)}
+							onclick={() => openDeleteAlert(page)}
 							{...globalButtonDisabledAttributes(page, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -513,7 +512,7 @@
 		{#if modalMode === 'update'}
 			<InstalledResourceBadge resourceType="page" resourceId={formValues.id} variant="notice" />
 		{/if}
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
 			<Editor contentType="page" {domainMap} bind:value={formValues.content}>
 				<div class="grid w-full grid-cols-1 gap-x-6 md:grid-cols-2">
 					<TextField

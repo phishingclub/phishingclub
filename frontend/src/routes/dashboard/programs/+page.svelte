@@ -27,28 +27,35 @@
 	const initialHash = (get(page).url.hash || window.location.hash).slice(1);
 
 	// local state
-	let contextCompanyID = null;
-	let isLoading = false;
+	let contextCompanyID = $state(null);
+	let isLoading = $state(false);
 
 	// program counts per state, null until loaded
-	let stats = null;
+	let stats = $state(null);
 
 	// one table per state, each with its own paging in the url
-	const newTable = (status, prefix, sortBy, sortOrder) => ({
+	const newParams = (prefix, sortBy, sortOrder) =>
+		newTableURLParams({ prefix, sortBy, sortOrder, noScroll: true });
+	const tableParams = {
+		attention: newParams('attention', 'started_at', 'desc'),
+		active: newParams('active', 'started_at', 'desc'),
+		scheduled: newParams('scheduled', 'start_at', 'asc'),
+		paused: newParams('paused', 'paused_at', 'desc')
+	};
+	const newTable = (status) => ({
 		status,
-		params: newTableURLParams({ prefix, sortBy, sortOrder, noScroll: true }),
 		rows: [],
 		hasNextPage: false,
 		isGhost: false
 	});
-	let tables = {
-		attention: newTable('needs_attention', 'attention', 'started_at', 'desc'),
-		active: newTable('active', 'active', 'started_at', 'desc'),
-		scheduled: newTable('scheduled', 'scheduled', 'start_at', 'asc'),
-		paused: newTable('paused', 'paused', 'paused_at', 'desc')
-	};
+	let tables = $state({
+		attention: newTable('needs_attention'),
+		active: newTable('active'),
+		scheduled: newTable('scheduled'),
+		paused: newTable('paused')
+	});
 
-	$: tiles = [
+	let tiles = $derived([
 		{
 			key: 'active',
 			title: 'Active',
@@ -85,10 +92,10 @@
 			icon: 'attention',
 			href: '#attention'
 		}
-	];
+	]);
 
 	// phones drop the Company column; the company moves into the name subline
-	let isPhone = false;
+	let isPhone = $state(false);
 	onMount(() => {
 		const query = window.matchMedia('(max-width: 639px)');
 		const update = () => (isPhone = query.matches);
@@ -96,10 +103,10 @@
 		query.addEventListener('change', update);
 		return () => query.removeEventListener('change', update);
 	});
-	$: showCompanyColumn = !contextCompanyID && !isPhone;
+	let showCompanyColumn = $derived(!contextCompanyID && !isPhone);
 
 	// relative dates tick every minute, the full date is in the title
-	let relativeNow = Date.now();
+	let relativeNow = $state(Date.now());
 	onMount(() => {
 		const id = setInterval(() => (relativeNow = Date.now()), 60000);
 		return () => clearInterval(id);
@@ -113,11 +120,11 @@
 		}
 		refresh().then(scrollToHash);
 		for (const key of Object.keys(tables)) {
-			tables[key].params.onChange(() => refreshTable(key, true));
+			tableParams[key].onChange(() => refreshTable(key, true));
 		}
 		return () => {
 			for (const key of Object.keys(tables)) {
-				tables[key].params.unsubscribe();
+				tableParams[key].unsubscribe();
 			}
 		};
 	});
@@ -164,7 +171,7 @@
 			tables[key].isGhost = true;
 		}
 		try {
-			const res = await api.program.getAll(table.params, contextCompanyID, table.status, true);
+			const res = await api.program.getAll(tableParams[key], contextCompanyID, table.status, true);
 			if (seq !== refreshSeq[key]) return;
 			if (!res.success) {
 				throw res.error;
@@ -185,11 +192,12 @@
 	};
 
 	// the Company column, or nothing when a company is selected or on phones
-	$: companyColumn = showCompanyColumn ? [{ column: 'Company', size: 'large' }] : [];
+	let companyColumn = $derived(showCompanyColumn ? [{ column: 'Company', size: 'large' }] : []);
 	// phones show the name column only, the rest moves into the name subline
-	$: wideColumns = (columns) => (isPhone ? [] : columns);
-	$: companyPrefix = (program) =>
-		!contextCompanyID && program.company?.name ? `${program.company.name} · ` : '';
+	let wideColumns = $derived((columns) => (isPhone ? [] : columns));
+	let companyPrefix = $derived((program) =>
+		!contextCompanyID && program.company?.name ? `${program.company.name} · ` : ''
+	);
 	const recipientsText = (program) => {
 		const n = program.enrolled ?? 0;
 		return `${n} ${n === 1 ? 'recipient' : 'recipients'}`;
@@ -208,7 +216,7 @@
 		pageId="dashboard-programs"
 		includeTest={false}
 		onRefresh={() => refresh(false)}
-		on:change={() => refresh(true)}
+		onchange={() => refresh(true)}
 	/>
 
 	<StatTiles {tiles} class="mt-4" />
@@ -229,7 +237,7 @@
 					hasData={!!tables.attention.rows.length}
 					hasNextPage={tables.attention.hasNextPage}
 					plural="programs that need attention"
-					pagination={tables.attention.params}
+					pagination={tableParams.attention}
 					hasActions={false}
 				>
 					{#each tables.attention.rows as program (program.id)}
@@ -288,7 +296,7 @@
 				hasData={!!tables.active.rows.length}
 				hasNextPage={tables.active.hasNextPage}
 				plural="active programs"
-				pagination={tables.active.params}
+				pagination={tableParams.active}
 				hasActions={false}
 			>
 				{#each tables.active.rows as program (program.id)}
@@ -358,7 +366,7 @@
 					hasData={!!tables.scheduled.rows.length}
 					hasNextPage={tables.scheduled.hasNextPage}
 					plural="scheduled programs"
-					pagination={tables.scheduled.params}
+					pagination={tableParams.scheduled}
 					hasActions={false}
 				>
 					{#each tables.scheduled.rows as program (program.id)}
@@ -424,7 +432,7 @@
 					hasData={!!tables.paused.rows.length}
 					hasNextPage={tables.paused.hasNextPage}
 					plural="paused programs"
-					pagination={tables.paused.params}
+					pagination={tableParams.paused}
 					hasActions={false}
 				>
 					{#each tables.paused.rows as program (program.id)}

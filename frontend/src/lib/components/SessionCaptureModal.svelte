@@ -7,10 +7,11 @@
 	import { stripCaptureEmoji } from '$lib/utils/eventData.js';
 
 	// data is the formatted capture, starting with the cookie or key emoji
-	export let data = '';
-	export let visible = false;
+	let { data = $bindable(), visible = $bindable() } = $props();
+	if (data === undefined) data = '';
+	if (visible === undefined) visible = false;
 
-	$: isToken = data.startsWith('🔑');
+	let isToken = $derived(data.startsWith('🔑'));
 
 	const close = () => {
 		visible = false;
@@ -56,7 +57,7 @@
 			<div class="bg-gray-50 dark:bg-gray-700 p-4 rounded-md transition-colors duration-200">
 				<button
 					class="pc-focus rounded-sm text-cta-blue dark:text-highlight-blue hover:underline font-medium inline-flex items-center gap-2"
-					on:click={onClickCopy}
+					onclick={onClickCopy}
 				>
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path
@@ -91,7 +92,7 @@
 			<div class="bg-gray-50 dark:bg-gray-700 p-4 rounded-md transition-colors duration-200">
 				<button
 					class="pc-focus rounded-sm text-cta-blue dark:text-highlight-blue hover:underline font-medium inline-flex items-center gap-2"
-					on:click={onClickCopy}
+					onclick={onClickCopy}
 				>
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path
@@ -106,7 +107,7 @@
 			</div>
 		{/if}
 	</div>
-	<FormGrid on:submit={close}>
+	<FormGrid onsubmit={close}>
 		<FormColumns>
 			<FormColumn>
 				<!-- Empty form column for structure -->
@@ -117,7 +118,7 @@
 		>
 			<button
 				type="button"
-				on:click={close}
+				onclick={close}
 				class="bg-blue-600 hover:bg-blue-500 dark:bg-blue-500 dark:hover:bg-blue-400 text-sm uppercase font-bold px-4 py-2 text-white rounded-md transition-colors duration-200"
 			>
 				Close

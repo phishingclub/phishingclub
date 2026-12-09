@@ -1,5 +1,5 @@
 <script>
-	import { createEventDispatcher, tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { addToast } from '$lib/store/toast';
 	import Modal from '../Modal.svelte';
 	import Alert from '../Alert.svelte';
@@ -16,29 +16,31 @@
 	import FieldLabel from '../form/FieldLabel.svelte';
 	import { api } from '$lib/api/apiProxy.js';
 
-	export let visible = false;
-	/** @type {{ id: string, name: string } | null} */
-	export let company = null;
-	// the company signs in on the shared login host, where the email domain
-	// picks the company
-	export let usesSharedHost = false;
-
-	const dispatch = createEventDispatcher();
+	/** @type {{ visible?: boolean, company?: { id: string, name: string } | null, usesSharedHost?: boolean, onchange?: () => void }} */
+	let {
+		visible = $bindable(),
+		company = null,
+		// the company signs in on the shared login host, where the email domain
+		// picks the company
+		usesSharedHost = false,
+		onchange = () => {}
+	} = $props();
+	if (visible === undefined) visible = false;
 
 	const DEFAULT_SCOPES = 'openid email profile';
 	const DEFAULT_LABEL = 'Sign in with SSO';
 
-	let config = null;
-	let callbackURL = '';
-	let form = emptyForm();
-	let isLoading = false;
-	let isSaving = false;
-	let isTesting = false;
-	let isDeleting = false;
-	let isDeleteAlertVisible = false;
-	let formError = '';
-	let formErrorEl;
-	let testResult = null;
+	let config = $state.raw(null);
+	let callbackURL = $state('');
+	let form = $state(emptyForm());
+	let isLoading = $state(false);
+	let isSaving = $state(false);
+	let isTesting = $state(false);
+	let isDeleting = $state(false);
+	let isDeleteAlertVisible = $state(false);
+	let formError = $state('');
+	let formErrorEl = $state.raw();
+	let testResult = $state.raw(null);
 
 	function emptyForm() {
 		return {
@@ -58,9 +60,6 @@
 			emailDomains: ''
 		};
 	}
-
-	$: if (visible && company) load();
-	$: if (!visible) reset();
 
 	const reset = () => {
 		config = null;
@@ -113,19 +112,18 @@
 
 	// a blank secret keeps the stored one only while the provider, issuer or
 	// tenant and client id stay the same
-	$: keepsSecret =
+	const keepsSecret = $derived(
 		!!config?.hasClientSecret &&
-		form.preset === config?.preset &&
-		(form.preset === 'entra'
-			? form.tenantID.trim().toLowerCase() === (config?.tenantID ?? '')
-			: form.issuerURL.trim() === (config?.issuerURL ?? '')) &&
-		form.clientID.trim() === (config?.clientID ?? '');
-	$: secretPlaceholder =
-		keepsSecret && !form.clearClientSecret ? 'Stored, leave empty to keep' : '';
-	// a typed secret replaces the stored one, so removing it is moot
-	$: if (form.clientSecret && form.clearClientSecret) form.clearClientSecret = false;
-	$: isEntra = form.preset === 'entra';
-	$: if (!form.enabled && form.ssoOnly) form.ssoOnly = false;
+			form.preset === config?.preset &&
+			(form.preset === 'entra'
+				? form.tenantID.trim().toLowerCase() === (config?.tenantID ?? '')
+				: form.issuerURL.trim() === (config?.issuerURL ?? '')) &&
+			form.clientID.trim() === (config?.clientID ?? '')
+	);
+	const secretPlaceholder = $derived(
+		keepsSecret && !form.clearClientSecret ? 'Stored, leave empty to keep' : ''
+	);
+	const isEntra = $derived(form.preset === 'entra');
 
 	const onSave = async () => {
 		formError = '';
@@ -150,7 +148,7 @@
 				return;
 			}
 			addToast('SSO settings saved', 'Success');
-			dispatch('change');
+			onchange?.();
 			visible = false;
 		} catch (e) {
 			console.error('failed to save portal sso', e);
@@ -186,7 +184,7 @@
 				return { success: false, error: res?.error ?? 'Failed to delete the SSO settings' };
 			}
 			addToast('SSO settings deleted', 'Success');
-			dispatch('change');
+			onchange?.();
 			visible = false;
 			return { success: true };
 		} finally {
@@ -216,7 +214,24 @@
 		{ label: 'Entra ID', value: 'entra' }
 	];
 
-	$: isBusy = isSaving || isTesting || isDeleting;
+	const isBusy = $derived(isSaving || isTesting || isDeleting);
+
+	$effect.pre(() => {
+		if (visible && company) untrack(() => load());
+	});
+
+	$effect.pre(() => {
+		if (!visible) untrack(() => reset());
+	});
+
+	// a typed secret replaces the stored one, so removing it is moot
+	$effect.pre(() => {
+		if (form.clientSecret && form.clearClientSecret) form.clearClientSecret = false;
+	});
+
+	$effect.pre(() => {
+		if (!form.enabled && form.ssoOnly) form.ssoOnly = false;
+	});
 </script>
 
 <Modal headerText="Portal SSO" bind:visible isSubmitting={isBusy}>
@@ -226,7 +241,7 @@
 		</div>
 	{:else}
 	<!-- the server checks the fields, so SSO off saves with empty ones -->
-	<FormGrid on:submit={onSave} isSubmitting={isBusy} novalidate>
+	<FormGrid onsubmit={onSave} isSubmitting={isBusy} novalidate>
 		<div class="w-[640px] max-w-full py-4 sm:p-6 space-y-6">
 			<FormSection title="Connection">
 				<SelectSquare
@@ -283,7 +298,7 @@
 							<button
 								type="button"
 								class="pc-focus rounded-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
-								on:click={() => (form.clearClientSecret = false)}>Keep it</button
+								onclick={() => (form.clearClientSecret = false)}>Keep it</button
 							>
 						{:else}
 							{keepsSecret
@@ -294,7 +309,7 @@
 									type="button"
 									id="portal-sso-clear-secret"
 									class="pc-focus rounded-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
-									on:click={() => (form.clearClientSecret = true)}>Remove stored secret</button
+									onclick={() => (form.clearClientSecret = true)}>Remove stored secret</button
 								>
 							{/if}
 						{/if}
@@ -322,7 +337,6 @@
 					required={usesSharedHost}
 					optional={!usesSharedHost}
 					placeholder="contoso.com"
-					disabled={isBusy}
 					toolTipText="One per line, at most 50. Needed for SSO on the shared login host: the email domain picks the company. A domain belongs to one company."
 					bind:value={form.emailDomains}>Email domains</TextareaField
 				>
@@ -352,7 +366,7 @@
 								class="block flex-1 min-w-0 px-3 py-2 text-sm rounded-md bg-grayblue-light dark:bg-gray-900/60 border border-transparent dark:border-gray-700/60 text-slate-700 dark:text-gray-300 font-mono break-all select-all transition-colors duration-200"
 								>{callbackURL}</output
 							>
-							<Button type="button" variant="secondary" size="small" on:click={() => copy(callbackURL)}
+							<Button type="button" variant="secondary" size="small" onclick={() => copy(callbackURL)}
 								>Copy</Button
 							>
 						</div>
@@ -387,7 +401,7 @@
 					<FieldLabel toolTipText="Runs discovery against the saved settings. Saving with SSO on runs it too."
 						>Test</FieldLabel
 					>
-					<Button type="button" variant="secondary" size="medium" disabled={isBusy} on:click={onTest}
+					<Button type="button" variant="secondary" size="medium" disabled={isBusy} onclick={onTest}
 						>{isTesting ? 'Testing...' : 'Test'}</Button
 					>
 					{#if testResult}
@@ -416,7 +430,7 @@
 						size="medium"
 						variant="danger-outline"
 						disabled={isBusy}
-						on:click={() => (isDeleteAlertVisible = true)}>Delete</Button
+						onclick={() => (isDeleteAlertVisible = true)}>Delete</Button
 					></span
 				>
 			{/if}

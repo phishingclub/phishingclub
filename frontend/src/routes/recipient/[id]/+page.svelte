@@ -32,13 +32,13 @@
 		sortBy: 'created',
 		sortOrder: 'desc'
 	});
-	let recipient = {
+	let recipient = $state({
 		id: $page.params.id,
 		groups: []
-	};
-	let events = [];
-	let eventsHasNextPage = true;
-	let stats = {
+	});
+	let events = $state.raw([]);
+	let eventsHasNextPage = $state(true);
+	let stats = $state({
 		campaignsParticiated: 0,
 		campaignsTrackingPixelLoaded: 0,
 		campaignsPhishingPageLoaded: 0,
@@ -46,17 +46,19 @@
 		campaignsReported: 0,
 		trainingsAssigned: 0,
 		trainingsCompleted: 0
-	};
+	});
 	let isGroupsLoading = false;
 	// the programs table loads its own pages
 	let programsTable;
-	let hasPrograms = false;
-	let isEventsLoading = false;
+	let hasPrograms = $state(false);
+	let isEventsLoading = $state(false);
 
 	// heading email split at the last "@" so phones break there
-	$: emailAt = (recipient.email || '').lastIndexOf('@');
-	$: emailLocal = emailAt > 0 ? recipient.email.slice(0, emailAt) : recipient.email || '';
-	$: emailDomain = emailAt > 0 ? recipient.email.slice(emailAt + 1) : '';
+	let emailAt = $derived((recipient.email || '').lastIndexOf('@'));
+	let emailLocal = $derived(
+		emailAt > 0 ? recipient.email.slice(0, emailAt) : recipient.email || ''
+	);
+	let emailDomain = $derived(emailAt > 0 ? recipient.email.slice(emailAt + 1) : '');
 
 	// hooks
 	onMount(() => {
@@ -141,9 +143,11 @@
 
 	// the counters cover campaigns, said in their tips once programs are listed too.
 	// programs are only listed in the modes that show them
-	$: campaignTip = hasPrograms && showsSimulation($displayMode)
-		? 'These counts cover campaigns only. Programs are listed under Programs.'
-		: '';
+	let campaignTip = $derived(
+		hasPrograms && showsSimulation($displayMode)
+			? 'These counts cover campaigns only. Programs are listed under Programs.'
+			: ''
+	);
 
 	const onClickExport = async () => {
 		try {
@@ -157,7 +161,7 @@
 		}
 	};
 	// the stat tiles, with the icons and colors of the campaign page
-	$: statTiles = [
+	let statTiles = $derived([
 		{
 			key: 'campaigns',
 			title: 'Campaigns',
@@ -212,7 +216,7 @@
 		// red team operators rarely see the target's reports, so a 0 would read as
 		// nobody reported. Red team mode shows the tile only once there is data
 		(tile) => tile.key !== 'reported' || showsSimulation($displayMode) || tile.value > 0
-	);
+	));
 </script>
 
 <HeadTitle title={recipient.email ? `Recipient ${recipient.email}` : 'Recipient'} />
@@ -234,7 +238,7 @@
 			{/if}
 		</div>
 		<div class="flex flex-nowrap items-center gap-x-3 sm:gap-x-4">
-			<ActionButton variant="secondary" icon="export" on:click={onClickExport}>
+			<ActionButton variant="secondary" icon="export" onclick={onClickExport}>
 				<!-- short label on phones keeps the toolbar on one row -->
 				<span class="sm:hidden">Export</span><span class="hidden sm:inline">Export Events</span>
 			</ActionButton>
@@ -291,7 +295,7 @@
 						<TableDropDownEllipsis>
 							<TableDropDownButton
 								name={'Go to group'}
-								on:click={() => {
+								onclick={() => {
 									goto(`/recipient/group/${group.id}/`);
 								}}
 							/>
@@ -345,7 +349,7 @@
 						<TableDropDownEllipsis>
 							<TableDropDownButton
 								name={'Go to campaign'}
-								on:click={() => {
+								onclick={() => {
 									goto(`/campaign/${event.campaignID}/`);
 								}}
 							/>

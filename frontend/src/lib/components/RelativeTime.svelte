@@ -1,14 +1,16 @@
 <script>
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import { shortRelative } from '$lib/utils/shortRelative.js';
 
-	/** @type {String | Date} */
-	export let value;
-	export let updateInterval = 60000; // default to 1 minute updates
-	// compact form such as "3h 5m ago" for dense tables
-	export let short = false;
+	let {
+		/** @type {String | Date} */
+		value,
+		updateInterval = 60000, // default to 1 minute updates
+		// compact form such as "3h 5m ago" for dense tables
+		short = false
+	} = $props();
 
-	let formattedTime = '';
+	let formattedTime = $state('');
 	let intervalId;
 
 	function formatRelativeTime(date) {
@@ -67,11 +69,11 @@
 		formattedTime = short ? shortRelative(date) : formatRelativeTime(date);
 	}
 
-	$: {
+	$effect.pre(() => {
 		if (value) {
-			updateTime();
+			untrack(updateTime);
 		}
-	}
+	});
 
 	onMount(() => {
 		updateTime();

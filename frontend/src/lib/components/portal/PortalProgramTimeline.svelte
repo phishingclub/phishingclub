@@ -11,21 +11,23 @@
 	import { TURNED_OFF_TEXT } from '$lib/portal/format.js';
 	import ToolTip from '$lib/components/ToolTip.svelte';
 
-	/** @type {(from: string, to: string) => Promise<{success: boolean, error?: string, data?: any}>} */
-	export let load;
-	export let timeZone = '';
-	// shows the counts as a table instead of the chart
-	export let showTable = false;
-	// the program has or had a phishing template, a training template. The
-	// phishing outcome rows show with phishing, the training rows with training.
-	export let hasPhishing = true;
-	export let hasTraining = false;
-	// the policy shows planned sends; without it the planned parts are left out
-	export let showPlanned = true;
+	let {
+		/** @type {(from: string, to: string) => Promise<{success: boolean, error?: string, data?: any}>} */
+		load,
+		timeZone = '',
+		// shows the counts as a table instead of the chart
+		showTable = false,
+		// the program has or had a phishing template, a training template. The
+		// phishing outcome rows show with phishing, the training rows with training.
+		hasPhishing = true,
+		hasTraining = false,
+		// the policy shows planned sends; without it the planned parts are left out
+		showPlanned = true
+	} = $props();
 
 	// days back and ahead of today, a range over 62 days is counted per week
 	const RANGES = [7, 30, 90];
-	let range = 30;
+	let range = $state(30);
 
 	const DAY_MS = 86400000;
 	// the top row holds sends, the rows below the outcomes on one shared scale
@@ -89,27 +91,27 @@
 	// the width of the box behind a count, about 6 px a digit
 	const countW = (label) => label.length * 6 + 4;
 	// the outcome rows shown, on one shared scale
-	$: outcomes = [
+	let outcomes = $derived([
 		...(hasPhishing ? PHISHING_OUTCOMES : []),
 		...(hasTraining ? TRAINING_OUTCOMES : [])
-	];
+	]);
 	// the training part of Sent is named when the program has both kinds
-	$: splitSent = hasPhishing && hasTraining;
+	let splitSent = $derived(hasPhishing && hasTraining);
 	const SENT_BAR = 'fill-message-sent stroke-sky-600 dark:stroke-none';
 	const PLANNED_BAR = 'fill-recipient-scheduled/15 stroke-recipient-scheduled';
 	const HELD_BAR = 'fill-gray-200/60 stroke-gray-400 dark:fill-gray-700/40 dark:stroke-gray-500';
 
-	let timeline = null;
-	let loadError = '';
+	let timeline = $state.raw(null);
+	let loadError = $state('');
 	// the policy turned the timeline off (403)
-	let turnedOff = false;
-	let isLoading = true;
+	let turnedOff = $state(false);
+	let isLoading = $state(true);
 	let seq = 0;
-	let width = 0;
+	let width = $state(0);
 	let box;
-	let hoverIdx = -1;
-	let focusIdx = -1;
-	let hasFocus = false;
+	let hoverIdx = $state(-1);
+	let focusIdx = $state(-1);
+	let hasFocus = $state(false);
 
 	// a YYYY-MM-DD day moved by n days
 	const addDays = (day, n) => {
@@ -182,12 +184,12 @@
 	});
 
 	// layout
-	$: narrow = width > 0 && width < PHONE_W;
+	let narrow = $derived(width > 0 && width < PHONE_W);
 	// the label column fits the longest row name, "Training completed" when training is shown
-	$: left = narrow ? 64 : hasTraining ? 116 : 92;
+	let left = $derived(narrow ? 64 : hasTraining ? 116 : 92);
 	// room on the right for the top of the scales, as "max 25"
-	$: right = narrow ? 38 : 46;
-	$: rows = [
+	let right = $derived(narrow ? 38 : 46);
+	let rows = $derived([
 		{ key: 'sends', label: showPlanned ? 'Sent / Planned' : 'Sent', y: TOP, h: SEND_H },
 		...outcomes.map((k, i) => ({
 			key: k,
@@ -195,27 +197,27 @@
 			y: TOP + SEND_H + ROW_GAP * 2 + i * (ROW_H + ROW_GAP),
 			h: ROW_H
 		}))
-	];
-	$: plotBottom = rows[rows.length - 1].y + rows[rows.length - 1].h;
-	$: height = plotBottom + BOTTOM;
-	$: innerW = Math.max((width || 600) - left - right, 10);
-	$: buckets = timeline?.buckets ?? [];
-	$: totalDays = timeline ? (dayMs(timeline.to) - dayMs(timeline.from)) / DAY_MS + 1 : 1;
-	$: dayW = innerW / Math.max(totalDays || 1, 1);
-	$: isWeek = timeline?.bucket === 'week';
-	$: today = timeline?.today ?? '';
-	$: xOfDay = (day) => left + ((dayMs(day) - dayMs(timeline.from)) / DAY_MS) * dayW;
+	]);
+	let plotBottom = $derived(rows[rows.length - 1].y + rows[rows.length - 1].h);
+	let height = $derived(plotBottom + BOTTOM);
+	let innerW = $derived(Math.max((width || 600) - left - right, 10));
+	let buckets = $derived(timeline?.buckets ?? []);
+	let totalDays = $derived(timeline ? (dayMs(timeline.to) - dayMs(timeline.from)) / DAY_MS + 1 : 1);
+	let dayW = $derived(innerW / Math.max(totalDays || 1, 1));
+	let isWeek = $derived(timeline?.bucket === 'week');
+	let today = $derived(timeline?.today ?? '');
+	let xOfDay = $derived((day) => left + ((dayMs(day) - dayMs(timeline.from)) / DAY_MS) * dayW);
 	// x of a moment, read on the wall clock of the program zone
-	$: xOfTime = (value) => {
+	let xOfTime = $derived((value) => {
 		const local = toZoneLocal(value, zone());
 		if (!local) return null;
 		const minutes = Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16));
 		return xOfDay(local.slice(0, 10)) + (minutes / 1440) * dayW;
-	};
-	$: inRange = (x) => x !== null && Number.isFinite(x) && x >= left && x <= left + innerW;
+	});
+	let inRange = $derived((x) => x !== null && Number.isFinite(x) && x >= left && x <= left + innerW);
 
 	// each bucket with its place, its counts and what can apply to it
-	$: cells = buckets.map((b) => {
+	let cells = $derived(buckets.map((b) => {
 		const x0 = xOfDay(b.day);
 		const w = b.days * dayW;
 		const last = addDays(b.day, b.days - 1);
@@ -238,34 +240,34 @@
 			trainingStarted: b.trainingStarted ?? 0,
 			trainingCompleted: b.trainingCompleted ?? 0
 		};
-	});
-	$: cellW = cells.length ? innerW / cells.length : innerW;
+	}));
+	let cellW = $derived(cells.length ? innerW / cells.length : innerW);
 	// a narrow chart gives the bars more of their day, so a month of days stays readable
-	$: barW = Math.max(2, Math.min(18, cellW * (narrow ? 0.8 : 0.66)));
+	let barW = $derived(Math.max(2, Math.min(18, cellW * (narrow ? 0.8 : 0.66))));
 	// the send row and the outcome rows each have their own scale
-	$: sendMax = Math.max(0, ...cells.map((c) => c.sent + c.planned));
-	$: outcomeMax = Math.max(0, ...cells.flatMap((c) => outcomes.map((k) => c[k])));
+	let sendMax = $derived(Math.max(0, ...cells.map((c) => c.sent + c.planned)));
+	let outcomeMax = $derived(Math.max(0, ...cells.flatMap((c) => outcomes.map((k) => c[k]))));
 	// an outcome row with no count at all, drawn with a stronger base line and a 0
-	$: zeroRow = (key) => outcomes.includes(key) && cells.every((c) => !c[key]);
+	let zeroRow = $derived((key) => outcomes.includes(key) && cells.every((c) => !c[key]));
 	// the top of a scale, written once per scale: on the send row and on the
 	// first outcome row for the shared one, left out when the bars carry their counts
-	$: scaleTop = (i) => (labelCounts ? 0 : i === 0 ? sendMax : i === 1 ? outcomeMax : 0);
+	let scaleTop = $derived((i) => (labelCounts ? 0 : i === 0 ? sendMax : i === 1 ? outcomeMax : 0));
 	// a count of one is at least 2 px tall, zero draws nothing
 	const barH = (count, max, room) => (count > 0 && max > 0 ? Math.max(2, (count / max) * room) : 0);
-	$: sendRoom = SEND_H - (labelCounts ? 14 : 4);
+	let sendRoom = $derived(SEND_H - (labelCounts ? 14 : 4));
 	// an outcome row keeps room above its bars for the count
-	$: outcomeRoom = ROW_H - (labelCounts ? 13 : 2);
-	$: labelCounts =
-		cellW >= LABEL_W && cells.filter((c) => c.sent + c.planned > 0).length <= FEW_BARS;
-	$: isEmpty =
+	let outcomeRoom = $derived(ROW_H - (labelCounts ? 13 : 2));
+	let labelCounts = $derived(
+		cellW >= LABEL_W && cells.filter((c) => c.sent + c.planned > 0).length <= FEW_BARS);
+	let isEmpty = $derived(
 		cells.length > 0 &&
-		cells.every((c) => c.sent + c.planned + outcomes.reduce((t, k) => t + c[k], 0) === 0);
-	$: held = !!timeline?.pausedAt;
+		cells.every((c) => c.sent + c.planned + outcomes.reduce((t, k) => t + c[k], 0) === 0));
+	let held = $derived(!!timeline?.pausedAt);
 
 	// marks along the top, staggered onto a second line when they would touch.
 	// Now is a line without a name, as on the campaign timeline.
-	$: nowX = timeline ? xOfTime(new Date()) : null;
-	$: marks = (() => {
+	let nowX = $derived(timeline ? xOfTime(new Date()) : null);
+	let marks = $derived.by(() => {
 		if (!timeline) return [];
 		const list = [
 			{ key: 'start', label: 'Start', x: timeline.startAt ? xOfTime(timeline.startAt) : null },
@@ -285,18 +287,18 @@
 			ends[m.level] = Math.max(ends[m.level], m.tx + m.half);
 		}
 		return list;
-	})();
-	$: skipRects = (timeline?.skipDays ?? []).map((s) => ({
+	});
+	let skipRects = $derived((timeline?.skipDays ?? []).map((s) => ({
 		key: s.from,
 		x: xOfDay(s.from),
 		w: ((dayMs(s.to) - dayMs(s.from)) / DAY_MS + 1) * dayW
-	}));
+	})));
 	// earlier pauses are not stored, so the current pause is shaded from now on
-	$: pauseX =
-		held && inRange(nowX) ? nowX : held && timeline && today < timeline.from ? left : null;
+	let pauseX = $derived(
+		held && inRange(nowX) ? nowX : held && timeline && today < timeline.from ? left : null);
 
 	// axis labels, spaced so they do not overlap
-	$: labelEvery = Math.max(1, Math.ceil(cells.length / Math.max(1, Math.floor(innerW / 64))));
+	let labelEvery = $derived(Math.max(1, Math.ceil(cells.length / Math.max(1, Math.floor(innerW / 64)))));
 	const dayLabel = (day) =>
 		new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', day: 'numeric', month: 'short' }).format(
 			new Date(dayMs(day))
@@ -309,12 +311,12 @@
 			month: 'short',
 			year: 'numeric'
 		}).format(new Date(dayMs(day)));
-	$: titleOf = (c) =>
-		isWeek ? `${dayLabel(c.b.day)} to ${dayLabel(c.last)}` : longDayLabel(c.b.day);
-	$: isSkip = (c) => (timeline?.skipDays ?? []).some((s) => s.from <= c.last && s.to >= c.b.day);
+	let titleOf = $derived((c) =>
+		isWeek ? `${dayLabel(c.b.day)} to ${dayLabel(c.last)}` : longDayLabel(c.b.day));
+	let isSkip = $derived((c) => (timeline?.skipDays ?? []).some((s) => s.from <= c.last && s.to >= c.b.day));
 
 	// the rows of the tooltip and the table, leaving out what cannot apply
-	$: detailsOf = (c) => {
+	let detailsOf = $derived((c) => {
 		const list = [];
 		if (c.hasPast) list.push({ key: 'sent', label: 'Sent', value: c.sent });
 		if (c.hasPast && splitSent)
@@ -324,43 +326,43 @@
 			for (const k of outcomes) list.push({ key: k, label: KINDS[k].label, value: c[k] });
 		}
 		return list;
-	};
-	$: notesOf = (c) => [
+	});
+	let notesOf = $derived((c) => [
 		...(c.partial ? ['Partial week, only the days in the range'] : []),
 		...(isSkip(c) ? ['Skip date, nothing is sent'] : []),
 		...(held && c.hasFuture && c.planned > 0 ? ['Moves when the program resumes'] : [])
-	];
-	$: announce = (c) =>
+	]);
+	let announce = $derived((c) =>
 		c
 			? `${titleOf(c)}: ${detailsOf(c)
 					.map((r) => `${r.label} ${r.value}`)
 					.join(', ')}${notesOf(c).length ? `. ${notesOf(c).join('. ')}` : ''}`
-			: '';
+			: '');
 
-	$: shownIdx = hoverIdx >= 0 ? hoverIdx : hasFocus ? focusIdx : -1;
-	$: shown = shownIdx >= 0 ? cells[shownIdx] : null;
+	let shownIdx = $derived(hoverIdx >= 0 ? hoverIdx : hasFocus ? focusIdx : -1);
+	let shown = $derived(shownIdx >= 0 ? cells[shownIdx] : null);
 	// the tooltip sits beside the column, to the right when it fits there
 	const TIP_W = 224;
-	$: tipSide = shown && shown.x0 + shown.w + 6 + TIP_W > (width || 600) ? 'left' : 'right';
+	let tipSide = $derived(shown && shown.x0 + shown.w + 6 + TIP_W > (width || 600) ? 'left' : 'right');
 	// the tooltip is kept inside the chart, so on a phone it never runs past an
 	// edge and may then cover the column
-	$: tipLeft = shown ? (tipSide === 'right' ? shown.x0 + shown.w + 6 : shown.x0 - 6 - TIP_W) : 0;
-	$: tipStyle = shown
+	let tipLeft = $derived(shown ? (tipSide === 'right' ? shown.x0 + shown.w + 6 : shown.x0 - 6 - TIP_W) : 0);
+	let tipStyle = $derived(shown
 		? `left: ${Math.round(Math.max(0, Math.min(tipLeft, (width || 600) - TIP_W)))}px`
-		: '';
+		: '');
 
-	$: totals = cells.reduce(
+	let totals = $derived(cells.reduce(
 		(t, c) => ({
 			sent: t.sent + c.sent,
 			trainingSent: t.trainingSent + c.trainingSent,
 			planned: t.planned + c.planned
 		}),
 		{ sent: 0, trainingSent: 0, planned: 0 }
-	);
-	$: zoneName = timeline?.timeZone || zone();
-	$: ariaLabel = timeline
+	));
+	let zoneName = $derived(timeline?.timeZone || zone());
+	let ariaLabel = $derived(timeline
 		? `Timeline from ${longDayLabel(timeline.from)} to ${longDayLabel(timeline.to)}, per ${isWeek ? 'week' : 'day'}. Use the arrow keys to move between ${isWeek ? 'weeks' : 'days'}.`
-		: 'Timeline';
+		: 'Timeline');
 
 	// one index from the pointer x, so a column needs no target of its own
 	// the columns are placed in the coordinates of the whole chart, so the
@@ -402,9 +404,9 @@
 		trainingStarted: 'lg',
 		trainingCompleted: 'lg'
 	};
-	$: hideBelowOf = (k) =>
-		k === 'read' || k === 'submitted' || splitSent ? (HIDE_BELOW[k] ?? '') : '';
-	$: tableColumns = [
+	let hideBelowOf = $derived((k) =>
+		k === 'read' || k === 'submitted' || splitSent ? (HIDE_BELOW[k] ?? '') : '');
+	let tableColumns = $derived([
 		{ column: isWeek ? 'Week' : 'Day', size: 'large' },
 		{ column: 'Sent', size: 'small', compact: true },
 		...(splitSent
@@ -424,7 +426,7 @@
 			compact: true,
 			...(hideBelowOf(k) ? { hideBelow: hideBelowOf(k) } : {})
 		}))
-	];
+	]);
 	const noteCls = 'text-sm text-gray-600 dark:text-gray-400 transition-colors duration-200';
 </script>
 
@@ -474,7 +476,7 @@
 			<select
 				id="program-timeline-range"
 				value={range}
-				on:change={(e) => chooseRange(e.currentTarget.value)}
+				onchange={(e) => chooseRange(e.currentTarget.value)}
 				class="pc-select pc-focus h-6 py-0"
 			>
 				{#each RANGES as r}
@@ -506,7 +508,7 @@
 					<button
 						type="button"
 						class="pc-focus portal-link rounded-sm font-medium"
-						on:click={retry}>Retry</button
+						onclick={retry}>Retry</button
 					>
 				</p>
 			{:else if !timeline || !width}
@@ -525,7 +527,7 @@
 				</svg>
 				<span class="sr-only" role="status">Loading the timeline</span>
 			{:else}
-				<!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 				<div
 					id="program-timeline-chart"
 					role="group"
@@ -533,9 +535,9 @@
 					aria-label={ariaLabel}
 					aria-busy={isLoading}
 					class="pc-focus rounded-sm outline-none"
-					on:focus={onFocus}
-					on:blur={() => (hasFocus = false)}
-					on:keydown={onKey}
+					onfocus={onFocus}
+					onblur={() => (hasFocus = false)}
+					onkeydown={onKey}
 				>
 					<svg
 						{width}
@@ -755,8 +757,8 @@
 							width={innerW}
 							height={plotBottom - TOP}
 							fill="transparent"
-							on:mousemove={pointAt}
-							on:mouseleave={() => (hoverIdx = -1)}
+							onmousemove={pointAt}
+							onmouseleave={() => (hoverIdx = -1)}
 						/>
 					</svg>
 				</div>
@@ -821,7 +823,7 @@
 			<button
 				type="button"
 				class="pc-focus portal-link rounded-sm font-medium"
-				on:click={retry}>Retry</button
+				onclick={retry}>Retry</button
 			>
 		</p>
 	{/if}

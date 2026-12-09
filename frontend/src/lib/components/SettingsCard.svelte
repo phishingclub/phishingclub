@@ -1,10 +1,14 @@
 <script>
 	// reusable settings panel card: title, optional description, body slot, optional footer slot.
 	// fixed comfortable width so panels can wrap cards consistently.
-	export let title = '';
-	// short text under the title; set it here so every card has the same gap to the first field
-	export let description = '';
-	export let widthClass = 'w-full sm:w-96';
+	let {
+		title = '',
+		// short text under the title; set it here so every card has the same gap to the first field
+		description = '',
+		widthClass = 'w-full sm:w-96',
+		children,
+		footer
+	} = $props();
 </script>
 
 <div
@@ -22,12 +26,12 @@
 	{/if}
 	<!-- hidden when empty so a card with only a description and a footer has no extra gap -->
 	<div class="flex flex-col flex-1 empty:hidden" class:mt-2={description}>
-		<slot />
+		{@render children?.()}
 	</div>
-	{#if $$slots.footer}
+	{#if footer}
 		<!-- empty when the caller shows its footer only sometimes -->
 		<div class="mt-auto pt-6 flex justify-end empty:hidden">
-			<slot name="footer" />
+			{@render footer()}
 		</div>
 	{/if}
 </div>

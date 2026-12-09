@@ -29,39 +29,36 @@
 	// services
 
 	// data
-	let form = null;
-	let formValues = {
+	let form = $state(null);
+	let formValues = $state({
 		id: null,
 		username: null,
 		email: null,
 		fullname: null,
 		password: null
-	};
-	let users = [];
-	let usersHasNextPage = true;
-	let modalError = '';
+	});
+	let users = $state.raw([]);
+	let usersHasNextPage = $state(true);
+	let modalError = $state('');
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = false;
-	let modalMode = null;
-	let modalText = '';
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
+	let modalMode = $state(null);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
-	let isDeleteAllSessionsVisible = false;
-	let deleteAllSessionsValues = {
+	let isDeleteAllSessionsVisible = $state(false);
+	let deleteAllSessionsValues = $state({
 		userID: null,
 		username: null
-	};
+	});
 
-	$: {
-		modalText = getModalText('user', modalMode);
-	}
+	let modalText = $derived(getModalText('user', modalMode));
 
 	// hooks
 	onMount(() => {
@@ -244,7 +241,7 @@
 <main>
 	<Headline docSlug="settings">Users</Headline>
 	<div class="flex flex-wrap gap-3 mt-6 mb-10 [&>button]:m-0">
-		<BigButton on:click={openCreateModal}>New user</BigButton>
+		<BigButton onclick={openCreateModal}>New user</BigButton>
 	</div>
 
 	<Table
@@ -266,7 +263,7 @@
 			<TableRow>
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							showEditModal(user.id);
 						}}
 						class="block w-full py-1 text-left"
@@ -280,12 +277,12 @@
 				<TableCellEmpty />
 				<TableCellAction>
 					<TableDropDownEllipsis>
-						<TableUpdateButton on:click={() => showEditModal(user.id)} />
+						<TableUpdateButton onclick={() => showEditModal(user.id)} />
 						<TableDeleteButton
 							name="Delete all sessions"
-							on:click={() => openDeleteAllSessionsAlert(user)}
+							onclick={() => openDeleteAllSessionsAlert(user)}
 						/>
-						<TableDeleteButton on:click={() => openDeleteAlert(user)} />
+						<TableDeleteButton onclick={() => openDeleteAlert(user)} />
 					</TableDropDownEllipsis>
 				</TableCellAction>
 			</TableRow>
@@ -293,7 +290,7 @@
 	</Table>
 
 	<Modal headerText={modalText} visible={isModalVisible} onClose={closeModal} {isSubmitting}>
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting}>
 			<FormColumns>
 				<FormColumn>
 					<TextField

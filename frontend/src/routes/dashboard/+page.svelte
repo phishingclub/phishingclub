@@ -23,35 +23,40 @@
 	const appStateService = AppStateService.instance;
 
 	// local state
-	let contextCompanyID = null;
+	let contextCompanyID = $state(null);
 
 	// campaign counts from the stats endpoint, null until loaded
-	let stats = null;
-	let repeatOffenders = 0;
-	let repeatOffenderMonths = 12;
+	let stats = $state.raw(null);
+	let repeatOffenders = $state(0);
+	let repeatOffenderMonths = $state(12);
 	// program counts per state, null until loaded
-	let programStats = null;
+	let programStats = $state.raw(null);
 
-	let calendarCampaigns = [];
-	let calendarPrograms = [];
-	let campaignStats = [];
+	let calendarCampaigns = $state.raw([]);
+	let calendarPrograms = $state.raw([]);
+	let campaignStats = $state.raw([]);
 
 	// training completed across closed training campaigns, from the campaign
 	// stats snapshots already loaded for the trend chart
-	$: trainingCompleted = (campaignStats || [])
-		.filter((s) => s.isTraining)
-		.reduce((sum, s) => sum + (s.trainingCompleted || 0), 0);
-	let isCampaignStatsLoading = true; // start as true to show ghost on initial load
-	let isLoading = false;
+	let trainingCompleted = $derived(
+		(campaignStats || [])
+			.filter((s) => s.isTraining)
+			.reduce((sum, s) => sum + (s.trainingCompleted || 0), 0)
+	);
+	let isCampaignStatsLoading = $state(true); // start as true to show ghost on initial load
+	let isLoading = $state(false);
 
-	let calendarStartDate = null;
-	let calendarEndDate = null;
+	let calendarStartDate = $state.raw(null);
+	let calendarEndDate = $state.raw(null);
 
 	// the inbox settings: the company Reporting tab or the global inbox in Settings
-	$: reportInboxHref = contextCompanyID ? `/company/${contextCompanyID}#reporting` : '/settings#reporting';
+	let reportInboxHref = $derived(
+		contextCompanyID ? `/company/${contextCompanyID}#reporting` : '/settings#reporting'
+	);
 
 	// what needs a look, shown only when there is something
-	$: attention = [
+	let attention = $derived(
+		[
 		stats?.paused > 0 && {
 			key: 'paused',
 			tone: 'warning',
@@ -79,24 +84,29 @@
 					: `${stats.reportInboxErrors} report inbox errors`,
 			href: reportInboxHref
 		}
-	].filter(Boolean);
+	].filter(Boolean)
+	);
 
-	$: activeTip = stats
+	let activeTip = $derived(
+		stats
 		? `Started and not closed, paused campaigns left out.${stats.selfManaged ? ` ${plural(stats.selfManaged, 'is', 'are')} self managed, with no delivery window, and stay active until closed.` : ''}`
-		: '';
+		: ''
+	);
 
-	$: repeatTip =
+	let repeatTip = $derived(
 		`Clicked a link or submitted data on 2 or more sends within ${plural(repeatOffenderMonths || 12, 'month')}, the repeat offender setting. Test campaigns never count.` +
-		(contextCompanyID ? '' : ' The recipient list shows the recipients without a company.');
+		(contextCompanyID ? '' : ' The recipient list shows the recipients without a company.')
+	);
 
 	// the recipient list sorted on its Repeat column
 	const repeatOffendersHref = `/recipient?sortBy=${encodeURIComponent('Repeat offender')}&sortOrder=desc`;
 
 	// programs, repeat offenders and training are awareness concepts, shown
 	// only in the modes that show phishing simulation
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 
-	$: tiles = [
+	let tiles = $derived(
+		[
 		{
 			key: 'active',
 			title: 'Active campaigns',
@@ -155,7 +165,7 @@
 		showPrograms
 			? tile.key !== 'completed'
 			: !['programs', 'repeat', 'training'].includes(tile.key)
-	);
+	));
 
 	// hooks
 	onMount(() => {
@@ -267,7 +277,7 @@
 		allCompanies={!contextCompanyID}
 		pageId="dashboard"
 		onRefresh={() => refresh(false)}
-		on:change={() => refresh(false)}
+		onchange={() => refresh(false)}
 	/>
 
 	{#if attention.length}

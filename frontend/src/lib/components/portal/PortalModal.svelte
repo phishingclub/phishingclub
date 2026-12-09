@@ -1,4 +1,4 @@
-<script context="module">
+<script module>
 	let modalCounter = 0;
 </script>
 
@@ -7,17 +7,21 @@
 	// portal accent, a focus trap, Escape to close and focus given back on close.
 	// No help links, so no admin guide URL is in the portal bundle.
 	import { fade } from 'svelte/transition';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import { scrollBarClassesVertical } from '$lib/utils/scrollbar';
 
-	export let headerText = '';
-	export let visible = false;
-	export let onClose = () => {};
-	// '' sizes to the content, 'md' 42rem, 'lg' 48rem, 'xl' 64rem
-	export let width = '';
-	// fills the whole window, like the admin Modal fullscreen
-	export let fullscreen = false;
+	let {
+		headerText = '',
+		visible = $bindable(),
+		onClose = () => {},
+		// '' sizes to the content, 'md' 42rem, 'lg' 48rem, 'xl' 64rem
+		width = '',
+		// fills the whole window, like the admin Modal fullscreen
+		fullscreen = false,
+		children
+	} = $props();
+	if (visible === undefined) visible = false;
 
 	const widthClasses = {
 		md: 'sm:max-w-2xl',
@@ -26,7 +30,7 @@
 	};
 
 	const modalID = `portal-modal-${++modalCounter}`;
-	let modalElement;
+	let modalElement = $state.raw();
 	let previousActiveElement;
 	let isOpen = false;
 
@@ -79,13 +83,15 @@
 		}
 	};
 
-	$: if (visible && !isOpen) {
-		isOpen = true;
-		opened();
-	} else if (!visible && isOpen) {
-		isOpen = false;
-		closed();
-	}
+	$effect.pre(() => {
+		if (visible && !isOpen) {
+			isOpen = true;
+			untrack(opened);
+		} else if (!visible && isOpen) {
+			isOpen = false;
+			untrack(closed);
+		}
+	});
 
 	const close = () => {
 		visible = false;
@@ -108,7 +114,7 @@
 
 {#if visible}
 	<div>
-		<div transition:fade={{ duration: 150 }} class="fixed top-0 left-0 w-full h-full z-40 bg-overlay/[0.92]" />
+		<div transition:fade={{ duration: 150 }} class="fixed top-0 left-0 w-full h-full z-40 bg-overlay/[0.92]"></div>
 		<div
 			class="fixed top-0 left-0 w-full h-full flex justify-center items-center z-50 p-2 sm:p-4 lg:p-6"
 			role="dialog"
@@ -137,7 +143,7 @@
 					<button
 						type="button"
 						class="inline-flex items-center justify-center w-10 h-10 flex-shrink-0 rounded-md hover:bg-black/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-current"
-						on:click={close}
+						onclick={close}
 						aria-label="Close"
 					>
 						<svg class="w-4 h-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -150,7 +156,7 @@
 						? 'flex-1 flex flex-col'
 						: ''}"
 				>
-					<slot />
+					{@render children?.()}
 				</div>
 			</section>
 		</div>

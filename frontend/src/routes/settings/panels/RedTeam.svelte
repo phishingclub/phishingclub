@@ -10,10 +10,10 @@
 	import FormFooter from '$lib/components/FormFooter.svelte';
 	import SimpleCodeEditor from '$lib/components/editor/SimpleCodeEditor.svelte';
 
-	let isObfuscationTemplateModalVisible = false;
-	let obfuscationTemplate = '';
-	let obfuscationTemplateError = '';
-	let isObfuscationTemplateSubmitting = false;
+	let isObfuscationTemplateModalVisible = $state(false);
+	let obfuscationTemplate = $state('');
+	let obfuscationTemplateError = $state('');
+	let isObfuscationTemplateSubmitting = $state(false);
 
 	const openObfuscationTemplateModal = async () => {
 		try {
@@ -39,7 +39,7 @@
 	};
 
 	const onSubmitObfuscationTemplate = async (event) => {
-		const saveOnly = event?.detail?.saveOnly || false;
+		const saveOnly = event?.saveOnly || false;
 		isObfuscationTemplateSubmitting = true;
 		obfuscationTemplateError = '';
 
@@ -78,9 +78,9 @@
 				</p>
 			</div>
 		</div>
-		<svelte:fragment slot="footer">
-			<Button size={'large'} on:click={openObfuscationTemplateModal}>Edit Template</Button>
-		</svelte:fragment>
+		{#snippet footer()}
+			<Button size={'large'} onclick={openObfuscationTemplateModal}>Edit Template</Button>
+		{/snippet}
 	</SettingsCard>
 </div>
 
@@ -91,7 +91,7 @@
 		onClose={closeObfuscationTemplateModal}
 	>
 		<FormGrid
-			on:submit={onSubmitObfuscationTemplate}
+			onsubmit={onSubmitObfuscationTemplate}
 			isSubmitting={isObfuscationTemplateSubmitting}
 			modalMode="update"
 		>

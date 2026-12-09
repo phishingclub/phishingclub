@@ -3,7 +3,7 @@
 	import { page } from '$app/stores';
 	import Note from '$lib/components/Note.svelte';
 	import { goto, afterNavigate, replaceState } from '$app/navigation';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { addToast } from '$lib/store/toast';
 	import { showIsLoading, hideIsLoading } from '$lib/store/loading.js';
@@ -38,66 +38,75 @@
 	import PortalAdmins from '$lib/components/company/PortalAdmins.svelte';
 	import PortalBranding from '$lib/components/company/PortalBranding.svelte';
 
-	$: companyId = $page.params.id;
+	let companyId = $derived($page.params.id);
+	// the last company this page showed, kept for the cleanup when the route has already changed
+	let lastCompanyId = '';
+	$effect.pre(() => {
+		if (companyId) {
+			lastCompanyId = companyId;
+		}
+	});
 
-	let loaded = false;
-	let company = null;
+	let loaded = $state(false);
+	let company = $state.raw(null);
 
 	// default banner color used when a company has no custom color
 	const DEFAULT_COMPANY_COLOR = '#1e3fa8';
 
 	// general form
-	let formValues = {
+	let formValues = $state({
 		name: '',
 		comment: '',
 		color: ''
-	};
-	let generalError = '';
-	let isSaving = false;
+	});
+	let generalError = $state('');
+	let isSaving = $state(false);
 	// the persisted color, used to revert an unsaved live preview on leave
 	let savedColor = '';
 
 	// push the chosen color to the banner store for a live preview while editing
 	// only once loaded so the banner keeps its own value until we have the form
-	$: if (loaded) {
-		companyColorOverride.set({ companyID: companyId, color: formValues.color });
-	}
+	$effect.pre(() => {
+		if (loaded && companyId) {
+			companyColorOverride.set({ companyID: companyId, color: formValues.color });
+		}
+	});
 
 	onDestroy(() => {
 		// drop any unsaved preview, leaving the banner on the persisted color
 		if (loaded) {
-			companyColorOverride.set({ companyID: companyId, color: savedColor });
+			companyColorOverride.set({ companyID: lastCompanyId, color: savedColor });
 		} else {
 			companyColorOverride.set(null);
 		}
 	});
 
 	// auto-prune (saved on change, like display mode in settings)
-	let autoPruneEnabled = false;
+	let autoPruneEnabled = $state(false);
 	let isSavingAutoPrune = false;
 
 	// SCIM status shown in the Integrations tab
-	let scimStatus = 'none'; // 'none' | 'disabled' | 'enabled'
+	let scimStatus = $state('none'); // 'none' | 'disabled' | 'enabled'
 
 	// report inbox shown in the Reporting tab, null when not configured
-	let reportInbox = null;
+	let reportInbox = $state.raw(null);
 
 	// whether PDF report generation is enabled globally; gates the Reports tab
-	let reportPDFEnabled = false;
+	let reportPDFEnabled = $state(false);
 
 	// report delivery status shown on the Report Delivery card, null while
 	// unknown so no status is shown
-	let reportDelivery = null; // null | 'none' | 'disabled' | 'enabled'
-	let reportDeliveryOnClose = false;
+	let reportDelivery = $state(null); // null | 'none' | 'disabled' | 'enabled'
+	let reportDeliveryOnClose = $state(false);
 
 	// modals
-	let isScimModalVisible = false;
-	let isReportTemplateModalVisible = false;
-	let isReportDeliveryModalVisible = false;
-	let isCampaignDefaultsModalVisible = false;
-	let isReportInboxModalVisible = false;
-	let isExportAlertVisible = false;
-	let isDeleteAlertVisible = false;
+	let isScimModalVisible = $state(false);
+	let isReportTemplateModalVisible = $state(false);
+	let isReportDeliveryModalVisible = $state(false);
+	let isCampaignDefaultsModalVisible = $state(false);
+	let isReportInboxModalVisible = $state(false);
+	let isExportAlertVisible = $state(false);
+	let isDeleteAlertVisible = $state(false);
 
 	// tabs
 	const tabs = [
@@ -112,7 +121,7 @@
 		{ id: 'data', label: 'Data' },
 		{ id: 'danger', label: 'Danger Zone' }
 	];
-	let active = 'general';
+	let active = $state('general');
 
 	// the page is kept when going from one company straight to another (back,
 	// forward, a link), so everything is read again for the new id. Nothing of
@@ -138,13 +147,6 @@
 		if (id !== companyId) return;
 		loaded = true;
 	};
-	$: if (companyId && companyId !== openedID) openCompany(companyId);
-
-	// a table of a tab writes its paging into the URL and drops the hash, so
-	// the hash is put back and a reload opens the same tab
-	$: if (loaded && $page.url && !window.location.hash && active !== 'general') {
-		setHash(active);
-	}
 
 	// writes the tab into the hash of the current history entry through the
 	// router, keeping the page state
@@ -153,6 +155,14 @@
 		url.hash = id;
 		replaceState(url, $page.state);
 	};
+
+	// a table of a tab writes its paging into the URL and drops the hash, so
+	// the hash is put back and a reload opens the same tab
+	$effect.pre(() => {
+		if (loaded && $page.url && !window.location.hash && active !== 'general') {
+			untrack(() => setHash(active));
+		}
+	});
 
 	// a link or back and forward to this company with a tab in the hash opens
 	// that tab. A hash that names no tab, or none, keeps the tab shown
@@ -193,7 +203,11 @@
 		const res = await api.company.getByID(id);
 		if (id !== companyId) return;
 		if (res.success) {
-			company = { ...company, deletingAt: res.data.deletingAt, deleteFailure: res.data.deleteFailure };
+			company = {
+				...company,
+				deletingAt: res.data.deletingAt,
+				deleteFailure: res.data.deleteFailure
+			};
 			pollFailing = false;
 			return;
 		}
@@ -219,7 +233,10 @@
 			watchDeleting(!!company?.deletingAt);
 		}, deletingRefreshEvery);
 	};
-	$: watchDeleting(!!company?.deletingAt);
+	$effect(() => {
+		const deleting = !!company?.deletingAt;
+		untrack(() => watchDeleting(deleting));
+	});
 	onDestroy(() => {
 		pageGone = true;
 		clearTimeout(deletingTimer);
@@ -299,12 +316,15 @@
 
 	// the dialog can save or delete the config, so read it again once it closes
 	let wasReportDeliveryModalVisible = false;
-	$: {
-		if (wasReportDeliveryModalVisible && !isReportDeliveryModalVisible) {
-			loadReportDelivery();
-		}
-		wasReportDeliveryModalVisible = isReportDeliveryModalVisible;
-	}
+	$effect.pre(() => {
+		const visible = isReportDeliveryModalVisible;
+		untrack(() => {
+			if (wasReportDeliveryModalVisible && !visible) {
+				loadReportDelivery();
+			}
+			wasReportDeliveryModalVisible = visible;
+		});
+	});
 
 	const loadScimStatus = async () => {
 		try {
@@ -391,10 +411,17 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
+
+	$effect.pre(() => {
+		if (companyId && companyId !== openedID) {
+			const id = companyId;
+			untrack(() => openCompany(id));
+		}
+	});
 </script>
 
-<svelte:window on:hashchange={openHashTab} />
+<svelte:window onhashchange={openHashTab} />
 <HeadTitle title={company ? company.name : 'Company'} />
 <main>
 	{#if !loaded}
@@ -411,19 +438,25 @@
 			</Note>
 		{:else if company?.deletingAt}
 			<Note id="company-deleting-note">
-				This company is being deleted in the background with everything in it and can not be
-				changed meanwhile. A step that fails is tried again about every 10 minutes.
+				This company is being deleted in the background with everything in it and can not be changed
+				meanwhile. A step that fails is tried again about every 10 minutes.
 			</Note>
 		{/if}
 
-		<TabBar items={tabs} {active} label="Company sections" on:select={(e) => selectTab(e.detail)} />
+		<TabBar items={tabs} {active} label="Company sections" onselect={(id) => selectTab(id)} />
 
 		<!-- a company being deleted can not be changed, every control is off -->
 		<fieldset class="pb-8 min-w-0" disabled={!!company?.deletingAt}>
 			{#if active === 'general'}
 				<div class="flex flex-wrap items-start gap-6">
 					<SettingsCard title="Company Details" widthClass="w-full lg:w-[34rem]">
-						<form on:submit|preventDefault={onSaveGeneral} class="flex flex-col flex-1">
+						<form
+							onsubmit={(e) => {
+								e.preventDefault();
+								onSaveGeneral();
+							}}
+							class="flex flex-col flex-1"
+						>
 							<TextField
 								id="company-name"
 								required
@@ -454,7 +487,7 @@
 										type="color"
 										aria-label="Pick banner color"
 										value={formValues.color || DEFAULT_COMPANY_COLOR}
-										on:input={(e) => (formValues.color = e.currentTarget.value)}
+										oninput={(e) => (formValues.color = e.currentTarget.value)}
 										class="pc-focus h-9 w-12 rounded-md border border-gray-300 dark:border-gray-700 bg-transparent cursor-pointer"
 									/>
 									<input
@@ -469,13 +502,15 @@
 									{#if formValues.color}
 										<button
 											type="button"
-											on:click={() => (formValues.color = '')}
+											onclick={() => (formValues.color = '')}
 											class="pc-focus rounded text-sm text-gray-500 dark:text-gray-400 hover:text-cta-blue dark:hover:text-highlight-blue transition-colors"
 										>
 											Reset to default
 										</button>
 									{:else}
-										<span id="company-color-state" class="text-sm text-gray-500 dark:text-gray-400">Default color</span>
+										<span id="company-color-state" class="text-sm text-gray-500 dark:text-gray-400"
+											>Default color</span
+										>
 									{/if}
 								</div>
 							</div>
@@ -498,13 +533,13 @@
 									checked={autoPruneEnabled}
 									label="Enabled"
 									description="Orphaned recipients are deleted automatically each hour"
-									on:change={() => setAutoPrune(true)}
+									onchange={() => setAutoPrune(true)}
 								/>
 								<RadioOption
 									checked={!autoPruneEnabled}
 									label="Disabled"
 									description="Orphaned recipients are kept until manually deleted"
-									on:change={() => setAutoPrune(false)}
+									onchange={() => setAutoPrune(false)}
 								/>
 							</div>
 						</SettingsCard>
@@ -517,11 +552,11 @@
 							<div class="mt-2">
 								<CampaignDefaultsStatus {companyId} modalVisible={isCampaignDefaultsModalVisible} />
 							</div>
-							<svelte:fragment slot="footer">
-								<FormButton size="medium" on:click={() => (isCampaignDefaultsModalVisible = true)}
+							{#snippet footer()}
+								<FormButton size="medium" onclick={() => (isCampaignDefaultsModalVisible = true)}
 									>Configure</FormButton
 								>
-							</svelte:fragment>
+							{/snippet}
 						</SettingsCard>
 					</div>
 				</div>
@@ -535,9 +570,7 @@
 					>
 						<div class="text-sm flex items-center gap-2 mt-2">
 							<span class="text-gray-500 dark:text-gray-400">Status</span>
-							<StatusBadge
-								tone={scimStatus === 'enabled' ? 'success' : 'neutral'}
-							>
+							<StatusBadge tone={scimStatus === 'enabled' ? 'success' : 'neutral'}>
 								{scimStatus === 'enabled'
 									? 'Enabled'
 									: scimStatus === 'disabled'
@@ -545,11 +578,11 @@
 										: 'Not configured'}
 							</StatusBadge>
 						</div>
-						<svelte:fragment slot="footer">
-							<FormButton size="medium" on:click={() => (isScimModalVisible = true)}
+						{#snippet footer()}
+							<FormButton size="medium" onclick={() => (isScimModalVisible = true)}
 								>Configure SCIM</FormButton
 							>
-						</svelte:fragment>
+						{/snippet}
 					</SettingsCard>
 				</div>
 			{:else if active === 'reporting'}
@@ -561,11 +594,11 @@
 						<div class="mt-2">
 							<ReportInboxStatus inbox={reportInbox} />
 						</div>
-						<svelte:fragment slot="footer">
-							<FormButton size="medium" on:click={() => (isReportInboxModalVisible = true)}
+						{#snippet footer()}
+							<FormButton size="medium" onclick={() => (isReportInboxModalVisible = true)}
 								>{reportInbox ? 'Manage' : 'Configure'}</FormButton
 							>
-						</svelte:fragment>
+						{/snippet}
 					</SettingsCard>
 				</div>
 			{:else if active === 'reports'}
@@ -580,16 +613,18 @@
 							title="Report Template"
 							description="Override the global report template for this company."
 						>
-							<svelte:fragment slot="footer">
-								<FormButton size="medium" on:click={() => (isReportTemplateModalVisible = true)}
+							{#snippet footer()}
+								<FormButton size="medium" onclick={() => (isReportTemplateModalVisible = true)}
 									>Edit template</FormButton
 								>
-							</svelte:fragment>
+							{/snippet}
 						</SettingsCard>
 
 						<SettingsCard
 							title="Report Delivery"
-							description="Email the campaign report PDF to a recipient group, on demand or when a campaign is closed.{showPrograms ? ' Programs with an automated report use it too.' : ''}"
+							description="Email the campaign report PDF to a recipient group, on demand or when a campaign is closed.{showPrograms
+								? ' Programs with an automated report use it too.'
+								: ''}"
 						>
 							{#if reportDelivery}
 								<div class="text-sm mt-2 space-y-1">
@@ -613,11 +648,11 @@
 									{/if}
 								</div>
 							{/if}
-							<svelte:fragment slot="footer">
-								<FormButton size="medium" on:click={() => (isReportDeliveryModalVisible = true)}
+							{#snippet footer()}
+								<FormButton size="medium" onclick={() => (isReportDeliveryModalVisible = true)}
 									>Configure</FormButton
 								>
-							</svelte:fragment>
+							{/snippet}
 						</SettingsCard>
 					</div>
 
@@ -643,11 +678,11 @@
 						title="Export"
 						description="Download a ZIP with all company data, recipients, and campaign events."
 					>
-						<svelte:fragment slot="footer">
-							<FormButton size="medium" on:click={() => (isExportAlertVisible = true)}
+						{#snippet footer()}
+							<FormButton size="medium" onclick={() => (isExportAlertVisible = true)}
 								>Export data</FormButton
 							>
-						</svelte:fragment>
+						{/snippet}
 					</SettingsCard>
 				</div>
 			{:else if active === 'danger'}
@@ -656,13 +691,13 @@
 						title="Delete Company"
 						description="Permanently removes this company and all of its domains, campaigns, and recipients. This cannot be undone."
 					>
-						<svelte:fragment slot="footer">
+						{#snippet footer()}
 							<Button
 								variant="danger-outline"
 								type="button"
-								on:click={() => (isDeleteAlertVisible = true)}>Delete</Button
+								onclick={() => (isDeleteAlertVisible = true)}>Delete</Button
 							>
-						</svelte:fragment>
+						{/snippet}
 					</SettingsCard>
 				</div>
 			{/if}
@@ -676,7 +711,7 @@
 	<CompanyReportInboxModal
 		bind:visible={isReportInboxModalVisible}
 		{company}
-		on:change={(e) => (reportInbox = e.detail)}
+		onchange={(config) => (reportInbox = config)}
 	/>
 
 	<Alert

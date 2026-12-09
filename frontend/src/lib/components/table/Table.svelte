@@ -4,7 +4,7 @@
 	import TableHeader from './TableHeader.svelte';
 	import Search from '$lib/components/Search.svelte';
 	import Select from '$lib/components/Select.svelte';
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount, onDestroy, untrack } from 'svelte';
 	import TableCell from './TableCell.svelte';
 	import TableRow from './TableRow.svelte';
 	import TableCellEmpty from './TableCellEmpty.svelte';
@@ -12,28 +12,34 @@
 	import GhostText from '../GhostText.svelte';
 	import { scrollBarClassesHorizontal } from '$lib/utils/scrollbar';
 
-	/** @type {Array<string>|*} */
-	export let columns = [];
-	/** @type {boolean} */
-	export let hasData;
-	/** @type {string} */
-	export let plural;
-	/** @type {*} */
-	export let pagination = null;
-	export let sortable = [];
-	// key value map that should be switched on when selecting a sort by
-	export let hasActions = true;
-	export let isGhost = false;
-	// if there is more data to paginate
-	export let hasNextPage = true;
-	export let noSearch = false;
-	// adds a leading checkbox column for multi select
-	export let selectable = false;
-	/** @type {'none'|'some'|'all'} */
-	export let headerState = 'none';
-	// indents the first column by the checkbox width on tables without
-	// selection, so Name lines up with selectable tables
-	export let reserveSelect = false;
+	/**
+	 * columns: Array<string>|*
+	 * hasData: boolean
+	 * plural: string
+	 * pagination: *
+	 * hasNextPage: if there is more data to paginate
+	 * selectable: adds a leading checkbox column for multi select
+	 * headerState: 'none'|'some'|'all'
+	 * reserveSelect: indents the first column by the checkbox width on tables without
+	 * selection, so Name lines up with selectable tables
+	 */
+	let {
+		columns = [],
+		hasData,
+		plural,
+		pagination = null,
+		sortable = [],
+		hasActions = true,
+		isGhost = false,
+		hasNextPage = true,
+		noSearch = false,
+		selectable = false,
+		headerState = 'none',
+		reserveSelect = false,
+		ontoggleAll = undefined,
+		toolbar = undefined,
+		children = undefined
+	} = $props();
 
 	// wait this long before revealing any loading state, so quick loads never
 	// flash an indicator; the moment the load finishes we drop it again, so an
@@ -41,10 +47,10 @@
 	const LOADING_DELAY_MS = 150;
 
 	// busy is the delayed view of isGhost: only true for loads slower than the delay
-	let busy = false;
+	let busy = $state(false);
 	// stays true once real rows have been on screen, so later loads dim the
 	// existing rows in place instead of tearing them down for a skeleton
-	let hasRenderedData = false;
+	let hasRenderedData = $state(false);
 	let showTimer = null;
 
 	const startBusy = () => {
@@ -65,18 +71,26 @@
 		busy = false;
 	};
 
-	$: isGhost ? startBusy() : stopBusy();
-	$: if (hasData) {
-		hasRenderedData = true;
-	}
+	$effect.pre(() => {
+		if (isGhost) {
+			untrack(startBusy);
+		} else {
+			untrack(stopBusy);
+		}
+	});
+	$effect.pre(() => {
+		if (hasData) {
+			hasRenderedData = true;
+		}
+	});
 
 	// first load with nothing on screen yet shows the skeleton; any later load
 	// keeps the current rows visible and just dims them
-	$: showSkeleton = busy && !hasRenderedData;
-	$: dimRows = busy && hasRenderedData;
+	let showSkeleton = $derived(busy && !hasRenderedData);
+	let dimRows = $derived(busy && hasRenderedData);
 
-	$: columnsLength = shownColumns.length + (hasActions ? 2 : 0) + (selectColumn ? 1 : 0);
-	$: skeletonRows = pagination?.perPage || 10;
+	let columnsLength = $derived(shownColumns.length + (hasActions ? 2 : 0) + (selectColumn ? 1 : 0));
+	let skeletonRows = $derived(pagination?.perPage || 10);
 
 	// table-fixed ignores min-width on cells, so the table gets a min width from
 	// the column sizes and scrolls instead of squashing columns to nothing
@@ -91,18 +105,18 @@
 	// compact column has no fixed width, so neither counts its full size toward
 	// the table min width
 	const COMPACT_WIDTH = 96;
-	let isBelowMd = false;
-	let isBelowLg = false;
-	let isBelowXl = false;
-	let isBelow2xl = false;
-	$: isHidden = (column) =>
+	let isBelowMd = $state(false);
+	let isBelowLg = $state(false);
+	let isBelowXl = $state(false);
+	let isBelow2xl = $state(false);
+	const isHidden = (column) =>
 		typeof column === 'object' &&
 		((column.hideBelow === 'sm' && isPhone) ||
 			(column.hideBelow === 'md' && isBelowMd) ||
 			(column.hideBelow === 'lg' && isBelowLg) ||
 			(column.hideBelow === 'xl' && isBelowXl) ||
 			(column.hideBelow === '2xl' && isBelow2xl));
-	$: effectiveWidthOf = (column) => {
+	const effectiveWidthOf = (column) => {
 		if (isHidden(column)) {
 			return 0;
 		}
@@ -113,17 +127,18 @@
 	};
 
 	// below sm the empty checkbox gutter only costs space, so it is not reserved
-	let isPhone = false;
+	let isPhone = $state(false);
 	// visible width of the scroll box
-	let boxWidth = 0;
+	let boxWidth = $state(0);
 	// an empty selectable table on a phone drops the checkbox gutter, it has nothing to select
-	$: selectColumn = selectable && (hasData || isGhost || !isPhone);
-	$: selectWidth = selectColumn ? SELECT_WIDTH : 0;
-	$: actionsWidth = hasActions ? ACTIONS_WIDTH : 0;
-	$: columnsMinWidth =
-		columns.reduce((sum, column) => sum + effectiveWidthOf(column), 0) + selectWidth + actionsWidth;
+	let selectColumn = $derived(selectable && (hasData || isGhost || !isPhone));
+	let selectWidth = $derived(selectColumn ? SELECT_WIDTH : 0);
+	let actionsWidth = $derived(hasActions ? ACTIONS_WIDTH : 0);
+	let columnsMinWidth = $derived(
+		columns.reduce((sum, column) => sum + effectiveWidthOf(column), 0) + selectWidth + actionsWidth
+	);
 	// the reserved gutter of a table without checkboxes is first column padding
-	$: reserveGutter = reserveSelect && !selectable && !isPhone;
+	let reserveGutter = $derived(reserveSelect && !selectable && !isPhone);
 	// same rule as TableHeader: long columns share the free space, else the
 	// columns of the widest size do; any other column has a fixed width
 	const SIZE_RANK = { small: 1, medium: 2, large: 3, xlarge: 4 };
@@ -131,45 +146,51 @@
 		typeof column === 'object' && columns.length > 1 ? column.size || '' : '';
 	const isLong = (column) => ['', 'large', 'xlarge'].includes(sizeOf(column));
 	const rankOf = (column) => SIZE_RANK[sizeOf(column)] ?? 0;
-	$: firstIsFixed =
+	let firstIsFixed = $derived(
 		columns.length > 1 &&
-		(columns.some(isLong)
-			? !isLong(columns[0])
-			: rankOf(columns[0]) < Math.max(...columns.map(rankOf)));
+			(columns.some(isLong)
+				? !isLong(columns[0])
+				: rankOf(columns[0]) < Math.max(...columns.map(rankOf)))
+	);
 	// a fixed first column is widened by the gutter, so its text keeps its room
-	$: gutterColumnWidth =
-		reserveGutter && firstIsFixed ? effectiveWidthOf(columns[0]) + SELECT_WIDTH : null;
+	let gutterColumnWidth = $derived(
+		reserveGutter && firstIsFixed ? effectiveWidthOf(columns[0]) + SELECT_WIDTH : null
+	);
 	// for a fluid first column the gutter is not counted while the columns fit,
 	// so a fitting table keeps fitting; it is counted once the table scrolls
 	// anyway, so the first column keeps its width
-	$: reserveWidth =
-		reserveGutter && !firstIsFixed && boxWidth > 0 && columnsMinWidth > boxWidth ? SELECT_WIDTH : 0;
-	$: baseMinWidth = columnsMinWidth + reserveWidth;
+	let reserveWidth = $derived(
+		reserveGutter && !firstIsFixed && boxWidth > 0 && columnsMinWidth > boxWidth ? SELECT_WIDTH : 0
+	);
+	let baseMinWidth = $derived(columnsMinWidth + reserveWidth);
 	// on phones a scrolling table with an actions column gives the first column
 	// the rest of the visible width, so the second column starts behind the
 	// actions column instead of a clipped sliver; without actions the columns
 	// keep their sizes so the next one peeks in as a scroll cue
-	$: firstColumnWidth =
+	let firstColumnWidth = $derived(
 		isPhone && hasActions && columns.length > 1 && boxWidth > 0 && baseMinWidth > boxWidth
 			? Math.max(120, boxWidth - selectWidth - actionsWidth)
-			: gutterColumnWidth;
-	$: minTableWidth =
-		baseMinWidth + (firstColumnWidth ? firstColumnWidth - effectiveWidthOf(columns[0]) : 0);
+			: gutterColumnWidth
+	);
+	let minTableWidth = $derived(
+		baseMinWidth + (firstColumnWidth ? firstColumnWidth - effectiveWidthOf(columns[0]) : 0)
+	);
 	// on desktop an empty table fits the box, so no header label is cut or hides
 	// behind the pinned actions column and no edge fade shows; on phones it keeps
 	// its width like a table with rows, or fixed columns squeeze the others to nothing
-	$: isEmptyView = !hasData && !showSkeleton;
+	let isEmptyView = $derived(!hasData && !showSkeleton);
 	// an empty phone table without an actions column has nothing pinned to
 	// cover the extra columns, so it shows only the leading columns that fit
 	// (at least two) and fits the box with a round right end
-	$: phoneEmptyFit =
+	let phoneEmptyFit = $derived(
 		isPhone &&
-		isEmptyView &&
-		!hasActions &&
-		columns.length > 1 &&
-		boxWidth > 0 &&
-		baseMinWidth > boxWidth;
-	$: fitCount = (available) => {
+			isEmptyView &&
+			!hasActions &&
+			columns.length > 1 &&
+			boxWidth > 0 &&
+			baseMinWidth > boxWidth
+	);
+	const fitCount = (available) => {
 		let used = 0;
 		let count = 0;
 		for (const column of columns) {
@@ -181,8 +202,10 @@
 		}
 		return Math.max(2, count);
 	};
-	$: shownColumns = phoneEmptyFit ? columns.slice(0, fitCount(boxWidth - selectWidth)) : columns;
-	$: tableMinWidth = isEmptyView && (!isPhone || phoneEmptyFit) ? 0 : minTableWidth;
+	let shownColumns = $derived(
+		phoneEmptyFit ? columns.slice(0, fitCount(boxWidth - selectWidth)) : columns
+	);
+	let tableMinWidth = $derived(isEmptyView && (!isPhone || phoneEmptyFit) ? 0 : minTableWidth);
 
 	onMount(() => {
 		if (!pagination && sortable?.length) {
@@ -194,25 +217,26 @@
 		clearTimeout(showTimer);
 	});
 
-	let currentPage = pagination && pagination.currentPage;
+	let currentPage = $state(untrack(() => pagination && pagination.currentPage));
 
 	// a page with fewer rows than the page size is the last page
 	let tbodyRef = null;
-	let rowCount = null;
+	let rowCount = $state(null);
 	const countRows = () => {
 		if (!tbodyRef) {
 			return;
 		}
 		rowCount = tbodyRef.querySelectorAll(':scope > tr:not([data-empty-result])').length;
 	};
-	let perPage = Number(pagination?.perPage) || 0;
-	$: nextPageAvailable =
-		hasNextPage && !(rowCount !== null && perPage > 0 && !showSkeleton && rowCount < perPage);
+	let perPage = $state(untrack(() => Number(pagination?.perPage) || 0));
+	let nextPageAvailable = $derived(
+		hasNextPage && !(rowCount !== null && perPage > 0 && !showSkeleton && rowCount < perPage)
+	);
 
 	// shows an edge shadow on the pinned actions column while columns are hidden to its left
 	let scrollRef = null;
 	let tableRef = null;
-	let canScrollRight = false;
+	let canScrollRight = $state(false);
 	const updateScrollCue = () => {
 		if (!scrollRef) {
 			return;
@@ -295,9 +319,9 @@
 		{#if pagination}
 			<Select {pagination}></Select>
 		{/if}
-		{#if $$slots.toolbar || (pagination && !noSearch)}
+		{#if toolbar || (pagination && !noSearch)}
 			<div class="flex flex-wrap items-center gap-3">
-				<slot name="toolbar" />
+				{@render toolbar?.()}
 				{#if pagination && !noSearch}
 					<Search {pagination} {plural}></Search>
 				{/if}
@@ -311,7 +335,7 @@
 		<div class="relative">
 			<div
 				bind:this={scrollRef}
-				on:scroll={updateScrollCue}
+				onscroll={updateScrollCue}
 				data-scroll-more={canScrollRight && !isEmptyView ? '' : undefined}
 				data-scroll-rows={canScrollRight && hasData ? '' : undefined}
 				class="pc-table-scroll overflow-x-auto {scrollBarClassesHorizontal}"
@@ -333,7 +357,7 @@
 						{headerState}
 						{firstColumnWidth}
 						showSelect={hasData}
-						on:toggleAll
+						{ontoggleAll}
 					/>
 					<tbody
 						bind:this={tbodyRef}
@@ -364,7 +388,7 @@
 							{#if !hasData}
 								<EmptyTableResult page={currentPage} {plural} colspan={columnsLength} />
 							{/if}
-							<slot />
+							{@render children?.()}
 						{/if}
 					</tbody>
 				</table>
@@ -381,7 +405,7 @@
 	{#if pagination}
 		<Pagination paginator={pagination} hasNextPage={nextPageAvailable} />
 	{:else}
-		<div class="flex items-center mb-8 mt-4" />
+		<div class="flex items-center mb-8 mt-4"></div>
 	{/if}
 </div>
 

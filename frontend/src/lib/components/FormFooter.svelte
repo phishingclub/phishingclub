@@ -2,11 +2,14 @@
 	import { onMount } from 'svelte';
 	import FormButton from './FormButton.svelte';
 
-	export let isSubmitting = false;
-	export let closeModal = () => {};
-	export let okText = 'Save';
-	export let closeText = 'Cancel';
-	export let disabled = false;
+	let {
+		isSubmitting = false,
+		closeModal = () => {},
+		okText = 'Save',
+		closeText = 'Cancel',
+		disabled = false,
+		children
+	} = $props();
 
 	export const onCloseModal = () => {
 		closeModal();
@@ -23,10 +26,13 @@
 	class="form-footer py-4 col-start-1 col-span-3 border-t-2 border-gray-200 dark:border-gray-700 w-full flex flex-row flex-wrap justify-end items-center gap-2 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 transition-colors duration-200"
 >
 	<!-- more actions of the form, such as Delete, at the left -->
-	<slot />
+	{@render children?.()}
 	<button
 		type="reset"
-		on:click|preventDefault={onCloseModal}
+		onclick={(e) => {
+			e.preventDefault();
+			onCloseModal();
+		}}
 		class="pc-focus min-w-[6rem] bg-transparent hover:bg-gray-100 border border-gray-300 text-slate-700 dark:bg-gray-700 dark:hover:bg-gray-600 dark:border-gray-500 dark:text-gray-100 text-sm uppercase font-bold px-4 py-2 rounded-md transition-colors duration-200"
 		>{closeText}</button
 	>

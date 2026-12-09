@@ -55,8 +55,8 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let form = null;
-	let formValues = {
+	let form = $state.raw(null);
+	let formValues = $state({
 		id: null,
 		name: null,
 		cidrs: null,
@@ -65,44 +65,42 @@
 		asns: [],
 		headers: [],
 		allowed: null
-	};
-	let allowDenyList = [];
-	let allowDenyListHasNextPage = true;
+	});
+	let allowDenyList = $state.raw([]);
+	let allowDenyListHasNextPage = $state(true);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (entry) => globalButtonDisabledAttributes(entry, contextCompanyID).disabled;
-	$: selectablePageIds = allowDenyList
-		.filter((entry) => !globalButtonDisabledAttributes(entry, contextCompanyID).disabled)
-		.map((entry) => entry.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = allowDenyList.length > 0;
+	let selectablePageIds = $derived(
+		allowDenyList
+			.filter((entry) => !globalButtonDisabledAttributes(entry, contextCompanyID).disabled)
+			.map((entry) => entry.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(allowDenyList.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({ ids: [...$selection], deleteFn: api.allowDeny.delete, noun: 'filter' });
 		await refreshAllowDenies();
 		return { success: true };
 	};
-	let formError = '';
-	let contextCompanyID = null;
+	let formError = $state('');
+	let contextCompanyID = $state(null);
 	const tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isSubmitting = false;
-	let isTableLoading = false;
-	let modalMode = null;
-	let modalText = '';
-	let availableCountryCodes = [];
-	let asnAvailable = false;
+	let isModalVisible = $state(false);
+	let isSubmitting = $state(false);
+	let isTableLoading = $state(false);
+	let modalMode = $state(null);
+	let modalText = $derived(getModalText('Filter', modalMode));
+	let availableCountryCodes = $state.raw([]);
+	let asnAvailable = $state(false);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
-
-	$: {
-		modalText = getModalText('Filter', modalMode);
-	}
+	});
 
 	// a visitor matches a filter when it matches any of its rules. While no ASN
 	// data is downloaded no visitor IP resolves to an ASN, so an ASN rule never
@@ -119,9 +117,9 @@
 			: !!(f.headers && f.headers.trim() && f.headers.trim() !== '[]'));
 	const asnOnlyAllow = (f) => f.allowed === true && !hasNonASNRules(f);
 
-	$: formListsASNs = !!(formValues.asns && formValues.asns.length > 0) && !asnAvailable;
-	$: asnAllowBlocksAll = formListsASNs && asnOnlyAllow(formValues);
-	$: asnRuleNoEffect = formListsASNs && !asnAllowBlocksAll;
+	let formListsASNs = $derived(!!(formValues.asns && formValues.asns.length > 0) && !asnAvailable);
+	let asnAllowBlocksAll = $derived(formListsASNs && asnOnlyAllow(formValues));
+	let asnRuleNoEffect = $derived(formListsASNs && !asnAllowBlocksAll);
 
 	// hooks
 	onMount(() => {
@@ -472,23 +470,23 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="Filter" />
 <main>
 	<Headline docSlug="filtering">Filters</Headline>
-	<BigButton on:click={openCreateModal}>New filter</BigButton>
+	<BigButton onclick={openCreateModal}>New filter</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="filter"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(detail) => selection.setPageSelection(selectablePageIds, detail)}
 		columns={[
 			{ column: 'Name', size: 'large' },
 			{ column: 'Allowed', title: 'Type', size: 'small', alignText: 'center' },
@@ -507,14 +505,14 @@
 					<TableCellCheckbox
 						checked={$selection.has(entry.id)}
 						disabled={isRowDisabled(entry)}
-						on:change={() => selection.toggle(entry.id)}
+						onchange={() => selection.toggle(entry.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<!-- the name truncates so the warning stays on the same line -->
 					<span class="flex min-w-0 items-center gap-2">
 						<button
-							on:click={() => {
+							onclick={() => {
 								openUpdateModal(entry.id);
 							}}
 							{...globalButtonDisabledAttributes(entry, contextCompanyID)}
@@ -549,17 +547,17 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openUpdateModal(entry.id)}
+							onclick={() => openUpdateModal(entry.id)}
 							{...globalButtonDisabledAttributes(entry, contextCompanyID)}
 						/>
 						<TableCopyButton
 							title={'Copy'}
-							on:click={() => openCopyModal(entry.id)}
+							onclick={() => openCopyModal(entry.id)}
 							{...globalButtonDisabledAttributes(entry, contextCompanyID)}
 						/>
 
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(entry)}
+							onclick={() => openDeleteAlert(entry)}
 							{...globalButtonDisabledAttributes(entry, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -576,7 +574,7 @@
 		width="lg"
 	>
 		<div class="w-full">
-			<FormGrid on:submit={onClickSubmit} bind:bindTo={form} {isSubmitting}>
+			<FormGrid onsubmit={onClickSubmit} bind:bindTo={form} {isSubmitting}>
 				<FormColumns>
 					<FormColumn stretch>
 						{#if modalMode === 'update'}
@@ -678,7 +676,7 @@
 												<button
 													type="button"
 													class="pc-focus inline-flex items-center gap-2 h-9 px-2 text-sm text-slate-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700/80 rounded-md transition-colors duration-200"
-													on:click={() => removeHeaderRule(index)}
+													onclick={() => removeHeaderRule(index)}
 													title="Remove this header rule"
 													aria-label="Remove header rule"
 												>
@@ -693,7 +691,7 @@
 										variant="secondary"
 										css="w-auto"
 										size=""
-										on:click={addHeaderRule}
+										onclick={addHeaderRule}
 									>
 										+ Add Header Rule
 									</Button>

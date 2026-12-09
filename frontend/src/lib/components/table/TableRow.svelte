@@ -1,8 +1,7 @@
 <script>
 	// dimmed visually mutes the row (e.g. for SCIM-disabled recipients)
-	export let dimmed = false;
+	let { dimmed = false, title = '', children } = $props();
 	// title is shown as a native hover tooltip on the row
-	export let title = '';
 </script>
 
 <tr
@@ -11,5 +10,5 @@
 		? 'opacity-50'
 		: ''}"
 >
-	<slot />
+	{@render children?.()}
 </tr>

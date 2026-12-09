@@ -1,31 +1,33 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import GhostText from '../GhostText.svelte';
 
-	export let column;
-	/** @type {*|null} */
-	export let pagination = null;
-	export let alignText = 'left';
-	export let sortable = false;
-	export let size = '';
-	// last tells if it the last field column before the actions column
-	export let last = false;
-	export let isGhost = false;
-	export let title = '';
-	// fluid drops the width so the column takes the space left by the others
-	export let fluid = false;
-	// fixed pixel width, wins over size and fluid
-	/** @type {number|null} */
-	export let width = null;
-	// hideBelow 'sm', 'md', 'lg', 'xl' or '2xl' hides the column below that screen size
-	export let hideBelow = '';
+	let {
+		column,
+		/** @type {*|null} */
+		pagination = null,
+		alignText = 'left',
+		sortable = false,
+		size = '',
+		// last tells if it the last field column before the actions column
+		last = false,
+		isGhost = false,
+		title = '',
+		// fluid drops the width so the column takes the space left by the others
+		fluid = false,
+		// fixed pixel width, wins over size and fluid
+		/** @type {number|null} */
+		width = null,
+		// hideBelow 'sm', 'md', 'lg', 'xl' or '2xl' hides the column below that screen size
+		hideBelow = '',
+		// compact drops the fixed widths below md so columns share small screens
+		compact = false
+	} = $props();
 	// a column for wide screens only shows from 2xl
-	$: wideOnly = hideBelow === '2xl' ? '2xl:table-cell' : '';
-	// compact drops the fixed widths below md so columns share small screens
-	export let compact = false;
+	const wideOnly = $derived(hideBelow === '2xl' ? '2xl:table-cell' : '');
 
-	let sortBy = pagination?.sortBy;
-	let sortOrder = pagination?.sortOrder;
+	let sortBy = $state(untrack(() => pagination?.sortBy));
+	let sortOrder = $state(untrack(() => pagination?.sortOrder));
 	const setSortAndSortBy = () => {
 		if (!sortable || !pagination) {
 			return;
@@ -86,7 +88,10 @@
 			class:justify-center={alignText === 'center'}
 			class:justify-end={alignText === 'right'}
 			title={column}
-			on:click|preventDefault={setSortAndSortBy}
+			onclick={(e) => {
+				e.preventDefault();
+				setSortAndSortBy();
+			}}
 		>
 			<span
 				class="font-bold text-slate-600 dark:text-gray-200 leading-snug break-normal min-w-0 max-sm:truncate transition-colors duration-200 text-{alignText}"

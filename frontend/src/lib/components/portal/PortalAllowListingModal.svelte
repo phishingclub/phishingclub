@@ -12,15 +12,15 @@
 	import { allowListingSections, allowListingCopyText } from '$lib/utils/allowListing.js';
 	import { addToast } from '$lib/store/toast';
 
-	/** @type {'campaign'|'program'} */
-	export let kind = 'campaign';
+	/** @type {{ kind?: 'campaign'|'program' }} */
+	let { kind = 'campaign' } = $props();
 
-	let visible = false;
-	let isLoading = false;
-	let note = '';
-	let name = '';
-	let data = null;
-	let showExact = false;
+	let visible = $state(false);
+	let isLoading = $state(false);
+	let note = $state('');
+	let name = $state('');
+	let data = $state.raw(null);
+	let showExact = $state(false);
 	// ignores a slow answer for an earlier open
 	let seq = 0;
 
@@ -55,7 +55,7 @@
 		data = null;
 	};
 
-	$: sections = allowListingSections(data, showExact);
+	const sections = $derived(allowListingSections(data, showExact));
 
 	const copyAll = async () => {
 		if (!data) return;
@@ -83,16 +83,18 @@
 				as a third party phishing simulation, so the emails are delivered.
 			</p>
 			<AllowListingSections {sections} bind:showExact>
-				<label slot="exact" class="mt-2 inline-flex items-center gap-2 text-sm cursor-pointer">
-					<input
-						type="checkbox"
-						class="h-4 w-4 rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--portal-accent)]"
-						style="accent-color: var(--portal-accent);"
-						bind:checked={showExact}
-						data-allow-listing-exact
-					/>
-					Show exact entries
-				</label>
+				{#snippet exact()}
+					<label class="mt-2 inline-flex items-center gap-2 text-sm cursor-pointer">
+						<input
+							type="checkbox"
+							class="h-4 w-4 rounded cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--portal-accent)]"
+							style="accent-color: var(--portal-accent);"
+							bind:checked={showExact}
+							data-allow-listing-exact
+						/>
+						Show exact entries
+					</label>
+				{/snippet}
 			</AllowListingSections>
 			<AllowListingSteps linkClass="pc-focus portal-link rounded-sm font-medium hover:underline" />
 		{/if}
@@ -100,7 +102,7 @@
 	<div
 		class="sticky bottom-0 -mx-4 sm:-mx-8 px-4 sm:px-8 py-4 border-t-2 border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex flex-wrap justify-end gap-2 transition-colors duration-200"
 	>
-		<Button variant="secondary" size="small" on:click={close}>Close</Button>
-		<Button backgroundColor={ACCENT_BUTTON} size="medium" disabled={!data} on:click={copyAll}>Copy All</Button>
+		<Button variant="secondary" size="small" onclick={close}>Close</Button>
+		<Button backgroundColor={ACCENT_BUTTON} size="medium" disabled={!data} onclick={copyAll}>Copy All</Button>
 	</div>
 </Modal>

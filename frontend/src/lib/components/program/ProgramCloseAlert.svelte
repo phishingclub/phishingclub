@@ -2,10 +2,9 @@
 	// asks before a program is closed for good
 	import Alert from '$lib/components/Alert.svelte';
 
-	export let visible = false;
-	export let name = '';
-	/** @type {() => Promise<any>} */
-	export let onConfirm;
+	/** @type {{ visible?: boolean, name?: string, onConfirm: () => Promise<any> }} */
+	let { visible = $bindable(), name = '', onConfirm } = $props();
+	if (visible === undefined) visible = false;
 </script>
 
 <Alert headline="close program" ok="Close program" bind:visible {onConfirm}>

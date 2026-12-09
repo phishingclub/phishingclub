@@ -9,8 +9,8 @@
 	import { fullName, pageQuery } from '$lib/portal/format.js';
 	import { addToast } from '$lib/store/toast';
 
-	/** @type {(query: any) => Promise<any>} */
-	export let load;
+	/** @type {{ load: (query: any) => Promise<any> }} */
+	let { load } = $props();
 
 	const sortColumns = {
 		'first name': 'first_name',
@@ -22,9 +22,9 @@
 		country: 'country'
 	};
 	const params = newTableURLParams({ sortBy: 'email', sortOrder: 'asc' });
-	let rows = [];
-	let hasNextPage = false;
-	let isLoading = false;
+	let rows = $state([]);
+	let hasNextPage = $state(false);
+	let isLoading = $state(false);
 	let seq = 0;
 
 	const refresh = async () => {

@@ -1,4 +1,4 @@
-<script context="module">
+<script module>
 	// the dot color of each tone, in the app's own state colors: the calendar
 	// legend, the chart legends and the stat tiles use the same ones.
 	// draft is a gray dot for a thing not started yet; neutral is a hollow dot
@@ -21,23 +21,28 @@
 	// the calendar and chart legends. The label carries the meaning, the dot
 	// only supports it.
 	/** @type {'active'|'managed'|'scheduled'|'success'|'info'|'warning'|'danger'|'draft'|'neutral'} */
-	export let tone = 'neutral';
-	export let title = '';
-	// a state that links to where it is handled
-	export let href = '';
-	let cssClass = '';
-	export { cssClass as class };
+	let {
+		tone = 'neutral',
+		title = '',
+		// a state that links to where it is handled
+		href = '',
+		class: cssClass = '',
+		children
+	} = $props();
 
-	$: dot = STATUS_DOTS[tone] ?? STATUS_DOTS.neutral;
+	let dot = $derived(STATUS_DOTS[tone] ?? STATUS_DOTS.neutral);
 	// an off state recedes, a state that needs a look stands out
-	$: text =
+	let text = $derived(
 		tone === 'neutral'
 			? 'text-slate-500 dark:text-gray-400'
 			: tone === 'danger' || tone === 'warning'
 				? 'font-semibold text-slate-800 dark:text-gray-100'
-				: 'text-slate-700 dark:text-gray-200';
+				: 'text-slate-700 dark:text-gray-200'
+	);
 	// no font size of its own: the state reads at the size of the text around it
-	$: classes = `inline-flex items-baseline gap-1.5 whitespace-nowrap align-baseline ${text} ${cssClass}`;
+	let classes = $derived(
+		`inline-flex items-baseline gap-1.5 whitespace-nowrap align-baseline ${text} ${cssClass}`
+	);
 </script>
 
 {#if href}
@@ -47,11 +52,11 @@
 		title={title || undefined}
 	>
 		<span class="h-2 w-2 shrink-0 self-center rounded-full {dot}" aria-hidden="true"></span>
-		<slot />
+		{@render children?.()}
 	</a>
 {:else}
 	<span class={classes} title={title || undefined}>
 		<span class="h-2 w-2 shrink-0 self-center rounded-full {dot}" aria-hidden="true"></span>
-		<slot />
+		{@render children?.()}
 	</span>
 {/if}

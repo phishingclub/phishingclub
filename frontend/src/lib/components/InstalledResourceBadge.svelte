@@ -13,12 +13,14 @@
 	// picks the layout: 'notice' is the quiet panel shown on edit forms, 'badge'
 	// is the compact marker for a list row, 'tags' is the row of tags under the
 	// name in a list row.
-	export let resourceType;
-	export let resourceId;
-	export let variant = 'notice';
-	// the tags an admin gave the resource, shown after the package tags in the
-	// 'tags' variant, also on a resource that is not installed from a package
-	export let ownTags = [];
+	let {
+		resourceType,
+		resourceId,
+		variant = 'notice',
+		// the tags an admin gave the resource, shown after the package tags in the
+		// 'tags' variant, also on a resource that is not installed from a package
+		ownTags = []
+	} = $props();
 
 	onMount(() => {
 		loadInstalledResources();
@@ -29,21 +31,23 @@
 
 	// info is the package entry for this resource, or null when it was not
 	// installed from a package. It recomputes when the store fills.
-	$: info = installedInfo($installedResources, resourceType, resourceId);
+	const info = $derived(installedInfo($installedResources, resourceType, resourceId));
 
 	// a list row shows the first tags on one line and counts the rest, until
 	// the count is clicked
 	const TAGS_SHOWN = 2;
-	let showAllTags = false;
+	let showAllTags = $state(false);
 	// a row that now shows another resource starts folded
-	const fold = (_id) => (showAllTags = false);
-	$: fold(resourceId);
-	$: packageTagNames = new Set((info?.tags || []).map((t) => t.name));
-	$: tags = [
+	$effect.pre(() => {
+		resourceId;
+		showAllTags = false;
+	});
+	const packageTagNames = $derived(new Set((info?.tags || []).map((t) => t.name)));
+	const tags = $derived([
 		...(info?.tags || []),
 		...(ownTags || []).filter((name) => !packageTagNames.has(name)).map((name) => ({ name }))
-	];
-	$: moreTags = tags.slice(TAGS_SHOWN);
+	]);
+	const moreTags = $derived(tags.slice(TAGS_SHOWN));
 </script>
 
 {#if variant === 'tags'}
@@ -66,7 +70,7 @@
 					aria-expanded={showAllTags}
 					aria-label={showAllTags ? 'Show fewer tags' : `Show ${moreTags.length} more tags`}
 					title={showAllTags ? 'Show fewer tags' : moreTags.map((t) => t.name).join(', ')}
-					on:click={() => (showAllTags = !showAllTags)}
+					onclick={() => (showAllTags = !showAllTags)}
 				>
 					{showAllTags ? 'Less' : `+${moreTags.length}`}
 				</button>

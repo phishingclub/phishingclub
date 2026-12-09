@@ -30,7 +30,7 @@
 	const initialHash = (get(page).url.hash || window.location.hash).slice(1);
 
 	// local state
-	let contextCompanyID = null;
+	let contextCompanyID = $state(null);
 	let contextCompanyName = '';
 	let activeTableURLParams = newTableURLParams({
 		prefix: 'active',
@@ -51,27 +51,27 @@
 		noScroll: true
 	});
 
-	let isActiveCampaignsLoading = false;
-	let isScheduledCampaignsLoading = false;
-	let isCompletedCampaignsLoading = false;
+	let isActiveCampaignsLoading = $state(false);
+	let isScheduledCampaignsLoading = $state(false);
+	let isCompletedCampaignsLoading = $state(false);
 
-	let activeCampaigns = [];
-	let activeCampaignsHasNextPage = true;
-	let scheduledCampaigns = [];
-	let scheduledCampaignsHasNextPage = true;
-	let completedCampaigns = [];
-	let completedCampaignsHasNextPage = true;
+	let activeCampaigns = $state.raw([]);
+	let activeCampaignsHasNextPage = $state(true);
+	let scheduledCampaigns = $state.raw([]);
+	let scheduledCampaignsHasNextPage = $state(true);
+	let completedCampaigns = $state.raw([]);
+	let completedCampaignsHasNextPage = $state(true);
 
-	$: includeTestCampaigns = $dashboardIncludeTest;
-	let isLoading = false;
+	let includeTestCampaigns = $derived($dashboardIncludeTest);
+	let isLoading = $state(false);
 
 	// campaign counts from the stats endpoint, null until loaded
-	let stats = null;
+	let stats = $state.raw(null);
 	// an open campaign is active with a delivery window, else self managed
 	const activeStatus = (c) =>
 		campaignStatus({ notableEventName: c.sendStartAt ? 'campaign_active' : 'campaign_self_managed' });
 
-	$: tiles = [
+	let tiles = $derived([
 		{
 			key: 'active',
 			title: 'Active',
@@ -106,10 +106,10 @@
 			icon: 'paused',
 			href: '#active'
 		}
-	];
+	]);
 
 	// phones drop the Company column; the company moves into the name subline
-	let isPhone = false;
+	let isPhone = $state(false);
 	onMount(() => {
 		const query = window.matchMedia('(max-width: 639px)');
 		const update = () => (isPhone = query.matches);
@@ -117,10 +117,10 @@
 		query.addEventListener('change', update);
 		return () => query.removeEventListener('change', update);
 	});
-	$: showCompanyColumn = !contextCompanyID && !isPhone;
+	let showCompanyColumn = $derived(!contextCompanyID && !isPhone);
 
 	// relative dates tick every minute, the full date is in the title
-	let relativeNow = Date.now();
+	let relativeNow = $state(Date.now());
 	onMount(() => {
 		const id = setInterval(() => (relativeNow = Date.now()), 60000);
 		return () => clearInterval(id);
@@ -274,7 +274,7 @@
 		allCompanies={!contextCompanyID}
 		pageId="dashboard-campaigns"
 		onRefresh={() => refresh(false)}
-		on:change={() => refresh(true)}
+		onchange={() => refresh(true)}
 	/>
 
 	<StatTiles {tiles} class="mt-4" />

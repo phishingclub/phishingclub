@@ -18,47 +18,37 @@
 	import DeleteAlert from '$lib/components/modal/DeleteAlert.svelte';
 	import Note from '$lib/components/Note.svelte';
 
-	let loaded = false;
+	let loaded = $state(false);
 
 	// auto-prune settings
 	let autoPruneOption = { enabled: false, companies: [] };
-	let autoPruneEnabled = false;
-	let autoPruneError = '';
-	let isSavingAutoPrune = false;
+	let autoPruneEnabled = $state(false);
+	let autoPruneError = $state('');
+	let isSavingAutoPrune = $state(false);
 
 	// backup
-	let isBackupModalVisible = false;
-	let isCreatingBackup = false;
-	let availableBackups = [];
-	let isLoadingBackups = false;
-	let isClearBackupsAlertVisible = false;
+	let isBackupModalVisible = $state(false);
+	let isCreatingBackup = $state(false);
+	let availableBackups = $state([]);
+	let isLoadingBackups = $state(false);
+	let isClearBackupsAlertVisible = $state(false);
 	// true on sqlite, false on postgres where a backup holds the files only,
 	// null when not known, then the sqlite text is shown as it is the default
-	let backupIncludesDatabase = null;
+	let backupIncludesDatabase = $state(null);
 
 	// import
-	let importError = '';
-	let isImportSubmitting = false;
-	let importFile = null;
-	let importResult = null;
-	let isImportResultModalVisible = false;
-	let importModalContent = null;
+	let importError = $state('');
+	let isImportSubmitting = $state(false);
+	let importFile = $state(null);
+	let importResult = $state(null);
+	let isImportResultModalVisible = $state(false);
+	let importModalContent = $state(null);
 
 	// company context for import
 	const appState = AppStateService.instance;
-	let isCompanyContext = false;
-	let importForCompany = false;
-	let contextCompanyID = null;
-
-	$: {
-		isCompanyContext = appState.isCompanyContext();
-		importForCompany = isCompanyContext;
-		if (appState.getContext()) {
-			contextCompanyID = appState.getContext().companyID;
-		} else {
-			contextCompanyID = null;
-		}
-	}
+	let isCompanyContext = appState.isCompanyContext();
+	let importForCompany = $state(isCompanyContext);
+	let contextCompanyID = appState.getContext() ? appState.getContext().companyID : null;
 
 	onMount(async () => {
 		showIsLoading();
@@ -249,7 +239,7 @@
 <div class="flex flex-wrap gap-6">
 	<SettingsCard title="Import" description="Import templates and assets from a Phishing Club ZIP export.">
 		<div class="space-y-4">
-			<FileField fullWidth name="importFile" accept=".zip" on:change={(e) => onSetImportFile(e)}>
+			<FileField fullWidth name="importFile" accept=".zip" onchange={(e) => onSetImportFile(e)}>
 				Select ZIP file to import
 			</FileField>
 			<div class="mt-2">
@@ -289,11 +279,11 @@
 			{/if}
 			<FormError message={importError} />
 		</div>
-		<svelte:fragment slot="footer">
+		{#snippet footer()}
 			<FormButton
 				size={'large'}
 				isSubmitting={isImportSubmitting}
-				on:click={importFile ? onSubmitImport : undefined}
+				onclick={importFile ? onSubmitImport : undefined}
 			>
 				{#if isImportSubmitting}
 					Importing...
@@ -301,7 +291,7 @@
 					Import File
 				{/if}
 			</FormButton>
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 
 	<SettingsCard
@@ -335,7 +325,7 @@
 								</div>
 								<button
 									class="px-3 py-1 bg-blue-600 hover:bg-blue-700 dark:bg-blue-700 dark:hover:bg-blue-800 text-white text-xs rounded transition-colors flex-shrink-0"
-									on:click={() => downloadBackup(backup.name)}
+									onclick={() => downloadBackup(backup.name)}
 								>
 									Download
 								</button>
@@ -351,26 +341,26 @@
 				</div>
 			{/if}
 		</div>
-		<svelte:fragment slot="footer">
+		{#snippet footer()}
 			<div class="flex gap-2">
 				{#if availableBackups.length > 0}
 					<Button
 						size={'large'}
 						variant="danger-outline"
 						disabled={isCreatingBackup}
-						on:click={() => (isClearBackupsAlertVisible = true)}>Clear Backups</Button
+						onclick={() => (isClearBackupsAlertVisible = true)}>Clear Backups</Button
 					>
 				{/if}
 				<FormButton
 					type="button"
 					size={'large'}
-					on:click={openBackupModal}
+					onclick={openBackupModal}
 					disabled={isCreatingBackup}
 				>
 					Create Backup
 				</FormButton>
 			</div>
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 
 	<SettingsCard title="Automatically Prune Recipients" description="Automatically delete orphaned recipients (not in any group) on an hourly schedule.">
@@ -384,22 +374,22 @@
 					checked={autoPruneEnabled}
 					label="Enabled"
 					description="Orphaned recipients are deleted automatically each hour"
-					on:change={() => (autoPruneEnabled = true)}
+					onchange={() => (autoPruneEnabled = true)}
 				/>
 				<RadioOption
 					checked={!autoPruneEnabled}
 					label="Disabled"
 					description="Orphaned recipients are kept until manually deleted"
-					on:change={() => (autoPruneEnabled = false)}
+					onchange={() => (autoPruneEnabled = false)}
 				/>
 			</div>
 			<FormError message={autoPruneError} />
 		</div>
-		<svelte:fragment slot="footer">
-			<FormButton size={'large'} isSubmitting={isSavingAutoPrune} on:click={saveAutoPrune}
+		{#snippet footer()}
+			<FormButton size={'large'} isSubmitting={isSavingAutoPrune} onclick={saveAutoPrune}
 				>Save Changes</FormButton
 			>
-		</svelte:fragment>
+		{/snippet}
 	</SettingsCard>
 </div>
 {/if}
@@ -601,7 +591,7 @@
 				</div>
 			{/if}
 			<div class="mt-4 flex justify-end">
-				<Button on:click={() => (isImportResultModalVisible = false)}>Close</Button>
+				<Button onclick={() => (isImportResultModalVisible = false)}>Close</Button>
 			</div>
 		</div>
 	</Modal>
@@ -614,7 +604,7 @@
 		onClose={closeBackupModal}
 		isSubmitting={isCreatingBackup}
 	>
-		<FormGrid on:submit={createBackup} isSubmitting={isCreatingBackup}>
+		<FormGrid onsubmit={createBackup} isSubmitting={isCreatingBackup}>
 			<FormColumns>
 				<FormColumn>
 					<div class="space-y-4">

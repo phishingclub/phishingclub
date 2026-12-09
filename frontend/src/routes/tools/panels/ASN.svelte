@@ -6,12 +6,12 @@
 	import Button from '$lib/components/Button.svelte';
 	import SettingsCard from '$lib/components/SettingsCard.svelte';
 
-	let query = '';
-	let isSubmitting = false;
-	let lookupError = '';
-	let results = null;
-	let mode = 'search'; // 'ip' when the query was an IP address
-	let asnAvailable = true;
+	let query = $state('');
+	let isSubmitting = $state(false);
+	let lookupError = $state('');
+	let results = $state(null);
+	let mode = $state('search'); // 'ip' when the query was an IP address
+	let asnAvailable = $state(true);
 	let searchTimer = null;
 
 	onMount(async () => {
@@ -97,7 +97,7 @@
 						width="full"
 						bind:value={query}
 						placeholder="IP, ASN or name"
-						on:keyup={handleKey}
+						onkeyup={handleKey}
 					>
 						Search
 					</TextField>
@@ -105,7 +105,7 @@
 				<Button
 					size={'large'}
 					css="!min-w-0 w-auto shrink-0 px-5 mb-2 py-2.5 border border-transparent"
-					on:click={handleLookup}
+					onclick={handleLookup}
 					disabled={isSubmitting}
 				>
 					{#if isSubmitting}Looking up...{:else}Lookup{/if}

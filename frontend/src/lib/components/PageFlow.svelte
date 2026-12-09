@@ -2,19 +2,21 @@
 	import ProxySvgIcon from '$lib/components/ProxySvgIcon.svelte';
 
 	// what the recipient goes through, in order
-	export let deliveryType = 'email'; // 'email' or 'api'
-	export let deliveryName = '';
-	export let beforeName = '';
-	export let beforeIsProxy = false;
-	export let landingName = '';
-	export let landingIsProxy = false;
-	export let afterName = '';
-	export let afterIsProxy = false;
-	export let redirectURL = '';
-	// 'auto' is vertical on phones and horizontal from md up
-	export let direction = 'auto';
+	let {
+		deliveryType = 'email', // 'email' or 'api'
+		deliveryName = '',
+		beforeName = '',
+		beforeIsProxy = false,
+		landingName = '',
+		landingIsProxy = false,
+		afterName = '',
+		afterIsProxy = false,
+		redirectURL = '',
+		// 'auto' is vertical on phones and horizontal from md up
+		direction = 'auto'
+	} = $props();
 
-	$: steps = [
+	let steps = $derived([
 		{
 			label: deliveryType === 'api' ? 'API Sender' : 'Email',
 			name: deliveryName,
@@ -39,9 +41,9 @@
 			optional: true
 		},
 		{ label: 'Redirect', name: redirectURL, icon: 'redirect', optional: true }
-	];
+	]);
 
-	$: horizontal = direction === 'auto';
+	let horizontal = $derived(direction === 'auto');
 
 	const nodeClass = (step) => {
 		if (!step.name) {

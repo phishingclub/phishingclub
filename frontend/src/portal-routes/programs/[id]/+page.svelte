@@ -42,23 +42,25 @@
 
 	const id = $page.params.id;
 
-	let program = null;
-	let notFound = false;
-	let turnedOff = false;
-	let isDownloading = false;
+	let program = $state.raw(null);
+	let notFound = $state(false);
+	let turnedOff = $state(false);
+	let isDownloading = $state(false);
 	let scheduleModal;
 	let allowListingModal;
 
-	$: policy = $portalSession.policy;
-	$: isAnon = !!program?.isAnonymous;
-	$: isAnonymized = !!program?.isAnonymized;
-	$: results = program?.results;
-	$: summary = results?.summary;
-	$: started = !!program && program.state !== 'upcoming';
-	$: showGroups = started && showsGroups(policy);
-	$: showRecipients = !!recipientParams && started && showsNamed(policy) && !isAnon && !isAnonymized;
-	$: canDownload = policy.downloadReports && started;
-	$: months = (results?.months ?? []).filter((m) => m.sent != null);
+	const policy = $derived($portalSession.policy);
+	const isAnon = $derived(!!program?.isAnonymous);
+	const isAnonymized = $derived(!!program?.isAnonymized);
+	const results = $derived(program?.results);
+	const summary = $derived(results?.summary);
+	const started = $derived(!!program && program.state !== 'upcoming');
+	const showGroups = $derived(started && showsGroups(policy));
+	const showRecipients = $derived(
+		!!recipientParams && started && showsNamed(policy) && !isAnon && !isAnonymized
+	);
+	const canDownload = $derived(policy.downloadReports && started);
+	const months = $derived((results?.months ?? []).filter((m) => m.sent != null));
 
 	const enrollmentText = {
 		active: 'Active',
@@ -68,7 +70,7 @@
 	};
 
 	const share = shareOf;
-	$: tiles = (() => {
+	const tiles = $derived.by(() => {
 		const s = summary;
 		if (!s) return [];
 		const hiddenTip = 'Too few to stay anonymous';
@@ -89,15 +91,15 @@
 			);
 		}
 		return list.slice(0, 6);
-	})();
+	});
 
 	// recipients
-	let recipientParams = null;
+	let recipientParams = $state.raw(null);
 	const recipientSort = { name: 'name', email: 'email', department: 'department', status: 'status' };
-	let recipients = [];
-	let recipientsNext = false;
-	let recipientsLoading = false;
-	let recipientsOff = false;
+	let recipients = $state.raw([]);
+	let recipientsNext = $state(false);
+	let recipientsLoading = $state(false);
+	let recipientsOff = $state(false);
 	const loadRecipients = async () => {
 		recipientsLoading = true;
 		try {
@@ -187,12 +189,12 @@
 			{#if policy.allowListing || canDownload}
 				<div class="flex flex-wrap gap-2">
 					{#if policy.allowListing}
-						<Button variant="secondary" size="large" on:click={() => allowListingModal.open(id, program.name)}
+						<Button variant="secondary" size="large" onclick={() => allowListingModal.open(id, program.name)}
 							>Allow listing</Button
 						>
 					{/if}
 					{#if canDownload}
-						<Button backgroundColor={ACCENT_BUTTON} size="large" disabled={isDownloading} on:click={download}
+						<Button backgroundColor={ACCENT_BUTTON} size="large" disabled={isDownloading} onclick={download}
 							>Download report</Button
 						>
 					{/if}
@@ -307,7 +309,7 @@
 												<button
 													type="button"
 													class="pc-focus portal-link rounded-sm text-sm font-semibold"
-													on:click={() => scheduleModal.open(id, r.recipientId, r.name)}>Schedule</button
+													onclick={() => scheduleModal.open(id, r.recipientId, r.name)}>Schedule</button
 												>
 											{/if}
 										</TableCellAction>

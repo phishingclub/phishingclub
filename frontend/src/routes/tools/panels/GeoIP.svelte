@@ -4,10 +4,10 @@
 	import Button from '$lib/components/Button.svelte';
 	import SettingsCard from '$lib/components/SettingsCard.svelte';
 
-	let ipAddress = '';
-	let isSubmitting = false;
-	let lookupError = '';
-	let lookupResult = null;
+	let ipAddress = $state('');
+	let isSubmitting = $state(false);
+	let lookupError = $state('');
+	let lookupResult = $state(null);
 	// same height as the input and sits on its baseline row
 	const lookupButtonCss = '!min-w-0 w-auto shrink-0 px-5 mb-2 py-2.5 border border-transparent';
 
@@ -54,7 +54,7 @@
 						width="full"
 						bind:value={ipAddress}
 						placeholder="e.g., 8.8.8.8"
-						on:keydown={handleKeyPress}
+						onkeydown={handleKeyPress}
 						disabled={isSubmitting}
 					>
 						IP Address
@@ -63,7 +63,7 @@
 				<Button
 					size={'large'}
 					css={lookupButtonCss}
-					on:click={handleGeoIPLookup}
+					onclick={handleGeoIPLookup}
 					disabled={isSubmitting}
 				>
 					{#if isSubmitting}Looking up...{:else}Lookup{/if}

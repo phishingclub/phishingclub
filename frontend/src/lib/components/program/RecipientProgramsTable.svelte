@@ -22,9 +22,9 @@
 	import ProgramScheduleModal from '$lib/components/program/ProgramScheduleModal.svelte';
 	import { programStatus } from '$lib/utils/programText.js';
 
-	export let recipientID;
-	// set when the recipient is in any program, the section shows only then
-	export let hasPrograms = false;
+	// hasPrograms is set when the recipient is in any program, the section shows only then
+	let { recipientID, hasPrograms = $bindable() } = $props();
+	if (hasPrograms === undefined) hasPrograms = false;
 
 	// the state of this recipient in the program, shown in the status tooltip
 	const enrollmentText = {
@@ -60,9 +60,9 @@
 		prefix: 'program',
 		noScroll: true
 	});
-	let programRows = [];
-	let programsHasNextPage = false;
-	let isLoading = false;
+	let programRows = $state.raw([]);
+	let programsHasNextPage = $state(false);
+	let isLoading = $state(false);
 	// only the newest request may set the rows
 	let loadSeq = 0;
 	export const refresh = async () => {
@@ -99,8 +99,8 @@
 			: null;
 
 	// the events and schedule of this recipient in a program
-	let eventsModal;
-	let scheduleModal;
+	let eventsModal = $state.raw();
+	let scheduleModal = $state.raw();
 
 	onMount(() => {
 		refresh();
@@ -172,18 +172,18 @@
 							name="Events"
 							disabled={p.anonymous}
 							title={p.anonymous ? hiddenTip : ''}
-							on:click={() => !p.anonymous && eventsModal.open(p.programID, recipientID, p.name)}
+							onclick={() => !p.anonymous && eventsModal.open(p.programID, recipientID, p.name)}
 						/>
 						<TableDropDownButton
 							name="Schedule"
 							disabled={p.anonymous}
 							title={p.anonymous ? hiddenTip : ''}
-							on:click={() =>
+							onclick={() =>
 								!p.anonymous && scheduleModal.open(p.programID, recipientID, p.name, nextDueOf(p))}
 						/>
 						<TableDropDownButton
 							name="Go to program"
-							on:click={() => goto(`/program/${p.programID}`)}
+							onclick={() => goto(`/program/${p.programID}`)}
 						/>
 					</TableDropDownEllipsis>
 				</TableCellAction>

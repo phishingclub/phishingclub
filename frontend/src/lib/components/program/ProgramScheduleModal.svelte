@@ -21,10 +21,10 @@
 	import { shortRelative } from '$lib/utils/shortRelative.js';
 
 	/** @type {{ title: string, nextDueAt: string | null } | null} */
-	let selected = null;
+	let selected = $state(null);
 	/** @type {any} */
-	let plan = null;
-	let isLoading = false;
+	let plan = $state.raw(null);
+	let isLoading = $state(false);
 	let seq = 0;
 
 	// the state of a recipient who gets no more templates
@@ -48,19 +48,24 @@
 
 	// the rows are paged in the modal
 	const params = newTableParams({ sortBy: '', sortOrder: 'asc' });
-	let pageTick = 0;
+	let pageTick = $state(0);
 	params.onChange(() => pageTick++);
-	$: rows = plan?.rows ?? [];
-	$: pageRows = ((_tick) => {
-		const start = (params.currentPage - 1) * params.perPage;
-		return rows.slice(start, start + params.perPage);
-	})(pageTick);
-	$: hasNextPage = ((_tick) => rows.length > params.currentPage * params.perPage)(pageTick);
-	$: ended = plan ? endedText[plan.enrollmentStatus] : '';
+	let rows = $derived(plan?.rows ?? []);
+	let pageRows = $derived(
+		((_tick) => {
+			const start = (params.currentPage - 1) * params.perPage;
+			return rows.slice(start, start + params.perPage);
+		})(pageTick)
+	);
+	let hasNextPage = $derived(
+		((_tick) => rows.length > params.currentPage * params.perPage)(pageTick)
+	);
+	let ended = $derived(plan ? endedText[plan.enrollmentStatus] : '');
 	// once the round is all sent, the next template is due in the next round
-	$: nextDueAt =
-		plan && !ended && plan.sent >= plan.templateCount ? (selected?.nextDueAt ?? null) : null;
-	$: nextWindows = (plan?.nextWindows ?? []).filter((w) => !w.afterEnd);
+	let nextDueAt = $derived(
+		plan && !ended && plan.sent >= plan.templateCount ? (selected?.nextDueAt ?? null) : null
+	);
+	let nextWindows = $derived((plan?.nextWindows ?? []).filter((w) => !w.afterEnd));
 
 	/**
 	 * @param {string} programID

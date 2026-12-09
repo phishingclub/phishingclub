@@ -3,11 +3,12 @@
 
 	// status pill for a report inbox, shared by the settings card, the company card and the modal.
 	// inbox is the GET response data, or null when no inbox is configured.
-	export let inbox = null;
 	// show the last error under the pill
-	export let showError = true;
+	let { inbox = null, showError = true } = $props();
 
-	$: status = !inbox ? 'none' : !inbox.enabled ? 'disabled' : inbox.lastError ? 'error' : 'active';
+	let status = $derived(
+		!inbox ? 'none' : !inbox.enabled ? 'disabled' : inbox.lastError ? 'error' : 'active'
+	);
 
 	const LABELS = {
 		none: 'Not configured',

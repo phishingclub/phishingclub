@@ -1,40 +1,46 @@
 <script>
-	import { afterUpdate, onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import FieldLabel from './form/FieldLabel.svelte';
 	import { activeFormElementSubscribe } from '$lib/store/activeFormElement';
 
-	export let _id = Symbol();
-	export let id;
-	export let bindTo = null;
-	export let defaultValue = [];
-	export let value = defaultValue;
-	export let placeholder = 'Select...';
-	export let required = false;
-	export let options = [];
-	export let onSelect = (value) => {};
-	export let onRemove = (value) => {};
-	export let toolTipText = '';
-	export let optional = false;
-	export let hidden = false;
-	export let size = 'normal';
-	export let inline = false;
-	// 'full' fills the parent instead of the fixed width from sm
-	export let width = 'medium';
-	// marks the field as invalid with a red border
-	export let error = false;
-	// id of the help or error text that describes the field
-	export let ariaDescribedBy = null;
+	let {
+		_id = Symbol(),
+		id,
+		bindTo = $bindable(),
+		defaultValue = [],
+		value = $bindable(),
+		placeholder = 'Select...',
+		required = false,
+		options = [],
+		onSelect = (value) => {},
+		onRemove = (value) => {},
+		toolTipText = '',
+		optional = false,
+		hidden = false,
+		size = 'normal',
+		inline = false,
+		// 'full' fills the parent instead of the fixed width from sm
+		width = 'medium',
+		// marks the field as invalid with a red border
+		error = false,
+		// id of the help or error text that describes the field
+		ariaDescribedBy = null,
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
+	// the field reads defaultValue once, when it is created
+	// svelte-ignore state_referenced_locally
+	if (value === undefined) value = defaultValue;
 
 	// Ensure options is always an array
-	$: optionsArray = Array.isArray(options) ? options : Array.from(options);
+	let optionsArray = $derived(Array.isArray(options) ? options : Array.from(options));
 
-	let allOptions = [];
-	let showDropdown = false;
-	let inputElement;
-	let dropdownElement;
+	let showDropdown = $state(false);
+	let inputElement = $state.raw(null);
+	let dropdownElement = $state.raw(null);
 	let justSelected = false;
-	let inputValue = '';
-	let dropdownPosition = { top: 0, left: 0, width: 0 };
+	let inputValue = $state('');
+	let dropdownPosition = $state({ top: 0, left: 0, width: 0 });
 
 	// Simple function to filter options based on input
 	const filterOptions = (searchValue) => {
@@ -47,10 +53,10 @@
 	};
 
 	// Track if user has typed (for filtering) vs just focused (show all)
-	let hasTyped = false;
+	let hasTyped = $state(false);
 
-	// Update filtered options - show all on focus, filter only when typed
-	$: allOptions = hasTyped ? filterOptions(inputValue) : [...optionsArray];
+	// Filtered options - show all on focus, filter only when typed
+	let allOptions = $derived(hasTyped ? filterOptions(inputValue) : [...optionsArray]);
 
 	// Handle focus - don't auto-open dropdown
 	const handleFocus = () => {
@@ -63,7 +69,6 @@
 		if (!showDropdown) {
 			showDropdown = true;
 			hasTyped = false; // Reset typing flag to show all options
-			allOptions = [...optionsArray]; // Show all options on click
 			updateDropdownPosition();
 		}
 	};
@@ -73,7 +78,6 @@
 		inputValue = e.target.value;
 		showDropdown = true;
 		hasTyped = true; // User has typed, enable filtering
-		allOptions = filterOptions(inputValue);
 		updateDropdownPosition();
 	};
 
@@ -242,7 +246,7 @@
 		};
 	});
 
-	afterUpdate(() => {
+	$effect(() => {
 		if (inputElement) {
 			bindTo = inputElement;
 		}
@@ -268,14 +272,14 @@
 	});
 
 	// Generate unique IDs for accessibility
-	const comboboxId = id || `textfield-multiselect-${_id.toString()}`;
+	const comboboxId = untrack(() => id || `textfield-multiselect-${_id.toString()}`);
 	const listboxId = `${comboboxId}-listbox`;
 	const labelId = `${comboboxId}-label`;
 
 	// Reactive statements for accessibility
-	$: hasValue = inputValue && inputValue !== '';
-	$: ariaExpanded = showDropdown;
-	$: displayValue = value.length > 0 ? `${value.length} selected` : '';
+	let hasValue = $derived(inputValue && inputValue !== '');
+	let ariaExpanded = $derived(showDropdown);
+	let displayValue = $derived(value.length > 0 ? `${value.length} selected` : '');
 </script>
 
 <div
@@ -287,7 +291,7 @@
 	class:sm:w-auto={!inline && size === 'normal' && width !== 'full'}
 >
 	<label for={comboboxId} class="flex flex-col relative" class:pr-2={inline}>
-		<FieldLabel id={labelId} {toolTipText} {optional}><slot /></FieldLabel>
+		<FieldLabel id={labelId} {toolTipText} {optional}>{@render children?.()}</FieldLabel>
 	</label>
 	<div class="relative">
 		<div
@@ -310,11 +314,11 @@
 				aria-invalid={error ? 'true' : undefined}
 				aria-describedby={ariaDescribedBy || undefined}
 				bind:value={inputValue}
-				on:focus={handleFocus}
-				on:blur={handleBlur}
-				on:input={handleInput}
-				on:keydown={handleKeyDown}
-				on:click={handleClick}
+				onfocus={handleFocus}
+				onblur={handleBlur}
+				oninput={handleInput}
+				onkeydown={handleKeyDown}
+				onclick={handleClick}
 				autocomplete="off"
 				class="w-full relative rounded-md py-2 pr-10 text-slate-800 dark:text-gray-300 border border-transparent focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 bg-grayblue-light dark:bg-gray-900/60 dark:border-gray-700 font-normal cursor-pointer focus:cursor-text transition-colors duration-200 {error
 					? '!border-red-500 dark:!border-red-400'
@@ -343,7 +347,7 @@
 					class="absolute right-10 z-10"
 					type="button"
 					aria-label="Clear selection"
-					on:click={(e) => {
+					onclick={(e) => {
 						e.stopPropagation();
 						value = [];
 						inputValue = '';
@@ -383,13 +387,13 @@
 									role="option"
 									aria-selected={value.includes(option)}
 									class="w-full text-left bg-slate-100 dark:bg-gray-900 rounded-md text-gray-600 dark:text-gray-300 hover:bg-grayblue-dark dark:hover:bg-highlight-blue/40 hover:text-white py-2 px-2 cursor-pointer focus:bg-grayblue-dark dark:focus:bg-highlight-blue/40 focus:text-white focus:outline-none transition-colors duration-200"
-									on:click={(e) => {
+									onclick={(e) => {
 										e.preventDefault();
 										e.stopPropagation();
 										selectOption(option);
 									}}
-									on:keydown={(e) => handleOptionKeyDown(e, option)}
-									on:blur={handleBlur}
+									onkeydown={(e) => handleOptionKeyDown(e, option)}
+									onblur={handleBlur}
 								>
 									{option}
 								</button>
@@ -412,8 +416,14 @@
 				{#each value as option}
 					<button
 						type="button"
-						on:click|preventDefault={removeSelectedOption}
-						on:keypress|preventDefault={removeSelectedOption}
+						onclick={(e) => {
+							e.preventDefault();
+							removeSelectedOption(e);
+						}}
+						onkeypress={(e) => {
+							e.preventDefault();
+							removeSelectedOption(e);
+						}}
 						data-value={option}
 						class="flex flex-row items-center bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 px-2 py-1 rounded-md text-gray-900 dark:text-gray-300 text-sm transition-colors duration-200 flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue"
 						aria-label="Remove {option}"

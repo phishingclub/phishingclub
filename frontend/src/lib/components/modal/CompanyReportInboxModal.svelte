@@ -1,5 +1,5 @@
 <script>
-	import { onDestroy, createEventDispatcher } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import Note from '$lib/components/Note.svelte';
 	import { addToast } from '$lib/store/toast';
 	import Modal from '../Modal.svelte';
@@ -14,19 +14,21 @@
 	import ReportInboxStatus from '../company/ReportInboxStatus.svelte';
 	import StatusBadge from '../StatusBadge.svelte';
 
-	// change fires with the saved inbox, or null after delete, so cards can update their status
-	const dispatch = createEventDispatcher();
-
 	// external
-	export let visible = false;
-	/** @type {{ id: string, name: string } | null} */
-	export let company = null;
-	// when true the modal edits the global inbox, which only covers global campaigns
-	export let isGlobal = false;
+	/** @type {{ visible?: boolean, company?: { id: string, name: string } | null, isGlobal?: boolean, onchange?: (config: any) => void }} */
+	let {
+		visible = $bindable(),
+		company = null,
+		// when true the modal edits the global inbox, which only covers global campaigns
+		isGlobal = false,
+		// called with the saved inbox, or null after delete, so cards can update their status
+		onchange = () => {}
+	} = $props();
+	if (visible === undefined) visible = false;
 
 	// the scope id passed to the api: a company id, or null for the global inbox
-	$: companyId = isGlobal ? null : (company?.id ?? null);
-	$: ready = isGlobal || !!company;
+	const companyId = $derived(isGlobal ? null : (company?.id ?? null));
+	const ready = $derived(isGlobal || !!company);
 
 	const AUTH_MODE_OPTIONS = [
 		{ value: 'app', label: 'App (recommended)' },
@@ -34,28 +36,30 @@
 	];
 
 	// local state
-	let config = null;
-	let oauthProviders = [];
+	let config = $state.raw(null);
+	let oauthProviders = $state.raw([]);
 	// authorized providers, plus the stored one when it lost its authorization, so
 	// the select still shows it and why it fails
-	$: oauthProviderOptions = oauthProviders
-		.filter((p) => p.isAuthorized || p.id === form.oauthProviderID)
-		.map((p) => ({
-			value: p.id,
-			label: !p.isAuthorized
-				? `${p.name} (not authorized)`
-				: p.authorizedEmail
-					? `${p.name} (${p.authorizedEmail})`
-					: p.name
-		}));
-	let isLoading = false;
-	let isSaving = false;
-	let isDeleting = false;
-	let isTesting = false;
-	let isPolling = false;
-	let isDeleteAlertVisible = false;
-	let formError = '';
-	let testResult = null;
+	const oauthProviderOptions = $derived(
+		oauthProviders
+			.filter((p) => p.isAuthorized || p.id === form.oauthProviderID)
+			.map((p) => ({
+				value: p.id,
+				label: !p.isAuthorized
+					? `${p.name} (not authorized)`
+					: p.authorizedEmail
+						? `${p.name} (${p.authorizedEmail})`
+						: p.name
+			}))
+	);
+	let isLoading = $state(false);
+	let isSaving = $state(false);
+	let isDeleting = $state(false);
+	let isTesting = $state(false);
+	let isPolling = $state(false);
+	let isDeleteAlertVisible = $state(false);
+	let formError = $state('');
+	let testResult = $state.raw(null);
 	let pollRefreshTimer = null;
 
 	// a new inbox starts switched on so one save activates it
@@ -68,21 +72,7 @@
 		clientSecret: '',
 		oauthProviderID: ''
 	});
-	let form = emptyForm();
-
-	// reactive: reload when modal opens
-	$: {
-		if (visible && ready) {
-			loadAll();
-		}
-	}
-
-	// reactive: clean up when modal closes
-	$: {
-		if (!visible) {
-			resetState();
-		}
-	}
+	let form = $state(emptyForm());
 
 	onDestroy(() => clearTimeout(pollRefreshTimer));
 
@@ -138,7 +128,7 @@
 			visible = false;
 			return;
 		}
-		dispatch('change', config);
+		onchange?.(config);
 	};
 
 	// refresh only the status numbers so unsaved edits in the form are kept
@@ -147,7 +137,7 @@
 			const res = await api.company.reportInbox.getByCompanyID(companyId);
 			if (res && res.success && res.data) {
 				config = res.data;
-				dispatch('change', config);
+				onchange?.(config);
 			}
 		} catch (e) {
 			console.error('failed to refresh report inbox', e);
@@ -193,7 +183,7 @@
 			// the save returns the stored inbox, with server set fields like readSince
 			if (res.data) {
 				applyConfig(res.data);
-				dispatch('change', config);
+				onchange?.(config);
 			}
 			addToast(
 				config?.enabled ? 'Reporting inbox saved and active' : 'Reporting inbox saved, not active',
@@ -260,7 +250,7 @@
 				return { success: false };
 			}
 			resetState();
-			dispatch('change', null);
+			onchange?.(null);
 			addToast('Reporting inbox deleted', 'Success');
 			return { success: true };
 		} catch (e) {
@@ -275,13 +265,27 @@
 	// same format as the Datetime component
 	const formatDate = (dateStr) => (dateStr ? new Date(dateStr).toLocaleString() : 'Never');
 
-	$: isApp = form.authMode === 'app';
-	$: isBusy = isSaving || isDeleting || isTesting || isPolling;
-	$: isEnabledUnsaved = !!config && form.enabled !== !!config.enabled;
-	$: secretPlaceholder = config?.hasClientSecret ? 'Stored, leave empty to keep' : '';
+	const isApp = $derived(form.authMode === 'app');
+	const isBusy = $derived(isSaving || isDeleting || isTesting || isPolling);
+	const isEnabledUnsaved = $derived(!!config && form.enabled !== !!config.enabled);
+	const secretPlaceholder = $derived(config?.hasClientSecret ? 'Stored, leave empty to keep' : '');
 
 	const secondaryButtonClass =
 		'bg-cta-blue px-4 py-2 hover:opacity-80 dark:hover:opacity-90 text-white text-sm font-bold uppercase rounded-md transition-all duration-200 disabled:opacity-50 dark:disabled:opacity-60';
+
+	// reactive: reload when modal opens
+	$effect.pre(() => {
+		if (visible && ready) {
+			untrack(() => loadAll());
+		}
+	});
+
+	// reactive: clean up when modal closes
+	$effect.pre(() => {
+		if (!visible) {
+			untrack(() => resetState());
+		}
+	});
 </script>
 
 <Modal
@@ -317,7 +321,7 @@
 							type="button"
 							disabled={isBusy || !config.enabled}
 							title={config.enabled ? '' : 'Turn on the inbox and save first'}
-							on:click={onPollNow}
+							onclick={onPollNow}
 							class={secondaryButtonClass}
 						>
 							{isPolling ? 'Checking...' : 'Check now'}
@@ -386,14 +390,14 @@
 					aria-checked={form.enabled}
 					aria-label="Enabled"
 					disabled={isBusy}
-					on:click={() => (form.enabled = !form.enabled)}
+					onclick={() => (form.enabled = !form.enabled)}
 					class="relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50
 						{form.enabled ? 'bg-cta-blue dark:bg-highlight-blue/80' : 'bg-gray-300 dark:bg-gray-600'}"
 				>
 					<span
 						class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200
 							{form.enabled ? 'translate-x-5' : 'translate-x-0'}"
-					/>
+					></span>
 				</button>
 			</div>
 
@@ -453,7 +457,7 @@
 					<button
 						type="button"
 						disabled={isBusy}
-						on:click={onTest}
+						onclick={onTest}
 						class="{secondaryButtonClass} w-36 flex justify-center"
 					>
 						{isTesting ? 'Testing...' : 'Test'}
@@ -510,12 +514,12 @@
 						size="medium"
 						variant="danger-outline"
 						disabled={isBusy}
-						on:click={() => (isDeleteAlertVisible = true)}
+						onclick={() => (isDeleteAlertVisible = true)}
 					>
 						Delete
 					</Button>
 				{/if}
-				<FormButton size="medium" isSubmitting={isSaving} disabled={isBusy} on:click={onSave}
+				<FormButton size="medium" isSubmitting={isSaving} disabled={isBusy} onclick={onSave}
 					>Save</FormButton
 				>
 			</div>

@@ -1,24 +1,26 @@
-<script context="module">
+<script module>
 	let instanceCount = 0;
 </script>
 
 <script>
-	import { createEventDispatcher } from 'svelte';
-
 	// a list filter in the table toolbar, styled like the rows per page select
-	export let label;
-	/** @type {Array<{value: string, label: string}>} */
-	export let options = [];
-	// the label of the empty value that shows every row
-	export let allLabel = 'All';
-	export let value = '';
-	// the id of the select, a generated one when not given
-	export let id = '';
-	// extra classes for the select, for example a max width for long option names
-	export let css = '';
+	let {
+		label,
+		/** @type {Array<{value: string, label: string}>} */
+		options = [],
+		// the label of the empty value that shows every row
+		allLabel = 'All',
+		value = $bindable(),
+		// the id of the select, a generated one when not given
+		id = '',
+		// extra classes for the select, for example a max width for long option names
+		css = '',
+		onchange
+	} = $props();
+	if (value === undefined) value = '';
 
-	const dispatch = createEventDispatcher();
-	const selectId = id || `table-filter-${++instanceCount}`;
+	const generatedId = `table-filter-${++instanceCount}`;
+	const selectId = $derived(id || generatedId);
 </script>
 
 <div class="flex items-center gap-2">
@@ -30,7 +32,7 @@
 			class="pc-table-filter appearance-none bg-grayblue-light dark:bg-gray-900/60 py-1.5 pl-3 pr-9 rounded-md text-slate-800 dark:text-gray-300 border border-transparent dark:border-gray-700 cursor-pointer transition-colors duration-200 focus:outline-none focus:ring-2 focus:border-cta-blue focus:ring-cta-blue/30 dark:focus:border-highlight-blue dark:focus:ring-highlight-blue/30 {css}"
 			id={selectId}
 			bind:value
-			on:change={() => dispatch('change', value)}
+			onchange={() => onchange?.(value)}
 		>
 			<option value="">{allLabel}</option>
 			{#each options as option}

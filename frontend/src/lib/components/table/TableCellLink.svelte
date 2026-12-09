@@ -1,14 +1,12 @@
 <script>
 	import { onMount } from 'svelte';
 
-	export let href;
-	export let title = '';
-	/** on phones show the text on up to two lines; use only on the main name column */
-	export let wrap = false;
+	// wrap shows the text on up to two lines on phones; use only on the main name column
+	let { href, title = '', wrap = false, children } = $props();
 
 	// the link text comes from the slot, so emptiness is read from the DOM
 	let linkRef = null;
-	let isEmpty = false;
+	let isEmpty = $state(false);
 	const checkEmpty = () => {
 		isEmpty = !linkRef?.textContent?.trim();
 	};
@@ -32,7 +30,7 @@
 		class="pc-cell-link block w-full py-1 text-ellipsis whitespace-nowrap overflow-hidden"
 		class:hidden={isEmpty}
 	>
-		<slot />
+		{@render children?.()}
 	</a>
 	{#if isEmpty}
 		<span class="text-slate-400 dark:text-gray-500">-</span>

@@ -1,36 +1,43 @@
 <script>
-	import { afterUpdate, onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import FieldLabel from './form/FieldLabel.svelte';
 	import { activeFormElement, activeFormElementSubscribe } from '$lib/store/activeFormElement';
 
-	export let _id = Symbol();
-	export let id;
-	export let bindTo = null;
-	export let defaultValue = '';
-	export let value = defaultValue;
-	export let placeholder = 'Select...';
-	export let required = false;
-	export let options = [];
-	export let toolTipText = '';
-	export let optional = false;
-	export let hidden = false;
-	// skip rendering the label row entirely so the control takes no extra height.
-	export let hideLabel = false;
-	export let size = 'normal';
-	export let inline = false;
-	// marks the field as invalid with a red border
-	export let error = false;
-	export let disabled = false;
-	// id of the help or error text that describes the field
-	export let ariaDescribedBy = null;
-	export let onSelect = (value) => {};
-	// keep the open list inside the enclosing modal box instead of the screen, so a
-	// field near the bottom of a short modal opens upward rather than hanging past
-	// the modal edge and over its footer buttons.
-	export let containInModal = false;
+	let {
+		_id = Symbol(),
+		id,
+		bindTo = $bindable(),
+		defaultValue = '',
+		value = $bindable(),
+		placeholder = 'Select...',
+		required = false,
+		options = [],
+		toolTipText = '',
+		optional = false,
+		hidden = false,
+		// skip rendering the label row entirely so the control takes no extra height.
+		hideLabel = false,
+		size = 'normal',
+		inline = false,
+		// marks the field as invalid with a red border
+		error = false,
+		disabled = false,
+		// id of the help or error text that describes the field
+		ariaDescribedBy = null,
+		onSelect = (value) => {},
+		// keep the open list inside the enclosing modal box instead of the screen, so a
+		// field near the bottom of a short modal opens upward rather than hanging past
+		// the modal edge and over its footer buttons.
+		containInModal = false,
+		children
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
+	// the field reads defaultValue once, when it is created
+	// svelte-ignore state_referenced_locally
+	if (value === undefined) value = defaultValue;
 
 	// Ensure options is always an array
-	$: optionsArray = Array.isArray(options) ? options : Array.from(options);
+	let optionsArray = $derived(Array.isArray(options) ? options : Array.from(options));
 
 	// helper to get display label for an option (supports both string and {value, label} objects)
 	const getOptionLabel = (opt) => {
@@ -57,12 +64,11 @@
 		return val;
 	};
 
-	let allOptions = [];
-	let showDropdown = false;
-	let inputElement;
-	let dropdownElement;
+	let showDropdown = $state(false);
+	let inputElement = $state.raw(null);
+	let dropdownElement = $state.raw(null);
 	let justSelected = false;
-	let dropdownPosition = { top: 0, left: 0, width: 0 };
+	let dropdownPosition = $state({ top: 0, left: 0, width: 0 });
 
 	// Simple function to filter options based on input
 	const filterOptions = (searchValue) => {
@@ -76,10 +82,10 @@
 	};
 
 	// Track if user has typed (for filtering) vs just focused (show all)
-	let hasTyped = false;
+	let hasTyped = $state(false);
 
-	// Update filtered options - show all on focus, filter only when typed
-	$: allOptions = hasTyped ? filterOptions(value) : [...optionsArray];
+	// Filtered options - show all on focus, filter only when typed
+	let allOptions = $derived(hasTyped ? filterOptions(value) : [...optionsArray]);
 
 	// Show dropdown when focused and there are options
 	const handleFocus = () => {
@@ -89,7 +95,6 @@
 		if (!justSelected) {
 			showDropdown = true;
 			hasTyped = false; // Reset typing flag to show all options
-			allOptions = [...optionsArray]; // Show all options on focus
 			updateDropdownPosition();
 			positionDropdownAfterRender();
 		}
@@ -101,7 +106,6 @@
 		value = e.target.value;
 		showDropdown = true;
 		hasTyped = true; // User has typed, enable filtering
-		allOptions = filterOptions(value);
 		updateDropdownPosition();
 		positionDropdownAfterRender();
 	};
@@ -281,7 +285,7 @@
 		};
 	});
 
-	afterUpdate(() => {
+	$effect(() => {
 		if (inputElement) {
 			bindTo = inputElement;
 		}
@@ -308,14 +312,17 @@
 
 	// Generate unique IDs for accessibility
 	// follow the id, a keyed list can move this field to another index
-	$: comboboxId = id || `textfield-select-${_id.toString()}`;
-	$: listboxId = `${comboboxId}-listbox`;
-	$: labelId = `${comboboxId}-label`;
+	let comboboxId = $derived(id || `textfield-select-${_id.toString()}`);
+	let listboxId = $derived(`${comboboxId}-listbox`);
+	let labelId = $derived(`${comboboxId}-label`);
 
-	// Reactive statements for accessibility
-	$: displayValue = getDisplayLabel(value);
-	$: hasValue = value && value !== '';
-	$: ariaExpanded = showDropdown;
+	// the label follows the value only, not later changes of the options
+	let displayValue = $derived.by(() => {
+		const current = value;
+		return untrack(() => getDisplayLabel(current));
+	});
+	let hasValue = $derived(value && value !== '');
+	let ariaExpanded = $derived(showDropdown);
 </script>
 
 <div
@@ -329,7 +336,7 @@
 >
 	{#if !hideLabel}
 		<label for={comboboxId} class="flex flex-col relative" class:pr-2={inline}>
-			<FieldLabel id={labelId} {toolTipText} {optional}><slot /></FieldLabel>
+			<FieldLabel id={labelId} {toolTipText} {optional}>{@render children?.()}</FieldLabel>
 		</label>
 	{/if}
 	<div class="relative">
@@ -356,11 +363,11 @@
 				aria-describedby={ariaDescribedBy || undefined}
 				value={showDropdown ? value : displayValue}
 				title={displayValue}
-				on:focus={handleFocus}
-				on:blur={handleBlur}
-				on:input={handleInput}
-				on:keydown={handleKeyDown}
-				on:click={handleFocus}
+				onfocus={handleFocus}
+				onblur={handleBlur}
+				oninput={handleInput}
+				onkeydown={handleKeyDown}
+				onclick={handleFocus}
 				autocomplete="off"
 				{disabled}
 				style={optional && hasValue ? 'padding-right: 4rem;' : 'padding-right: 2.5rem;'}
@@ -387,7 +394,7 @@
 					class="absolute right-8 z-10 hover:opacity-70 transition-opacity"
 					type="button"
 					aria-label="Clear selection"
-					on:click={(e) => {
+					onclick={(e) => {
 						e.stopPropagation();
 						value = '';
 						onSelect('');
@@ -426,13 +433,13 @@
 									role="option"
 									aria-selected={value === getOptionValue(option)}
 									class="w-full text-left bg-slate-100 dark:bg-gray-900 rounded-md text-gray-600 dark:text-gray-300 hover:bg-grayblue-dark dark:hover:bg-highlight-blue/40 hover:text-white py-2 px-2 cursor-pointer focus:bg-grayblue-dark dark:focus:bg-highlight-blue/40 focus:text-white focus:outline-none transition-colors duration-200"
-									on:click={(e) => {
+									onclick={(e) => {
 										e.preventDefault();
 										e.stopPropagation();
 										selectOption(option);
 									}}
-									on:keydown={(e) => handleOptionKeyDown(e, option)}
-									on:blur={handleBlur}
+									onkeydown={(e) => handleOptionKeyDown(e, option)}
+									onblur={handleBlur}
 								>
 									{getOptionLabel(option)}
 								</button>

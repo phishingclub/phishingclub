@@ -46,10 +46,10 @@
 	const appStateService = AppStateService.instance;
 
 	// data
-	let form = null;
-	let contentForm = null;
-	let contentNotFoundForm = null;
-	let formValues = {
+	let form = $state.raw(null);
+	let contentForm = $state.raw(null);
+	let contentNotFoundForm = $state.raw(null);
+	let formValues = $state({
 		id: null,
 		name: null,
 		// 'regular' or 'portal'; proxy domains are made by a proxy
@@ -64,72 +64,62 @@
 		pageNotFoundContent: '', // default value
 		redirectURL: '',
 		staticContent: ''
-	};
+	});
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
-	let defaultValues = {
-		...formValues
-	};
-
-	let currentDomain = null; // store current domain for proxy info
-	$: isProxyDomain = currentDomain?.type === 'proxy';
-	$: isRegularDomain = !isProxyDomain;
+	let currentDomain = $state.raw(null); // store current domain for proxy info
+	let isProxyDomain = $derived(currentDomain?.type === 'proxy');
 	// a portal domain is a company portal login host: no website, redirect or proxy
-	$: isPortalForm = !isProxyDomain && formValues.type === 'portal';
-	let contextCompanyID = null;
-	let domains = [];
-	let domainsHasNextPage = true;
-	let modalError = '';
-	let isSubmitting = false;
-	let updateContentError = '';
+	let isPortalForm = $derived(!isProxyDomain && formValues.type === 'portal');
+	let contextCompanyID = $state(null);
+	let domains = $state.raw([]);
+	let domainsHasNextPage = $state(true);
+	let modalError = $state('');
+	let isSubmitting = $state(false);
+	let updateContentError = $state('');
 	let tableURLParams = newTableURLParams();
-	let isModalVisible = false;
-	let isUpdateContentModalVisible = false;
-	let isUpdateNotFoundModalVisible = false;
-	let isCopyContentModalVisible = false;
-	let isDomainTableLoading = false;
+	let isModalVisible = $state(false);
+	let isUpdateContentModalVisible = $state(false);
+	let isUpdateNotFoundModalVisible = $state(false);
+	let isCopyContentModalVisible = $state(false);
+	let isDomainTableLoading = $state(false);
 
 	// @type {null|'create'|'update'}
-	let modalMode = null;
-	let modalText = '';
+	let modalMode = $state(null);
+	let modalText = $derived(getModalText('domain', modalMode));
 
 	/** @type {HTMLInputElement|null} */
 	let managedTLSInputElement = null;
 	/** @type {HTMLInputElement|null} */
 	let ownManagedTLSInputElement = null;
 	/** @type {HTMLInputElement|null} */
-	let ownManagedTLSKeyElement = null;
+	let ownManagedTLSKeyElement = $state.raw(null);
 	/** @type {HTMLInputElement|null} */
-	let ownManagedPemKeyElement = null;
+	let ownManagedPemKeyElement = $state.raw(null);
 
-	$: {
-		modalText = '';
-		modalText = getModalText('domain', modalMode);
-	}
-
-	// handle mutual exclusivity of TLS options
-	$: if (formValues.managedTLS) {
-		formValues.ownManagedTLS = false;
-		formValues.selfSignedTLS = false;
-	}
-
-	$: if (formValues.selfSignedTLS) {
-		formValues.managedTLS = false;
-		formValues.ownManagedTLS = false;
-	}
-
-	$: if (formValues.ownManagedTLS) {
-		formValues.managedTLS = false;
-		formValues.selfSignedTLS = false;
-	}
+	// handle mutual exclusivity of TLS options, managed first, then self signed, then custom
+	$effect.pre(() => {
+		if (formValues.managedTLS) {
+			formValues.ownManagedTLS = false;
+			formValues.selfSignedTLS = false;
+		}
+		if (formValues.selfSignedTLS) {
+			formValues.managedTLS = false;
+			formValues.ownManagedTLS = false;
+		}
+		if (formValues.ownManagedTLS) {
+			formValues.managedTLS = false;
+			formValues.selfSignedTLS = false;
+		}
+	});
 
 	// the company whose Portal tab opened a new portal domain, empty otherwise
-	let returnCompanyID = '';
+	let returnCompanyID = $state('');
 
 	// hooks
 	onMount(() => {
@@ -215,7 +205,7 @@
 	};
 
 	const onSubmitPageUpdate = async (event) => {
-		const saveOnly = event?.detail?.saveOnly || false;
+		const saveOnly = event?.saveOnly || false;
 		try {
 			isSubmitting = true;
 			updateContentError = '';
@@ -279,7 +269,7 @@
 	const onSubmit = async (event) => {
 		try {
 			// reset validate
-			const saveOnly = event?.detail?.saveOnly || false;
+			const saveOnly = event?.saveOnly || false;
 			managedTLSInputElement?.setCustomValidity('');
 			ownManagedTLSInputElement?.setCustomValidity('');
 			ownManagedTLSKeyElement?.setCustomValidity('');
@@ -690,13 +680,13 @@
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="Domains" />
 <main>
 	<Headline docSlug="domains">Domains</Headline>
-	<BigButton on:click={openCreateModal}>New domain</BigButton>
+	<BigButton onclick={openCreateModal}>New domain</BigButton>
 	<Table
 		reserveSelect
 		columns={[
@@ -725,7 +715,7 @@
 			<TableRow>
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openUpdateModal(domain.id);
 						}}
 						{...globalButtonDisabledAttributes(domain, contextCompanyID)}
@@ -791,13 +781,13 @@
 					<TableDropDownEllipsis>
 						<TableViewButton
 							title={'View'}
-							on:click={() => {
+							onclick={() => {
 								window.open(`https://${domain.name}`, '_blank', 'noopener,noreferrer');
 							}}
 						/>
 						<TableUpdateButton
 							name={'Settings'}
-							on:click={() => openUpdateModal(domain.id)}
+							onclick={() => openUpdateModal(domain.id)}
 							{...globalButtonDisabledAttributes(domain, contextCompanyID)}
 						/>
 						{#if domain.type === 'portal'}
@@ -811,19 +801,19 @@
 								disabled={true}
 								title="A portal domain serves the company portal, not a page"
 							/>
-							<TableCopyButton title={'Copy'} on:click={() => openCopyModal(domain.id)} />
+							<TableCopyButton title={'Copy'} onclick={() => openCopyModal(domain.id)} />
 						{:else if domain.type !== 'proxy'}
 							<TableUpdateButton
 								name={'Update page'}
-								on:click={() => openUpdateContentModal(domain.id)}
+								onclick={() => openUpdateContentModal(domain.id)}
 								{...globalButtonDisabledAttributes(domain, contextCompanyID)}
 							/>
 							<TableUpdateButton
 								name={'Update 404 page'}
-								on:click={() => openUpdateNotFoundContentModal(domain.id)}
+								onclick={() => openUpdateNotFoundContentModal(domain.id)}
 								{...globalButtonDisabledAttributes(domain, contextCompanyID)}
 							/>
-							<TableCopyButton title={'Copy'} on:click={() => openCopyModal(domain.id)} />
+							<TableCopyButton title={'Copy'} onclick={() => openCopyModal(domain.id)} />
 						{:else}
 							<TableUpdateButton
 								name={'Update page'}
@@ -841,11 +831,11 @@
 							name={'Assets'}
 							disabled={domain.type === 'portal'}
 							title={domain.type === 'portal' ? 'A portal domain has no assets' : ''}
-							on:click={() => gotoDomainAssets(domain.name)}
+							onclick={() => gotoDomainAssets(domain.name)}
 						/>
 						{#if domain.type !== 'proxy'}
 							<TableDeleteButton
-								on:click={() => openDeleteAlert(domain)}
+								onclick={() => openDeleteAlert(domain)}
 								{...globalButtonDisabledAttributes(domain, contextCompanyID)}
 							></TableDeleteButton>
 						{:else}
@@ -869,7 +859,7 @@
 		{#if modalMode === 'update'}
 			<InstalledResourceBadge resourceType="domain" resourceId={formValues.id} variant="notice" />
 		{/if}
-		<FormGrid novalidate on:submit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
+		<FormGrid novalidate onsubmit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
 			<FormColumns>
 				<FormColumn>
 					<FormSection title="Domain information" css="sm:w-[21rem]">
@@ -963,14 +953,14 @@
 									bind:bindTo={ownManagedTLSKeyElement}
 									name="certKey"
 									accept=".key"
-									on:change={(e) => onSetFile(e, 'ownManagedTLSKey')}>Private key (.key)</FileField
+									onchange={(e) => onSetFile(e, 'ownManagedTLSKey')}>Private key (.key)</FileField
 								>
 								<FileField
 									id="domain-cert-pem"
 									bind:bindTo={ownManagedPemKeyElement}
 									name="certPem"
 									accept=".pem,.crt"
-									on:change={(e) => onSetFile(e, 'ownManagedTLSPem')}
+									onchange={(e) => onSetFile(e, 'ownManagedTLSPem')}
 									>Certificate (.pem, .crt)</FileField
 								>
 							</div>
@@ -993,7 +983,7 @@
 			{isSubmitting}
 		>
 			<FormGrid
-				on:submit={onSubmitPageUpdate}
+				onsubmit={onSubmitPageUpdate}
 				bind:bindTo={contentForm}
 				{isSubmitting}
 				modalMode="update"
@@ -1017,7 +1007,7 @@
 		{isSubmitting}
 	>
 		<FormGrid
-			on:submit={onSubmitPageUpdate}
+			onsubmit={onSubmitPageUpdate}
 			bind:bindTo={contentNotFoundForm}
 			{isSubmitting}
 			modalMode="update"

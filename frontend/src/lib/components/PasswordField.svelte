@@ -1,40 +1,48 @@
-<script context="module">
+<script module>
 	let fieldCounter = 0;
 </script>
 
 <script>
-	import { afterUpdate, onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import FieldLabel from './form/FieldLabel.svelte';
 
 	// use like <PasswordField bind:bindTo={varYouWantToBindTheInputFieldTo} />
-	export let bindTo = null;
-	// placeholder
-	export let defaultValue = ''; // default checkbox value
-	export let value = defaultValue; // for binding value
-	export let toolTipText = '';
-	export let optional = false;
-	export let placeholder = '';
-	export let required = false;
-	export let minLength = null;
-	export let maxLength = null;
-	export let id = null;
+	let {
+		bindTo = $bindable(),
+		// placeholder
+		defaultValue = '', // default checkbox value
+		value = $bindable(), // for binding value
+		toolTipText = '',
+		optional = false,
+		placeholder = '',
+		required = false,
+		minLength = null,
+		maxLength = null,
+		id = null,
+		/** @type {'medium'|'large'|'full'} */
+		width = 'medium',
+		onkeyup = undefined,
+		children = undefined
+	} = $props();
+	if (bindTo === undefined) bindTo = null;
+	// the field reads defaultValue once, when it is created
+	// svelte-ignore state_referenced_locally
+	if (value === undefined) value = defaultValue;
 	// the label points at the field, else a click on the label text goes to
 	// the first button inside it, the ToolTip
 	const fallbackId = `password-field-${++fieldCounter}`;
-	$: inputId = id ?? fallbackId;
-	/** @type {'medium'|'large'|'full'} */
-	export let width = 'medium';
+	let inputId = $derived(id ?? fallbackId);
 
 	let parentForm = null;
 	let parentFormResetListener = null;
-	let viewPassword = true;
+	let viewPassword = $state(true);
 
 	onMount(() => {
 		value = value ?? defaultValue;
 	});
 
-	afterUpdate(() => {
-		if (!parentForm) {
+	$effect(() => {
+		if (!parentForm && bindTo) {
 			parentForm = bindTo.closest('form');
 			if (!parentForm) {
 				return;
@@ -62,7 +70,7 @@
 	class:sm:w-60={width === 'medium'}
 	class:sm:w-80={width === 'large'}
 >
-	<FieldLabel {toolTipText} {optional}><slot /></FieldLabel>
+	<FieldLabel {toolTipText} {optional}>{@render children?.()}</FieldLabel>
 	<div class="relative flex items-center">
 		{#if viewPassword}
 			<input
@@ -70,7 +78,7 @@
 				type="password"
 				bind:this={bindTo}
 				bind:value
-				on:keyup
+				{onkeyup}
 				{placeholder}
 				autocomplete="off"
 				minlength={minLength}
@@ -81,7 +89,7 @@
 		{:else}
 			<input
 				id={inputId}
-				on:keyup
+				{onkeyup}
 				type="text"
 				bind:this={bindTo}
 				bind:value
@@ -99,7 +107,10 @@
 			aria-pressed={!viewPassword}
 			title={viewPassword ? 'Show value' : 'Hide value'}
 			class="absolute right-1 inline-flex h-8 w-8 items-center justify-center rounded-md opacity-60 hover:opacity-100 focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue transition-opacity duration-200"
-			on:click|preventDefault={toggleView}
+			onclick={(e) => {
+				e.preventDefault();
+				toggleView();
+			}}
 		>
 			<img
 				src={viewPassword ? '/view.svg' : '/toggle-view.svg'}

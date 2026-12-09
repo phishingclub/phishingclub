@@ -22,7 +22,7 @@
 	// global context. A company's reporting inbox is in its company settings.
 	// Company Portal holds the global portal policy and branding, a company's
 	// own are on its Portal tab.
-	$: tabs = [
+	let tabs = $derived([
 		{ id: 'general', label: 'General', component: General },
 		{ id: 'access', label: 'Access', component: Access },
 		{ id: 'scim', label: 'SCIM', component: Scim },
@@ -40,18 +40,18 @@
 			: []),
 		{ id: 'branding', label: 'Branding', component: Branding },
 		{ id: 'system', label: 'System', component: System }
-	];
+	]);
 
-	let active = 'general';
+	let active = $state('general');
 	// a tab that is not shown in the current context, or not yet, is displayed
 	// as General without forgetting the requested tab
-	$: shown = tabs.some((t) => t.id === active) ? active : 'general';
+	let shown = $derived(tabs.some((t) => t.id === active) ? active : 'general');
 
-	$: ActiveComponent = (tabs.find((t) => t.id === shown) || tabs[0]).component;
+	let ActiveComponent = $derived((tabs.find((t) => t.id === shown) || tabs[0]).component);
 
 	// company context: when viewing as a company, link to that company's settings
 	const appState = AppStateService.instance;
-	let companyContext = { isCompany: false, companyID: null };
+	let companyContext = $state({ isCompany: false, companyID: null });
 	let unsubAppState;
 
 	onMount(() => {
@@ -88,13 +88,13 @@
 	};
 </script>
 
-<svelte:window on:hashchange={openHashTab} />
+<svelte:window onhashchange={openHashTab} />
 <HeadTitle title="Settings" />
 <main class="pb-8">
 	<Headline docSlug="settings">Settings</Headline>
 
-	<TabBar items={tabs} active={shown} label="Settings sections" on:select={(e) => selectTab(e.detail)}>
-		<svelte:fragment slot="end">
+	<TabBar items={tabs} active={shown} label="Settings sections" onselect={(id) => selectTab(id)}>
+		{#snippet end()}
 			{#if companyContext.isCompany}
 				<a
 					href="/company/{companyContext.companyID}"
@@ -117,10 +117,10 @@
 					</svg>
 				</a>
 			{/if}
-		</svelte:fragment>
+		{/snippet}
 	</TabBar>
 
 	<div class="max-w-7xl">
-		<svelte:component this={ActiveComponent} />
+		<ActiveComponent />
 	</div>
 </main>

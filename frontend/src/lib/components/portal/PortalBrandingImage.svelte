@@ -2,10 +2,7 @@
 	// A branding image in a bounded box with its display settings, props only.
 	import { imageStyle, boxStyle } from '$lib/portal/branding.js';
 
-	export let src;
-	export let alt = '';
-	export let display = {};
-	export let boxClass = '';
+	let { src, alt = '', display = {}, boxClass = '' } = $props();
 </script>
 
 <div class="flex {boxClass}" style={boxStyle(display)}>

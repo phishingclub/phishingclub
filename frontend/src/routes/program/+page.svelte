@@ -46,13 +46,13 @@
 	const appStateService = AppStateService.instance;
 	const tableURLParams = newTableURLParams();
 
-	let contextCompanyID = '';
-	let programs = [];
-	let programsHasNextPage = false;
-	let isTableLoading = false;
+	let contextCompanyID = $state('');
+	let programs = $state.raw([]);
+	let programsHasNextPage = $state(false);
+	let isTableLoading = $state(false);
 	// companies are only offered when copying, loaded when the copy dialog
 	// first opens, a missing list is fine
-	let companies = [];
+	let companies = $state.raw([]);
 	let companiesLoaded = false;
 	let wizard;
 
@@ -61,7 +61,7 @@
 		const value = new URL(window.location.href).searchParams.get('status') || '';
 		return PROGRAM_LIST_STATUSES.some((s) => s.value === value) ? value : '';
 	};
-	let statusFilter = readStatusFilter();
+	let statusFilter = $state(readStatusFilter());
 
 	const onStatusFilterChange = async () => {
 		const url = new URL(window.location.href);
@@ -83,9 +83,9 @@
 		}
 	};
 
-	let isDeleteAlertVisible = false;
+	let isDeleteAlertVisible = $state(false);
 	let allowListingModal;
-	let deleteValues = { id: null, name: null, neverSent: false };
+	let deleteValues = $state({ id: null, name: null, neverSent: false });
 
 	const openCreateModal = () => wizard.openCreateModal();
 	const openUpdateModal = (id) => wizard.openUpdateModal(id);
@@ -172,9 +172,9 @@
 	// list actions
 
 	// pause and resume ask first, as on the campaign page
-	let pauseResumeTarget = null;
-	let isPauseAlertVisible = false;
-	let isResumeAlertVisible = false;
+	let pauseResumeTarget = $state(null);
+	let isPauseAlertVisible = $state(false);
+	let isResumeAlertVisible = $state(false);
 	const openPauseResume = (program) => {
 		pauseResumeTarget = program;
 		if (program.pausedAt) {
@@ -197,8 +197,8 @@
 		return res;
 	};
 
-	let isCloseAlertVisible = false;
-	let closeValues = { id: null, name: null };
+	let isCloseAlertVisible = $state(false);
+	let closeValues = $state({ id: null, name: null });
 
 	const openCloseAlert = (program) => {
 		closeValues = { id: program.id, name: program.name };
@@ -256,7 +256,9 @@
 			watchDeleting(programs);
 		}, deletingRefreshEvery);
 	};
-	$: watchDeleting(programs);
+	$effect.pre(() => {
+		watchDeleting(programs);
+	});
 	onDestroy(() => {
 		isDestroyed = true;
 		clearTimeout(deletingTimer);
@@ -264,8 +266,8 @@
 	});
 
 	// start now asks first, with the number of recipients enrolled
-	let isStartAlertVisible = false;
-	let startValues = { id: null, name: '', people: null, program: null };
+	let isStartAlertVisible = $state(false);
+	let startValues = $state({ id: null, name: '', people: null, program: null });
 
 	const openStartAlert = async (program) => {
 		startValues = { id: program.id, name: program.name, people: null, program: null };
@@ -297,7 +299,7 @@
 	};
 
 	// copy, the dialog opens while cloneProgram is set
-	let cloneProgram = null;
+	let cloneProgram = $state(null);
 	const openCloneModal = async (program) => {
 		if (!companiesLoaded) {
 			try {
@@ -364,7 +366,7 @@
 			}}
 		/>
 	</div>
-	<BigButton on:click={openCreateModal}>New Program</BigButton>
+	<BigButton onclick={openCreateModal}>New Program</BigButton>
 	<Table
 		columns={[
 			{ column: 'Name', size: 'large' },
@@ -380,13 +382,14 @@
 		pagination={tableURLParams}
 		isGhost={isTableLoading}
 	>
-		<TableFilterSelect
-			slot="toolbar"
-			label="Status"
-			options={PROGRAM_LIST_STATUSES}
-			bind:value={statusFilter}
-			on:change={onStatusFilterChange}
-		/>
+		{#snippet toolbar()}
+			<TableFilterSelect
+				label="Status"
+				options={PROGRAM_LIST_STATUSES}
+				bind:value={statusFilter}
+				onchange={onStatusFilterChange}
+			/>
+		{/snippet}
 		{#each programs as program}
 			{@const state = programStatus(program)}
 			{@const tip = statusTip(program)}
@@ -438,7 +441,7 @@
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableViewButton
-							on:click={() => goto(`/program/${program.id}`)}
+							onclick={() => goto(`/program/${program.id}`)}
 							{...globalButtonDisabledAttributes(program, contextCompanyID)}
 						/>
 						{#if stopping}
@@ -447,18 +450,18 @@
 							{#if stopping === 'close'}
 								<TableCopyButton
 									title="Copy"
-									on:click={() => openCloneModal(program)}
+									onclick={() => openCloneModal(program)}
 									{...globalButtonDisabledAttributes(program, contextCompanyID)}
 								/>
 								<TableDropDownButton
 									name="Retry Close"
-									on:click={() => openCloseAlert(program)}
+									onclick={() => openCloseAlert(program)}
 									{...changeDisabledAndTitle(program)}
 								/>
 							{:else}
 								<TableDeleteButton
 									name="Retry Delete"
-									on:click={() => openDeleteAlert(program)}
+									onclick={() => openDeleteAlert(program)}
 									{...globalButtonDisabledAttributes(program, contextCompanyID)}
 								/>
 							{/if}
@@ -466,24 +469,24 @@
 							{#if !program.closedAt && (program.status === 'draft' || program.status === 'scheduled')}
 								<TableDropDownButton
 									name="Start Now"
-									on:click={() => openStartAlert(program)}
+									onclick={() => openStartAlert(program)}
 									{...changeDisabledAndTitle(program)}
 								/>
 							{/if}
 							{#if !program.closedAt}
 								<TableUpdateButton
-									on:click={() => openUpdateModal(program.id)}
+									onclick={() => openUpdateModal(program.id)}
 									{...changeDisabledAndTitle(program)}
 								/>
 							{/if}
 							<TableCopyButton
 								title="Copy"
-								on:click={() => openCloneModal(program)}
+								onclick={() => openCloneModal(program)}
 								{...globalButtonDisabledAttributes(program, contextCompanyID)}
 							/>
 							<TableDropDownButton
 								name="Allow listing"
-								on:click={() => allowListingModal.open(program.id, program.name)}
+								onclick={() => allowListingModal.open(program.id, program.name)}
 								{...globalButtonDisabledAttributes(program, contextCompanyID)}
 							/>
 							<!-- pause only an active program, resume only a paused one that is not
@@ -491,19 +494,19 @@
 							{#if !program.closedAt && !program.resuming && (program.status === 'active' || program.status === 'paused')}
 								<TableDropDownButton
 									name={program.pausedAt ? 'Resume' : 'Pause'}
-									on:click={() => openPauseResume(program)}
+									onclick={() => openPauseResume(program)}
 									{...changeDisabledAndTitle(program)}
 								/>
 							{/if}
 							{#if !program.closedAt && !neverStarted(program)}
 								<TableDropDownButton
 									name="Close"
-									on:click={() => openCloseAlert(program)}
+									onclick={() => openCloseAlert(program)}
 									{...changeDisabledAndTitle(program)}
 								/>
 							{/if}
 							<TableDeleteButton
-								on:click={() => openDeleteAlert(program)}
+								onclick={() => openDeleteAlert(program)}
 								{...globalButtonDisabledAttributes(program, contextCompanyID)}
 							/>
 						{/if}
@@ -516,8 +519,8 @@
 	<ProgramWizardModal
 		bind:this={wizard}
 		{contextCompanyID}
-		on:saved={(e) =>
-			e.detail?.created && e.detail.id ? goto(`/program/${e.detail.id}`) : refreshPrograms()}
+		onsaved={(detail) =>
+			detail?.created && detail.id ? goto(`/program/${detail.id}`) : refreshPrograms()}
 	/>
 
 	<ProgramStartAlert
@@ -562,8 +565,8 @@
 		bind:program={cloneProgram}
 		{companies}
 		{contextCompanyID}
-		on:created={refreshPrograms}
-		on:done={(e) => openUpdateModal(e.detail.id)}
+		oncreated={refreshPrograms}
+		ondone={(detail) => openUpdateModal(detail.id)}
 	/>
 	<AllowListingModal bind:this={allowListingModal} kind="program" />
 </main>

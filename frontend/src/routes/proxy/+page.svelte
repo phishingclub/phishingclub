@@ -48,23 +48,23 @@
 	const appStateService = AppStateService.instance;
 
 	// bindings
-	let form = null;
-	let proxyConfigBuilder = null;
-	let formValues = {
+	let form = $state.raw(null);
+	let proxyConfigBuilder = $state.raw(null);
+	let formValues = $state({
 		id: null,
 		name: null,
 		description: null,
 		startURL: null,
 		proxyConfig: null
-	};
-	let isSubmitting = false;
+	});
+	let isSubmitting = $state(false);
 
 	// cert state for custom TLS mode, populated by certChange event (visual mode) or yaml cert upload fields
-	let globalTLSKey = '';
-	let globalTLSPem = '';
+	let globalTLSKey = $state('');
+	let globalTLSPem = $state('');
 
 	// detect if the current yaml config uses tls.mode: "custom" anywhere so we can show upload fields in yaml mode
-	$: yamlHasCustomTLS = (() => {
+	let yamlHasCustomTLS = $derived.by(() => {
 		if (!formValues.proxyConfig || editorMode !== 'yaml') return false;
 		try {
 			// simple string check first to avoid parsing on every keystroke
@@ -75,23 +75,25 @@
 		} catch {
 			return false;
 		}
-	})();
+	});
 
 	// data
 	const tableURLParams = newTableURLParams();
-	let contextCompanyID = null;
-	let proxies = [];
-	let proxiesHasNextPage = true;
+	let contextCompanyID = $state(null);
+	let proxies = $state.raw([]);
+	let proxiesHasNextPage = $state(true);
 
 	// multi select
 	const selection = createTableSelection();
-	let isBulkDeleteAlertVisible = false;
+	let isBulkDeleteAlertVisible = $state(false);
 	const isRowDisabled = (p) => globalButtonDisabledAttributes(p, contextCompanyID).disabled;
-	$: selectablePageIds = proxies
-		.filter((p) => !globalButtonDisabledAttributes(p, contextCompanyID).disabled)
-		.map((p) => p.id);
-	$: headerState = headerSelectionState($selection, selectablePageIds);
-	$: showMultiSelect = proxies.length > 0;
+	let selectablePageIds = $derived(
+		proxies
+			.filter((p) => !globalButtonDisabledAttributes(p, contextCompanyID).disabled)
+			.map((p) => p.id)
+	);
+	let headerState = $derived(headerSelectionState($selection, selectablePageIds));
+	let showMultiSelect = $derived(proxies.length > 0);
 	const onClickBulkDelete = async () => {
 		await runBulkDelete({
 			ids: [...$selection],
@@ -102,31 +104,30 @@
 		await refreshProxies();
 		return { success: true };
 	};
-	let formError = '';
-	let isModalVisible = false;
-	let isProxyTableLoading = false;
-	let modalMode = null;
-	let modalText = '';
+	let formError = $state('');
+	let isModalVisible = $state(false);
+	let isProxyTableLoading = $state(false);
+	let modalMode = $state(null);
 
-	let isDeleteAlertVisible = false;
-	let deleteValues = {
+	let isDeleteAlertVisible = $state(false);
+	let deleteValues = $state({
 		id: null,
 		name: null
-	};
+	});
 
-	let isIPAllowListModalVisible = false;
-	let ipAllowListEntries = [];
-	let selectedProxyForIPList = null;
-	let isLoadingIPAllowList = false;
-	let isClearIPAllowListAlertVisible = false;
+	let isIPAllowListModalVisible = $state(false);
+	let ipAllowListEntries = $state.raw([]);
+	let selectedProxyForIPList = $state.raw(null);
+	let isLoadingIPAllowList = $state(false);
+	let isClearIPAllowListAlertVisible = $state(false);
 	// phones show only IP and expiry so both fit without a sideways scroll
-	let isPhone = false;
+	let isPhone = $state(false);
 
 	// counter to force ProxyConfigBuilder recreation when modal opens
-	let modalOpenCounter = 0;
+	let modalOpenCounter = $state(0);
 
 	// file input reference for YAML mode import
-	let yamlFileInput = null;
+	let yamlFileInput = $state.raw(null);
 
 	// import configuration from YAML string with metadata (for YAML mode)
 	function importYamlConfig(yamlStr) {
@@ -234,17 +235,20 @@
 
 	// editor mode: 'yaml' or 'gui' - restore from localStorage, default to yaml for safety
 	const EDITOR_MODE_STORAGE_KEY = 'proxy-editor-mode';
-	let editorMode =
+	let editorMode = $state(
 		(typeof localStorage !== 'undefined' && localStorage.getItem(EDITOR_MODE_STORAGE_KEY)) ||
-		'yaml';
+			'yaml'
+	);
 
 	// save editor mode to localStorage when it changes
-	$: if (typeof localStorage !== 'undefined' && editorMode) {
-		localStorage.setItem(EDITOR_MODE_STORAGE_KEY, editorMode);
-	}
+	$effect.pre(() => {
+		if (typeof localStorage !== 'undefined' && editorMode) {
+			localStorage.setItem(EDITOR_MODE_STORAGE_KEY, editorMode);
+		}
+	});
 
 	// fullscreen mode for modal - automatically true when in GUI mode
-	$: isModalFullscreen = editorMode === 'gui';
+	let isModalFullscreen = $derived(editorMode === 'gui');
 
 	const currentExample = `version: "0.0"
 
@@ -335,9 +339,7 @@ portal.example.com:
       action: "remove"
       target: "all"`;
 
-	$: {
-		modalText = getModalText('Proxy', modalMode);
-	}
+	let modalText = $derived(getModalText('Proxy', modalMode));
 
 	// hooks
 	onMount(() => {
@@ -414,7 +416,7 @@ portal.example.com:
 	const onSubmit = async (event) => {
 		try {
 			isSubmitting = true;
-			const saveOnly = event?.detail?.saveOnly || false;
+			const saveOnly = event?.saveOnly || false;
 
 			// validate config when in GUI mode
 			if (editorMode === 'gui' && proxyConfigBuilder) {
@@ -674,7 +676,7 @@ portal.example.com:
 	};
 
 	// texts leave out programs in the modes that hide them
-	$: showPrograms = showsSimulation($displayMode);
+	let showPrograms = $derived(showsSimulation($displayMode));
 </script>
 
 <HeadTitle title="Proxies" />
@@ -691,18 +693,18 @@ portal.example.com:
 			}}
 		/>
 	</div>
-	<BigButton on:click={openCreateModal}>New Proxy</BigButton>
+	<BigButton onclick={openCreateModal}>New Proxy</BigButton>
 	<BulkActionBar
 		count={$selection.size}
 		noun="proxy"
 		nounPlural="proxies"
-		on:delete={() => (isBulkDeleteAlertVisible = true)}
-		on:clear={() => selection.clear()}
+		ondelete={() => (isBulkDeleteAlertVisible = true)}
+		onclear={() => selection.clear()}
 	/>
 	<Table
 		selectable
 		{headerState}
-		on:toggleAll={(e) => selection.setPageSelection(selectablePageIds, e.detail)}
+		ontoggleAll={(checked) => selection.setPageSelection(selectablePageIds, checked)}
 		columns={[
 			{ column: 'Name' },
 			{ column: 'Start URL' },
@@ -721,12 +723,12 @@ portal.example.com:
 					<TableCellCheckbox
 						checked={$selection.has(proxy.id)}
 						disabled={isRowDisabled(proxy)}
-						on:change={() => selection.toggle(proxy.id)}
+						onchange={() => selection.toggle(proxy.id)}
 					/>
 				{/if}
 				<TableCell wrap>
 					<button
-						on:click={() => {
+						onclick={() => {
 							openUpdateModal(proxy.id);
 						}}
 						{...globalButtonDisabledAttributes(proxy, contextCompanyID)}
@@ -745,13 +747,13 @@ portal.example.com:
 				<TableCellAction>
 					<TableDropDownEllipsis>
 						<TableUpdateButton
-							on:click={() => openUpdateModal(proxy.id)}
+							onclick={() => openUpdateModal(proxy.id)}
 							{...globalButtonDisabledAttributes(proxy, contextCompanyID)}
 						/>
-						<TableCopyButton title={'Copy'} on:click={() => openCopyModal(proxy.id)} />
-						<TableViewButton name="View IP allow list" on:click={() => openIPAllowListModal(proxy)} />
+						<TableCopyButton title={'Copy'} onclick={() => openCopyModal(proxy.id)} />
+						<TableViewButton name="View IP allow list" onclick={() => openIPAllowListModal(proxy)} />
 						<TableDeleteButton
-							on:click={() => openDeleteAlert(proxy)}
+							onclick={() => openDeleteAlert(proxy)}
 							{...globalButtonDisabledAttributes(proxy, contextCompanyID)}
 						></TableDeleteButton>
 					</TableDropDownEllipsis>
@@ -767,7 +769,7 @@ portal.example.com:
 		fullscreen={isModalFullscreen}
 		width="lg"
 	>
-		<FormGrid on:submit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
+		<FormGrid onsubmit={onSubmit} bind:bindTo={form} {isSubmitting} {modalMode}>
 			<div
 				class="w-full py-4 {isModalFullscreen
 					? 'flex flex-col min-h-0 overflow-hidden'
@@ -786,7 +788,7 @@ portal.example.com:
 							type="file"
 							accept=".yaml,.yml"
 							bind:this={yamlFileInput}
-							on:change={handleYamlImportFile}
+							onchange={handleYamlImportFile}
 							class="hidden"
 						/>
 						<div class="grid grid-cols-1 md:grid-cols-2 md:gap-x-4">
@@ -827,13 +829,13 @@ portal.example.com:
 									name="yamlGlobalCertKey"
 									accept=".key"
 									optional
-									on:change={(e) => onYamlCertFile(e, 'key')}>Private Key (.key)</FileField
+									onchange={(e) => onYamlCertFile(e, 'key')}>Private Key (.key)</FileField
 								>
 								<FileField
 									name="yamlGlobalCertPem"
 									accept=".pem,.crt"
 									optional
-									on:change={(e) => onYamlCertFile(e, 'pem')}>Certificate (.pem, .crt)</FileField
+									onchange={(e) => onYamlCertFile(e, 'pem')}>Certificate (.pem, .crt)</FileField
 								>
 							</div>
 						{/if}
@@ -855,7 +857,7 @@ portal.example.com:
 									<button
 										type="button"
 										class="pc-focus flex items-center gap-1.5 h-9 px-3 text-sm font-medium text-slate-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors"
-										on:click={() =>
+										onclick={() =>
 											editorMode === 'yaml'
 												? triggerYamlImport()
 												: proxyConfigBuilder?.triggerImport()}
@@ -878,7 +880,7 @@ portal.example.com:
 									<button
 										type="button"
 										class="pc-focus flex items-center gap-1.5 h-9 px-3 text-sm font-medium text-slate-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors"
-										on:click={() =>
+										onclick={() =>
 											editorMode === 'yaml'
 												? exportYamlConfig()
 												: proxyConfigBuilder?.exportConfig()}
@@ -913,7 +915,7 @@ portal.example.com:
 											option.value
 												? 'bg-cta-blue text-white'
 												: 'bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-600'}"
-											on:click={() => (editorMode = option.value)}
+											onclick={() => (editorMode = option.value)}
 										>
 											{option.label}
 										</button>
@@ -941,13 +943,13 @@ portal.example.com:
 										name={formValues.name}
 										description={formValues.description}
 										startURL={formValues.startURL}
-										on:change={(e) => (formValues.proxyConfig = e.detail)}
-										on:nameChange={(e) => (formValues.name = e.detail)}
-										on:descriptionChange={(e) => (formValues.description = e.detail)}
-										on:startURLChange={(e) => (formValues.startURL = e.detail)}
-										on:certChange={(e) => {
-											globalTLSKey = e.detail.globalTLSKey || '';
-											globalTLSPem = e.detail.globalTLSPem || '';
+										onchange={(yaml) => (formValues.proxyConfig = yaml)}
+										onnameChange={(value) => (formValues.name = value)}
+										ondescriptionChange={(value) => (formValues.description = value)}
+										onstartURLChange={(value) => (formValues.startURL = value)}
+										oncertChange={(cert) => {
+											globalTLSKey = cert.globalTLSKey || '';
+											globalTLSPem = cert.globalTLSPem || '';
 										}}
 									/>
 								{/key}
@@ -999,7 +1001,7 @@ portal.example.com:
 				<div class="flex justify-end">
 					<BigButton
 						variant="danger-outline"
-						on:click={() => (isClearIPAllowListAlertVisible = true)}>Clear all</BigButton
+						onclick={() => (isClearIPAllowListAlertVisible = true)}>Clear all</BigButton
 					>
 				</div>
 			{/if}
@@ -1044,7 +1046,7 @@ portal.example.com:
 		>
 			<button
 				type="button"
-				on:click={closeIPAllowListModal}
+				onclick={closeIPAllowListModal}
 				class="pc-focus min-w-[6rem] bg-transparent hover:bg-gray-100 border border-gray-300 text-slate-700 dark:bg-gray-700 dark:hover:bg-gray-600 dark:border-gray-500 dark:text-gray-100 text-sm uppercase font-bold px-4 py-2 rounded-md transition-colors duration-200"
 				>Close</button
 			>

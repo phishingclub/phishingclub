@@ -1,5 +1,5 @@
 <script>
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import TextField from '$lib/components/TextField.svelte';
 	import TextFieldSelect from '$lib/components/TextFieldSelect.svelte';
 	import TextareaField from '$lib/components/TextareaField.svelte';
@@ -7,21 +7,26 @@
 	import FileField from '$lib/components/FileField.svelte';
 	import jsyaml, { dumpWithLiteralStrings } from '$lib/components/yaml/index.js';
 
-	export let config = null;
-	// basic info fields passed from parent
-	export let name = '';
-	export let description = '';
-	export let startURL = '';
-
-	const dispatch = createEventDispatcher();
+	let {
+		config = null,
+		// basic info fields passed from parent
+		name = '',
+		description = '',
+		startURL = '',
+		onchange = undefined,
+		onnameChange = undefined,
+		ondescriptionChange = undefined,
+		onstartURLChange = undefined,
+		oncertChange = undefined
+	} = $props();
 
 	// track if initial parse has happened
-	let initialized = false;
+	let initialized = $state(false);
 	// track if we should skip the next reactive dispatch (used during mount)
 	let skipNextDispatch = false;
 
 	// default empty config structure
-	let configData = {
+	let configData = $state({
 		version: '0.0',
 		proxy: '',
 		script: '',
@@ -35,7 +40,7 @@
 			rewrite_urls: []
 		},
 		hosts: []
-	};
+	});
 
 	// valid proxy template variables that can be used in rewrite rules
 	const validProxyVariables = [
@@ -68,13 +73,13 @@
 	];
 
 	// active tab for main sections
-	let activeTab = 'basic';
+	let activeTab = $state('basic');
 
 	// expanded host index (-1 = none)
-	let expandedHostIndex = -1;
+	let expandedHostIndex = $state(-1);
 
 	// host search
-	let hostSearchQuery = '';
+	let hostSearchQuery = $state('');
 	// create a simple pagination-like object for the Search component
 	const hostSearchPagination = {
 		_search: '',
@@ -90,21 +95,23 @@
 			return () => {};
 		}
 	};
-	$: filteredHosts = configData.hosts
-		.map((host, index) => ({ host, index }))
-		.filter(({ host }) => {
-			if (!hostSearchQuery.trim()) return true;
-			const query = hostSearchQuery.toLowerCase();
-			return (
-				(host.to || '').toLowerCase().includes(query) ||
-				(host.domain || '').toLowerCase().includes(query)
-			);
-		});
+	let filteredHosts = $derived(
+		configData.hosts
+			.map((host, index) => ({ host, index }))
+			.filter(({ host }) => {
+				if (!hostSearchQuery.trim()) return true;
+				const query = hostSearchQuery.toLowerCase();
+				return (
+					(host.to || '').toLowerCase().includes(query) ||
+					(host.domain || '').toLowerCase().includes(query)
+				);
+			})
+	);
 
-	// active sub-tab per host - use reactive $: to track changes
-	let hostActiveTabs = {};
-	// reactive variable to force re-render when host tabs change
-	$: currentHostTab = hostActiveTabs[expandedHostIndex] || 'settings';
+	// active sub-tab per host
+	let hostActiveTabs = $state({});
+	// sub-tab of the expanded host
+	let currentHostTab = $derived(hostActiveTabs[expandedHostIndex] || 'settings');
 
 	// unique id counter for form elements and rule tracking
 	let idCounter = 0;
@@ -121,15 +128,19 @@
 		initialized = true;
 	});
 
-	// reactively dispatch change event whenever configData changes
-	$: if (initialized && configData) {
-		if (skipNextDispatch) {
-			skipNextDispatch = false;
-		} else {
+	// dispatch change event whenever configData changes
+	$effect.pre(() => {
+		if (initialized && configData) {
+			// built on every run, also the skipped one, so the effect keeps tracking
+			// the fields the yaml is made from
 			const yaml = generateYaml();
-			dispatch('change', yaml);
+			if (skipNextDispatch) {
+				skipNextDispatch = false;
+			} else {
+				onchange?.(yaml);
+			}
 		}
-	}
+	});
 
 	// expose method to get current YAML (can be called by parent if needed)
 	export function getYaml() {
@@ -652,34 +663,28 @@
 		if (!rule.headers) rule.headers = {};
 		const newKey = `Header-${Object.keys(rule.headers).length + 1}`;
 		rule.headers[newKey] = '';
-		configData = configData;
 	}
 
 	// url rewrite query param helpers, query is []{ find, replace }
 	function addURLRewriteQueryParam(rule) {
 		rule.query = [...(rule.query || []), { find: '', replace: '' }];
-		configData = configData;
 	}
 
 	function removeURLRewriteQueryParam(rule, index) {
 		rule.query = (rule.query || []).filter((_, i) => i !== index);
-		configData = configData;
 	}
 
 	// url rewrite filter helpers, filter is []string (param name allowlist)
 	function addURLRewriteFilter(rule) {
 		rule.filter = [...(rule.filter || []), ''];
-		configData = configData;
 	}
 
 	function removeURLRewriteFilter(rule, index) {
 		rule.filter = (rule.filter || []).filter((_, i) => i !== index);
-		configData = configData;
 	}
 
 	function removeResponseHeader(rule, key) {
 		delete rule.headers[key];
-		configData = configData;
 	}
 
 	function updateResponseHeaderKey(rule, oldKey, newKey) {
@@ -687,7 +692,6 @@
 			const value = rule.headers[oldKey];
 			delete rule.headers[oldKey];
 			rule.headers[newKey] = value;
-			configData = configData;
 		}
 	}
 
@@ -746,7 +750,6 @@
 	function handleCaptureEngineChange(rule, newEngine) {
 		rule.engine = newEngine;
 		rule.from = getDefaultFromForEngine(newEngine);
-		configData = configData;
 	}
 
 	const captureEngines = [
@@ -793,7 +796,6 @@
 		if (newEngine !== 'dom') {
 			rule.action = newEngine === 'header' ? 'set' : '';
 		}
-		configData = configData;
 	}
 	const domActions = [
 		{ value: 'setText', label: 'Set Text' },
@@ -811,7 +813,7 @@
 	];
 
 	// validation errors
-	let validationErrors = {};
+	let validationErrors = $state({});
 
 	// helper to get find value as string (find can be string or array)
 	function getFindAsString(find) {
@@ -978,10 +980,12 @@
 		return errors;
 	}
 
-	// reactively validate when configData changes
-	$: if (initialized && configData) {
-		validationErrors = validateConfig();
-	}
+	// validate when configData changes
+	$effect.pre(() => {
+		if (initialized && configData) {
+			validationErrors = validateConfig();
+		}
+	});
 
 	// helper to check if a field has an error
 	function hasError(path) {
@@ -994,7 +998,7 @@
 	}
 
 	// global rules active tab
-	let globalRulesTab = 'capture';
+	let globalRulesTab = $state('capture');
 
 	// helper for host tab - now uses reactive currentHostTab
 	function setHostActiveTab(hostIndex, tab) {
@@ -1004,25 +1008,25 @@
 	// handle input changes - dispatch to parent on every keystroke
 	function handleNameInput(e) {
 		const value = e.target.value;
-		dispatch('nameChange', value);
+		onnameChange?.(value);
 	}
 
 	function handleDescriptionInput(e) {
 		const value = e.target.value;
-		dispatch('descriptionChange', value);
+		ondescriptionChange?.(value);
 	}
 
 	function handleStartURLInput(e) {
 		const value = e.target.value;
-		dispatch('startURLChange', value);
+		onstartURLChange?.(value);
 	}
 
 	// file input reference for import
 	let fileInput = null;
 
 	// global cert for custom TLS mode (not part of yaml config, sent separately to parent)
-	let globalTLSKey = '';
-	let globalTLSPem = '';
+	let globalTLSKey = $state('');
+	let globalTLSPem = $state('');
 
 	/**
 	 * @param {Event} event
@@ -1044,7 +1048,7 @@
 	}
 
 	function dispatchCertChange() {
-		dispatch('certChange', {
+		oncertChange?.({
 			globalTLSKey,
 			globalTLSPem
 		});
@@ -1215,13 +1219,13 @@
 			// extract and apply general section
 			if (parsed._general) {
 				if (parsed._general.name) {
-					dispatch('nameChange', parsed._general.name);
+					onnameChange?.(parsed._general.name);
 				}
 				if (parsed._general.description) {
-					dispatch('descriptionChange', parsed._general.description);
+					ondescriptionChange?.(parsed._general.description);
 				}
 				if (parsed._general.start_url) {
-					dispatch('startURLChange', parsed._general.start_url);
+					onstartURLChange?.(parsed._general.start_url);
 				}
 			}
 
@@ -1309,7 +1313,6 @@
 			}
 
 			// trigger reactive update
-			configData = configData;
 		} catch (e) {
 			console.warn('Failed to parse imported YAML config:', e);
 		}
@@ -1325,14 +1328,14 @@
 	}
 </script>
 
-<!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <div
 	class="proxy-builder-wrapper"
 	tabindex="-1"
 	role="region"
 	aria-label="Proxy configuration builder"
 	bind:this={wrapperElement}
-	on:click={handleWrapperClick}
+	onclick={handleWrapperClick}
 >
 	<div class="proxy-builder">
 		<!-- main tabs -->
@@ -1341,7 +1344,7 @@
 				type="button"
 				class="main-tab"
 				class:active={activeTab === 'basic'}
-				on:click={() => (activeTab = 'basic')}
+				onclick={() => (activeTab = 'basic')}
 			>
 				<svg
 					class="tab-icon"
@@ -1360,7 +1363,7 @@
 				type="button"
 				class="main-tab"
 				class:active={activeTab === 'global'}
-				on:click={() => (activeTab = 'global')}
+				onclick={() => (activeTab = 'global')}
 			>
 				<svg
 					class="tab-icon"
@@ -1380,7 +1383,7 @@
 				type="button"
 				class="main-tab"
 				class:active={activeTab === 'hosts'}
-				on:click={() => (activeTab = 'hosts')}
+				onclick={() => (activeTab = 'hosts')}
 			>
 				<svg
 					class="tab-icon"
@@ -1410,7 +1413,7 @@
 					type="file"
 					accept=".yaml,.yml"
 					bind:this={fileInput}
-					on:change={handleImportFile}
+					onchange={handleImportFile}
 					class="hidden"
 				/>
 				<div class="settings-section">
@@ -1430,7 +1433,7 @@
 								<input
 									type="text"
 									value={name}
-									on:input={handleNameInput}
+									oninput={handleNameInput}
 									placeholder="Company Auth Proxy"
 									required
 									minlength="1"
@@ -1451,7 +1454,7 @@
 								<input
 									type="text"
 									value={description}
-									on:input={handleDescriptionInput}
+									oninput={handleDescriptionInput}
 									placeholder="Optional description"
 									maxlength="255"
 									class="w-full text-ellipsis rounded-md py-2 pl-2 text-slate-800 dark:text-gray-300 border border-transparent dark:border-gray-700/60 focus:outline-none focus:border-solid focus:border-slate-400 dark:focus:border-highlight-blue/80 focus:bg-gray-100 dark:focus:bg-gray-700/60 bg-grayblue-light dark:bg-gray-900/60 font-normal transition-colors duration-200"
@@ -1470,7 +1473,7 @@
 								<input
 									type="text"
 									value={startURL}
-									on:input={handleStartURLInput}
+									oninput={handleStartURLInput}
 									placeholder="https://login.example.com/auth"
 									required
 									minlength="3"
@@ -1519,7 +1522,7 @@
 				<div class="hosts-sidebar">
 					<div class="sidebar-header">
 						<span class="sidebar-title">Domain Mappings</span>
-						<button type="button" class="add-btn small" on:click={addHost} title="Add Host">
+						<button type="button" class="add-btn small" onclick={addHost} title="Add Host">
 							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 								<path d="M12 4v16m8-8H4" />
 							</svg>
@@ -1540,7 +1543,7 @@
 												{expandedHostIndex === i
 											? 'border-sky-600 dark:border-sky-400 bg-sky-50 dark:bg-sky-900/20 shadow-sm ring-1 ring-sky-600/20 dark:ring-sky-400/20'
 											: 'border-gray-200 dark:border-gray-700/60 hover:border-gray-300 dark:hover:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/30'}"
-										on:click={() => (expandedHostIndex = i)}
+										onclick={() => (expandedHostIndex = i)}
 									>
 										<div class="flex flex-col gap-0.5 min-w-0">
 											<span
@@ -1595,7 +1598,7 @@
 						{:else}
 							<div class="empty-state small">
 								<p>No hosts configured</p>
-								<button type="button" class="add-btn" on:click={addHost}>
+								<button type="button" class="add-btn" onclick={addHost}>
 									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 										<path d="M12 4v16m8-8H4" />
 									</svg>
@@ -1624,7 +1627,7 @@
 									type="button"
 									class="icon-btn"
 									title="Duplicate"
-									on:click={() => duplicateHost(expandedHostIndex)}
+									onclick={() => duplicateHost(expandedHostIndex)}
 								>
 									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 										<rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
@@ -1635,7 +1638,7 @@
 									type="button"
 									class="icon-btn danger"
 									title="Delete"
-									on:click={() => removeHost(expandedHostIndex)}
+									onclick={() => removeHost(expandedHostIndex)}
 								>
 									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 										<path
@@ -1652,7 +1655,7 @@
 								type="button"
 								class="sub-tab"
 								class:active={currentHostTab === 'settings'}
-								on:click={() => setHostActiveTab(expandedHostIndex, 'settings')}
+								onclick={() => setHostActiveTab(expandedHostIndex, 'settings')}
 							>
 								Settings
 							</button>
@@ -1660,7 +1663,7 @@
 								type="button"
 								class="sub-tab"
 								class:active={currentHostTab === 'capture'}
-								on:click={() => setHostActiveTab(expandedHostIndex, 'capture')}
+								onclick={() => setHostActiveTab(expandedHostIndex, 'capture')}
 							>
 								Capture
 								{#if configData.hosts[expandedHostIndex].capture?.length}
@@ -1672,7 +1675,7 @@
 								type="button"
 								class="sub-tab"
 								class:active={currentHostTab === 'rewrite'}
-								on:click={() => setHostActiveTab(expandedHostIndex, 'rewrite')}
+								onclick={() => setHostActiveTab(expandedHostIndex, 'rewrite')}
 							>
 								Rewrite
 								{#if configData.hosts[expandedHostIndex].rewrite?.length}
@@ -1684,7 +1687,7 @@
 								type="button"
 								class="sub-tab"
 								class:active={currentHostTab === 'response'}
-								on:click={() => setHostActiveTab(expandedHostIndex, 'response')}
+								onclick={() => setHostActiveTab(expandedHostIndex, 'response')}
 							>
 								Response
 								{#if configData.hosts[expandedHostIndex].response?.length}
@@ -1697,7 +1700,7 @@
 								type="button"
 								class="sub-tab"
 								class:active={currentHostTab === 'urlrewrite'}
-								on:click={() => setHostActiveTab(expandedHostIndex, 'urlrewrite')}
+								onclick={() => setHostActiveTab(expandedHostIndex, 'urlrewrite')}
 							>
 								URL Rewrite
 								{#if configData.hosts[expandedHostIndex].rewrite_urls?.length}
@@ -1811,7 +1814,7 @@
 												<button
 													type="button"
 													class="icon-btn small danger"
-													on:click={() => removeHostCaptureRule(expandedHostIndex, ruleIndex)}
+													onclick={() => removeHostCaptureRule(expandedHostIndex, ruleIndex)}
 												>
 													<svg
 														viewBox="0 0 24 24"
@@ -1931,9 +1934,8 @@
 														<input
 															type="checkbox"
 															checked={rule.required}
-															on:change={(e) => {
+															onchange={(e) => {
 																rule.required = e.currentTarget.checked;
-																configData = configData;
 															}}
 															class="checkbox-input"
 														/>
@@ -1959,7 +1961,7 @@
 									<button
 										type="button"
 										class="add-rule-btn"
-										on:click={() => addHostCaptureRule(expandedHostIndex)}
+										onclick={() => addHostCaptureRule(expandedHostIndex)}
 									>
 										<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 											<path d="M12 4v16m8-8H4" />
@@ -1984,7 +1986,7 @@
 												<button
 													type="button"
 													class="icon-btn small danger"
-													on:click={() => removeHostRewriteRule(expandedHostIndex, ruleIndex)}
+													onclick={() => removeHostRewriteRule(expandedHostIndex, ruleIndex)}
 												>
 													<svg
 														viewBox="0 0 24 24"
@@ -2008,7 +2010,6 @@
 														bind:value={rule.engine}
 														options={engines}
 														size="normal"
-														on:change={() => handleRewriteEngineChange(rule, rule.engine)}
 													>
 														Engine
 													</TextFieldSelect>
@@ -2185,7 +2186,7 @@
 									<button
 										type="button"
 										class="add-rule-btn"
-										on:click={() => addHostRewriteRule(expandedHostIndex)}
+										onclick={() => addHostRewriteRule(expandedHostIndex)}
 									>
 										<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 											<path d="M12 4v16m8-8H4" />
@@ -2207,7 +2208,7 @@
 												<button
 													type="button"
 													class="icon-btn small danger"
-													on:click={() => removeHostResponseRule(expandedHostIndex, ruleIndex)}
+													onclick={() => removeHostResponseRule(expandedHostIndex, ruleIndex)}
 												>
 													<svg
 														viewBox="0 0 24 24"
@@ -2261,7 +2262,7 @@
 															<button
 																type="button"
 																class="add-btn tiny"
-																on:click={() => addResponseHeader(rule)}
+																onclick={() => addResponseHeader(rule)}
 																title="Add Header"
 															>
 																<svg
@@ -2281,7 +2282,7 @@
 																		<input
 																			type="text"
 																			value={key}
-																			on:blur={(e) =>
+																			onblur={(e) =>
 																				updateResponseHeaderKey(rule, key, e.currentTarget.value)}
 																			placeholder="Header-Name"
 																			class="header-key-input"
@@ -2295,7 +2296,7 @@
 																		<button
 																			type="button"
 																			class="icon-btn tiny danger"
-																			on:click={() => removeResponseHeader(rule, key)}
+																			onclick={() => removeResponseHeader(rule, key)}
 																			title="Remove header"
 																		>
 																			<svg
@@ -2322,9 +2323,8 @@
 															type="checkbox"
 															bind:checked={rule.forward}
 															class="checkbox-input"
-															on:change={(e) => {
+															onchange={(e) => {
 																rule.forward = e.currentTarget.checked;
-																configData = configData;
 															}}
 														/>
 														<span class="checkbox-text">Forward to target</span>
@@ -2336,7 +2336,7 @@
 									<button
 										type="button"
 										class="add-rule-btn"
-										on:click={() => addHostResponseRule(expandedHostIndex)}
+										onclick={() => addHostResponseRule(expandedHostIndex)}
 									>
 										<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 											<path d="M12 4v16m8-8H4" />
@@ -2356,7 +2356,7 @@
 												<button
 													type="button"
 													class="icon-btn small danger"
-													on:click={() => removeHostRewriteUrlRule(expandedHostIndex, ruleIndex)}
+													onclick={() => removeHostRewriteUrlRule(expandedHostIndex, ruleIndex)}
 												>
 													<svg
 														viewBox="0 0 24 24"
@@ -2386,7 +2386,7 @@
 															<button
 																type="button"
 																class="add-btn tiny"
-																on:click={() => addURLRewriteQueryParam(rule)}
+																onclick={() => addURLRewriteQueryParam(rule)}
 																title="Add query parameter rename"
 															>
 																<svg
@@ -2418,7 +2418,7 @@
 																		<button
 																			type="button"
 																			class="icon-btn tiny danger"
-																			on:click={() => removeURLRewriteQueryParam(rule, qIndex)}
+																			onclick={() => removeURLRewriteQueryParam(rule, qIndex)}
 																			title="Remove query param rename"
 																		>
 																			<svg
@@ -2446,7 +2446,7 @@
 															<button
 																type="button"
 																class="add-btn tiny"
-																on:click={() => addURLRewriteFilter(rule)}
+																onclick={() => addURLRewriteFilter(rule)}
 																title="Add parameter to keep"
 															>
 																<svg
@@ -2473,7 +2473,7 @@
 																		<button
 																			type="button"
 																			class="icon-btn tiny danger"
-																			on:click={() => removeURLRewriteFilter(rule, fIndex)}
+																			onclick={() => removeURLRewriteFilter(rule, fIndex)}
 																			title="Remove filter entry"
 																		>
 																			<svg
@@ -2501,7 +2501,7 @@
 									<button
 										type="button"
 										class="add-rule-btn"
-										on:click={() => addHostRewriteUrlRule(expandedHostIndex)}
+										onclick={() => addHostRewriteUrlRule(expandedHostIndex)}
 									>
 										<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 											<path d="M12 4v16m8-8H4" />
@@ -2525,7 +2525,7 @@
 								/>
 							</svg>
 							<p>Select a host or add a new one</p>
-							<button type="button" class="add-btn" on:click={addHost}>
+							<button type="button" class="add-btn" onclick={addHost}>
 								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 									<path d="M12 4v16m8-8H4" />
 								</svg>
@@ -2573,7 +2573,7 @@
 										name="globalCertKey"
 										accept=".key"
 										optional
-										on:change={(e) => onGlobalCertFile(e, 'globalTLSKey')}
+										onchange={(e) => onGlobalCertFile(e, 'globalTLSKey')}
 										>Private Key (.key)</FileField
 									>
 									<span class="form-hint">leave empty to keep existing certificate</span>
@@ -2583,7 +2583,7 @@
 										name="globalCertPem"
 										accept=".pem,.crt"
 										optional
-										on:change={(e) => onGlobalCertFile(e, 'globalTLSPem')}
+										onchange={(e) => onGlobalCertFile(e, 'globalTLSPem')}
 										>Certificate (.pem, .crt)</FileField
 									>
 									<span class="form-hint">leave empty to keep existing certificate</span>
@@ -2640,12 +2640,11 @@
 								<input
 									type="checkbox"
 									checked={configData.global.variables.enabled}
-									on:change={(e) => {
+									onchange={(e) => {
 										configData.global.variables.enabled = e.currentTarget.checked;
 										if (!e.currentTarget.checked) {
 											configData.global.variables.allowed = [];
 										}
-										configData = configData;
 									}}
 									class="checkbox-input"
 								/>
@@ -2667,7 +2666,7 @@
 													<input
 														type="checkbox"
 														checked={configData.global.variables.allowed?.includes(varName)}
-														on:change={(e) => {
+														onchange={(e) => {
 															if (e.currentTarget.checked) {
 																configData.global.variables.allowed = [
 																	...(configData.global.variables.allowed || []),
@@ -2679,7 +2678,6 @@
 																		(v) => v !== varName
 																	) || [];
 															}
-															configData = configData;
 														}}
 														class="hidden"
 													/>
@@ -2710,7 +2708,7 @@
 							class="rules-tab"
 							class:active={(activeTab === 'global' && !globalRulesTab) ||
 								globalRulesTab === 'capture'}
-							on:click={() => (globalRulesTab = 'capture')}
+							onclick={() => (globalRulesTab = 'capture')}
 						>
 							Capture Rules
 							{#if configData.global.capture?.length}
@@ -2721,7 +2719,7 @@
 							type="button"
 							class="rules-tab"
 							class:active={globalRulesTab === 'rewrite'}
-							on:click={() => (globalRulesTab = 'rewrite')}
+							onclick={() => (globalRulesTab = 'rewrite')}
 						>
 							Rewrite Rules
 							{#if configData.global.rewrite?.length}
@@ -2732,7 +2730,7 @@
 							type="button"
 							class="rules-tab"
 							class:active={globalRulesTab === 'response'}
-							on:click={() => (globalRulesTab = 'response')}
+							onclick={() => (globalRulesTab = 'response')}
 						>
 							Response Rules
 							{#if configData.global.response?.length}
@@ -2743,7 +2741,7 @@
 							type="button"
 							class="rules-tab"
 							class:active={globalRulesTab === 'urlrewrite'}
-							on:click={() => (globalRulesTab = 'urlrewrite')}
+							onclick={() => (globalRulesTab = 'urlrewrite')}
 						>
 							URL Rewrite Rules
 							{#if configData.global.rewrite_urls?.length}
@@ -2765,7 +2763,7 @@
 											<button
 												type="button"
 												class="icon-btn small danger"
-												on:click={() => removeGlobalCaptureRule(i)}
+												onclick={() => removeGlobalCaptureRule(i)}
 											>
 												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 													<path d="M6 18L18 6M6 6l12 12" />
@@ -2868,9 +2866,8 @@
 													<input
 														type="checkbox"
 														checked={rule.required}
-														on:change={(e) => {
+														onchange={(e) => {
 															rule.required = e.currentTarget.checked;
-															configData = configData;
 														}}
 														class="checkbox-input"
 													/>
@@ -2893,7 +2890,7 @@
 										</div>
 									</div>
 								{/each}
-								<button type="button" class="add-rule-btn" on:click={addGlobalCaptureRule}>
+								<button type="button" class="add-rule-btn" onclick={addGlobalCaptureRule}>
 									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 										<path d="M12 4v16m8-8H4" />
 									</svg>
@@ -2915,7 +2912,7 @@
 											<button
 												type="button"
 												class="icon-btn small danger"
-												on:click={() => removeGlobalRewriteRule(i)}
+												onclick={() => removeGlobalRewriteRule(i)}
 											>
 												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 													<path d="M6 18L18 6M6 6l12 12" />
@@ -2934,7 +2931,6 @@
 													bind:value={rule.engine}
 													options={engines}
 													size="normal"
-													on:change={() => handleRewriteEngineChange(rule, rule.engine)}
 												>
 													Engine
 												</TextFieldSelect>
@@ -3099,7 +3095,7 @@
 										</div>
 									</div>
 								{/each}
-								<button type="button" class="add-rule-btn" on:click={addGlobalRewriteRule}>
+								<button type="button" class="add-rule-btn" onclick={addGlobalRewriteRule}>
 									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 										<path d="M12 4v16m8-8H4" />
 									</svg>
@@ -3118,7 +3114,7 @@
 											<button
 												type="button"
 												class="icon-btn small danger"
-												on:click={() => removeGlobalResponseRule(i)}
+												onclick={() => removeGlobalResponseRule(i)}
 											>
 												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 													<path d="M6 18L18 6M6 6l12 12" />
@@ -3161,7 +3157,7 @@
 														<button
 															type="button"
 															class="add-btn tiny"
-															on:click={() => addResponseHeader(rule)}
+															onclick={() => addResponseHeader(rule)}
 															title="Add Header"
 														>
 															<svg
@@ -3181,7 +3177,7 @@
 																	<input
 																		type="text"
 																		value={key}
-																		on:blur={(e) =>
+																		onblur={(e) =>
 																			updateResponseHeaderKey(rule, key, e.currentTarget.value)}
 																		placeholder="Header-Name"
 																		class="header-key-input"
@@ -3195,7 +3191,7 @@
 																	<button
 																		type="button"
 																		class="icon-btn tiny danger"
-																		on:click={() => removeResponseHeader(rule, key)}
+																		onclick={() => removeResponseHeader(rule, key)}
 																		title="Remove header"
 																	>
 																		<svg
@@ -3221,9 +3217,8 @@
 													<input
 														type="checkbox"
 														bind:checked={rule.forward}
-														on:change={(e) => {
+														onchange={(e) => {
 															rule.forward = e.currentTarget.checked;
-															configData = configData;
 														}}
 														class="checkbox-input"
 													/>
@@ -3233,7 +3228,7 @@
 										</div>
 									</div>
 								{/each}
-								<button type="button" class="add-rule-btn" on:click={addGlobalResponseRule}>
+								<button type="button" class="add-rule-btn" onclick={addGlobalResponseRule}>
 									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 										<path d="M12 4v16m8-8H4" />
 									</svg>
@@ -3252,7 +3247,7 @@
 											<button
 												type="button"
 												class="icon-btn small danger"
-												on:click={() => removeGlobalRewriteUrlRule(i)}
+												onclick={() => removeGlobalRewriteUrlRule(i)}
 											>
 												<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 													<path d="M6 18L18 6M6 6l12 12" />
@@ -3277,7 +3272,7 @@
 														<button
 															type="button"
 															class="add-btn tiny"
-															on:click={() => addURLRewriteQueryParam(rule)}
+															onclick={() => addURLRewriteQueryParam(rule)}
 															title="Add query parameter rename"
 														>
 															<svg
@@ -3309,7 +3304,7 @@
 																	<button
 																		type="button"
 																		class="icon-btn tiny danger"
-																		on:click={() => removeURLRewriteQueryParam(rule, qIndex)}
+																		onclick={() => removeURLRewriteQueryParam(rule, qIndex)}
 																		title="Remove query param rename"
 																	>
 																		<svg
@@ -3337,7 +3332,7 @@
 														<button
 															type="button"
 															class="add-btn tiny"
-															on:click={() => addURLRewriteFilter(rule)}
+															onclick={() => addURLRewriteFilter(rule)}
 															title="Add parameter to keep"
 														>
 															<svg
@@ -3364,7 +3359,7 @@
 																	<button
 																		type="button"
 																		class="icon-btn tiny danger"
-																		on:click={() => removeURLRewriteFilter(rule, fIndex)}
+																		onclick={() => removeURLRewriteFilter(rule, fIndex)}
 																		title="Remove filter entry"
 																	>
 																		<svg
@@ -3389,7 +3384,7 @@
 										</div>
 									</div>
 								{/each}
-								<button type="button" class="add-rule-btn" on:click={addGlobalRewriteUrlRule}>
+								<button type="button" class="add-rule-btn" onclick={addGlobalRewriteUrlRule}>
 									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 										<path d="M12 4v16m8-8H4" />
 									</svg>

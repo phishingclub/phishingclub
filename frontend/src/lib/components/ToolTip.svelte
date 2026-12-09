@@ -1,13 +1,15 @@
-<script context="module">
+<script module>
 	let tooltipCounter = 0;
 </script>
 
 <script>
 	import { tick } from 'svelte';
 
+	let { children } = $props();
+
 	const tooltipId = `tooltip-${++tooltipCounter}`;
-	let showToolTip = false;
-	let tooltipStyle = '';
+	let showToolTip = $state(false);
+	let tooltipStyle = $state('');
 	let trigger;
 	let tip;
 
@@ -38,7 +40,7 @@
 	};
 </script>
 
-<svelte:window on:scroll|capture={() => showToolTip && close()} on:resize={close} />
+<svelte:window onscrollcapture={() => showToolTip && close()} onresize={close} />
 
 <span class="inline-flex items-center ml-1">
 	<button
@@ -49,12 +51,16 @@
 		data-tooltip-trigger
 		aria-describedby={tooltipId}
 		aria-expanded={showToolTip}
-		on:mouseenter={open}
-		on:mouseleave={close}
-		on:focus={open}
-		on:blur={close}
-		on:click|preventDefault|stopPropagation={open}
-		on:keydown={(e) => {
+		onmouseenter={open}
+		onmouseleave={close}
+		onfocus={open}
+		onblur={close}
+		onclick={(e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			open();
+		}}
+		onkeydown={(e) => {
 			if (e.key === 'Escape' && showToolTip) {
 				e.stopPropagation();
 				close();
@@ -75,6 +81,6 @@
 		class="fixed z-[60] w-max max-w-[min(20rem,calc(100vw-1rem))] bg-gray-700 dark:bg-gray-900 text-white text-sm font-normal normal-case tracking-normal text-left leading-snug px-3 py-2 rounded-md shadow-xl ring-1 ring-black/10 dark:ring-gray-700 whitespace-normal break-words pointer-events-none"
 		style={tooltipStyle}
 	>
-		<slot />
+		{@render children?.()}
 	</span>
 </span>

@@ -1,5 +1,5 @@
 <script>
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { api } from '$lib/api/apiProxy.js';
 	import { API } from '$lib/api/api.js';
 	import { addToast } from '$lib/store/toast';
@@ -17,7 +17,7 @@
 	// companyId is null. A company inherits each field and image from the
 	// global portal branding, the global level from the built in look. The
 	// admin branding is never inherited.
-	export let companyId = null;
+	let { companyId = null } = $props();
 
 	const SLOT = {
 		headerLogo: 'header-logo',
@@ -34,20 +34,20 @@
 	const BUILTIN_ACCENT = '#445ecc';
 	const HEX = /^#[0-9a-fA-F]{6}$/;
 
-	$: isGlobal = !companyId;
-	let loaded = false;
+	let isGlobal = $derived(!companyId);
+	let loaded = $state(false);
 	// what this level stores and what its portal shows
-	let own = null;
-	let resolved = null;
+	let own = $state.raw(null);
+	let resolved = $state.raw(null);
 	// what a company inherits: the resolved global branding
-	let inherited = null;
-	let busy = { 'header-logo': false, 'login-logo': false, 'login-side-image': false, text: false };
+	let inherited = $state.raw(null);
+	let busy = $state({ 'header-logo': false, 'login-logo': false, 'login-side-image': false, text: false });
 	// accentColor is the login color
-	let textForm = { title: '', accentColor: '', portalColor: '' };
-	let textError = '';
+	let textForm = $state({ title: '', accentColor: '', portalColor: '' });
+	let textError = $state('');
 	// local display while adjusting, so the previews follow the slider
-	let displays = {};
-	let sideHidden = null;
+	let displays = $state({});
+	let sideHidden = $state(null);
 
 	const load = async () => {
 		const [mine, global] = await Promise.all([
@@ -83,32 +83,38 @@
 	});
 
 	// the value a field takes when this level does not set it
-	$: inheritedTitle = isGlobal ? BUILTIN_TITLE : (inherited?.title ?? BUILTIN_TITLE);
-	$: inheritedAccent = isGlobal ? null : (inherited?.accentColor ?? null);
-	$: inheritedHidden = isGlobal ? false : !!inherited?.loginSideImageHidden;
+	let inheritedTitle = $derived(isGlobal ? BUILTIN_TITLE : (inherited?.title ?? BUILTIN_TITLE));
+	let inheritedAccent = $derived(isGlobal ? null : (inherited?.accentColor ?? null));
+	let inheritedHidden = $derived(isGlobal ? false : !!inherited?.loginSideImageHidden);
 	// where an unset field comes from: the global level only when it sets it
 	const sourceOf = (field, inh) =>
 		!isGlobal && inh?.sources?.[field] === 'global' ? 'global' : 'built in default';
-	$: titleSource = sourceOf('title', inherited);
-	$: accentSource = sourceOf('accentColor', inherited);
+	let titleSource = $derived(sourceOf('title', inherited));
+	let accentSource = $derived(sourceOf('accentColor', inherited));
 
 	// live values for the preview: the typed title and color, else inherited
-	$: previewTitle = textForm.title.trim() || inheritedTitle;
-	$: typedAccent = textForm.accentColor.trim();
-	$: previewAccent = HEX.test(typedAccent) ? typedAccent : inheritedAccent || BUILTIN_ACCENT;
-	$: accentInvalid = typedAccent !== '' && !HEX.test(typedAccent);
+	let previewTitle = $derived(textForm.title.trim() || inheritedTitle);
+	let typedAccent = $derived(textForm.accentColor.trim());
+	let previewAccent = $derived(
+		HEX.test(typedAccent) ? typedAccent : inheritedAccent || BUILTIN_ACCENT
+	);
+	let accentInvalid = $derived(typedAccent !== '' && !HEX.test(typedAccent));
 	// an empty portal color takes the global portal color, else the login color
-	$: inheritedPortal =
-		!isGlobal && inherited?.sources?.portalColor === 'global' ? inherited.portalColor : null;
-	$: portalSource = inheritedPortal ? 'the global portal color' : 'the login color';
-	$: typedPortal = textForm.portalColor.trim();
-	$: previewPortal = HEX.test(typedPortal) ? typedPortal : inheritedPortal || previewAccent;
-	$: portalInvalid = typedPortal !== '' && !HEX.test(typedPortal);
-	$: previewHidden = sideHidden ?? inheritedHidden;
-	$: textDirty =
+	let inheritedPortal = $derived(
+		!isGlobal && inherited?.sources?.portalColor === 'global' ? inherited.portalColor : null
+	);
+	let portalSource = $derived(inheritedPortal ? 'the global portal color' : 'the login color');
+	let typedPortal = $derived(textForm.portalColor.trim());
+	let previewPortal = $derived(
+		HEX.test(typedPortal) ? typedPortal : inheritedPortal || previewAccent
+	);
+	let portalInvalid = $derived(typedPortal !== '' && !HEX.test(typedPortal));
+	let previewHidden = $derived(sideHidden ?? inheritedHidden);
+	let textDirty = $derived(
 		textForm.title.trim() !== (own?.title ?? '') ||
-		textForm.accentColor.trim().toLowerCase() !== (own?.accentColor ?? '').toLowerCase() ||
-		textForm.portalColor.trim().toLowerCase() !== (own?.portalColor ?? '').toLowerCase();
+			textForm.accentColor.trim().toLowerCase() !== (own?.accentColor ?? '').toLowerCase() ||
+			textForm.portalColor.trim().toLowerCase() !== (own?.portalColor ?? '').toLowerCase()
+	);
 
 	// the image a slot shows on the portal of this level, '' for none
 	const imageSrc = (slot, r) =>
@@ -208,15 +214,14 @@
 		}
 	};
 
-	const onAdjustInput = (slot, event) => {
-		displays[slot] = event.detail;
-		displays = displays;
+	const onAdjustInput = (slot, display) => {
+		displays[slot] = display;
 	};
 
-	const onAdjustChange = async (slot, event) => {
+	const onAdjustChange = async (slot, display) => {
 		busy[slot] = true;
 		try {
-			const res = await api.portal.branding.setDisplay(companyId, slot, event.detail);
+			const res = await api.portal.branding.setDisplay(companyId, slot, display);
 			if (!res?.success) {
 				addToast(res?.error || 'Failed to save adjustment', 'Error');
 			}
@@ -257,25 +262,29 @@
 			savingHidden = false;
 		}
 	};
-	$: if (loaded && own) saveHidden(sideHidden);
+	$effect.pre(() => {
+		if (loaded && own) {
+			const hidden = sideHidden;
+			untrack(() => saveHidden(hidden));
+		}
+	});
 
 	// the side image choice as the select shows it; default follows the level above
 	const SIDE_DEFAULT = 'default';
-	$: sideOptions = [
+	let sideOptions = $derived([
 		{ value: SIDE_DEFAULT, label: `Default (${inheritedHidden ? 'Hidden' : 'Shown'})` },
 		{ value: 'shown', label: 'Shown' },
 		{ value: 'hidden', label: 'Hidden' }
-	];
-	let sideChoice = SIDE_DEFAULT;
-	$: sideChoice = sideHidden === null ? SIDE_DEFAULT : sideHidden ? 'hidden' : 'shown';
+	]);
+	let sideChoice = $derived(sideHidden === null ? SIDE_DEFAULT : sideHidden ? 'hidden' : 'shown');
 	const onSideSelect = (v) => {
 		sideHidden = v === SIDE_DEFAULT ? null : v === 'hidden';
 	};
 
-	$: loginSrc = imageSrc(SLOT.loginLogo, resolved);
-	$: sideSrc = imageSrc(SLOT.loginSideImage, resolved);
-	$: headerSrc = imageSrc(SLOT.headerLogo, resolved);
-	$: showSide = !!sideSrc && !previewHidden;
+	let loginSrc = $derived(imageSrc(SLOT.loginLogo, resolved));
+	let sideSrc = $derived(imageSrc(SLOT.loginSideImage, resolved));
+	let headerSrc = $derived(imageSrc(SLOT.headerLogo, resolved));
+	let showSide = $derived(!!sideSrc && !previewHidden);
 
 	// the portal page colors in light and dark, as the portal draws them
 	const PREVIEW_MODES = [
@@ -284,7 +293,7 @@
 	];
 
 	// the two color fields, key is the textForm field
-	$: colorFields = [
+	let colorFields = $derived([
 		{
 			key: 'accentColor',
 			id: 'portal-branding-accent',
@@ -305,7 +314,7 @@
 			placeholder: inheritedPortal || previewAccent,
 			invalid: portalInvalid
 		}
-	];
+	]);
 
 	const slots = [
 		{ slot: 'header-logo', title: 'Header Logo', description: 'Shown in the portal header.' },
@@ -318,7 +327,10 @@
 	<div id="portal-branding">
 		<div class="flex flex-wrap gap-6">
 			<SettingsCard title="Title and Color">
-				<form class="flex flex-col flex-1" on:submit|preventDefault={onSaveText}>
+				<form class="flex flex-col flex-1" onsubmit={(e) => {
+					e.preventDefault();
+					onSaveText();
+				}}>
 					<TextField
 						id="portal-branding-title"
 						width="full"
@@ -334,7 +346,7 @@
 							<button
 								type="button"
 								id="portal-branding-title-default"
-								on:click={() => (textForm.title = '')}
+								onclick={() => (textForm.title = '')}
 								class="pc-focus rounded text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 								>Use default</button
 							>
@@ -350,7 +362,7 @@
 								aria-label="Pick {f.label.toLowerCase()}"
 								value={HEX.test(f.typed) ? f.typed.toLowerCase() : f.shown}
 								disabled={busy.text}
-								on:input={(e) => (textForm[f.key] = e.currentTarget.value)}
+								oninput={(e) => (textForm[f.key] = e.currentTarget.value)}
 								class="pc-focus h-9 w-12 rounded-md border border-gray-300 dark:border-gray-700 bg-transparent cursor-pointer"
 							/>
 							<input
@@ -368,7 +380,7 @@
 							{#if textForm[f.key]}
 								<button
 									type="button"
-									on:click={() => (textForm[f.key] = '')}
+									onclick={() => (textForm[f.key] = '')}
 									class="pc-focus rounded text-sm font-medium text-cta-blue dark:text-highlight-blue hover:underline"
 									>Use default</button
 								>
@@ -506,14 +518,14 @@
 						accept="image/png"
 						resets={false}
 						disabled={busy[s.slot]}
-						on:change={(e) => handleUpload(s.slot, e)}
+						onchange={(e) => handleUpload(s.slot, e)}
 					/>
 					<BrandingAdjust
 						display={displays[s.slot]}
 						disabled={busy[s.slot] || !src}
-						on:input={(e) => onAdjustInput(s.slot, e)}
-						on:change={(e) => onAdjustChange(s.slot, e)}
-						on:reset={() => onAdjustReset(s.slot)}
+						oninput={(e) => onAdjustInput(s.slot, e)}
+						onchange={(e) => onAdjustChange(s.slot, e)}
+						onreset={() => onAdjustReset(s.slot)}
 					/>
 					{#if s.slot === SLOT.loginSideImage && src}
 						<div id="portal-branding-side-hidden">
@@ -527,16 +539,13 @@
 							>
 						</div>
 					{/if}
-					<svelte:fragment slot="footer">
+					{#snippet footer()}
 						{#if ownsImage(s.slot, own)}
-							<Button
-								size="large"
-								disabled={busy[s.slot]}
-								on:click={() => handleReset(s.slot)}
+							<Button size="large" disabled={busy[s.slot]} onclick={() => handleReset(s.slot)}
 								>{isGlobal ? 'Remove image' : 'Use default'}</Button
 							>
 						{/if}
-					</svelte:fragment>
+					{/snippet}
 				</SettingsCard>
 			{/each}
 		</div>

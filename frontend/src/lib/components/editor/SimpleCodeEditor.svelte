@@ -14,25 +14,28 @@
 	} from '$lib/utils/vimClipboard.js';
 	import { setupProxyYamlCompletion } from '$lib/utils/proxyYamlCompletion.js';
 
-	export let value = '';
-	export let height = 'medium';
-	export let language = 'json';
-	export let placeholder = '';
-	export let showVimToggle = true;
-	export let showExpandButton = true; // control expand button visibility
-	export let enableProxyCompletion = false; // enable proxy YAML completion
-	export let externalVimMode = null; // allow external control of vim mode
-	export let readOnly = false; // view only: no editing, no vim, no expand
-	let localVimMode = externalVimMode !== null ? externalVimMode : $vimModeEnabled;
+	let {
+		value = $bindable(),
+		height = 'medium',
+		language = 'json',
+		placeholder = '',
+		showVimToggle = true,
+		showExpandButton = true, // control expand button visibility
+		enableProxyCompletion = false, // enable proxy YAML completion
+		externalVimMode = null, // allow external control of vim mode
+		readOnly = false // view only: no editing, no vim, no expand
+	} = $props();
+	if (value === undefined) value = '';
+	let localVimMode = $derived(externalVimMode !== null ? externalVimMode : $vimModeEnabled);
 
-	let editor = null;
-	let editorContainer = null;
+	let editor = $state.raw(null);
+	let editorContainer = $state(null);
 	let isDark = false;
-	let vimStatusBar = null;
-	let vimModeInstance = null;
+	let vimStatusBar = $state(null);
+	let vimModeInstance = $state.raw(null);
 	let proxyCompletionProvider = null;
-	let isDestroyed = false;
-	let isExpanded = false;
+	let isDestroyed = $state(false);
+	let isExpanded = $state(false);
 
 	const heightClasses = {
 		small: 'h-64',
@@ -172,9 +175,11 @@
 	});
 
 	// Watch for external value changes
-	$: if (editor && value !== undefined && editor.getValue() !== value) {
-		editor.setValue(value || '');
-	}
+	$effect(() => {
+		if (editor && value !== undefined && editor.getValue() !== value) {
+			editor.setValue(value || '');
+		}
+	});
 
 	const initializeVimMode = () => {
 		if (localVimMode && editor && !vimModeInstance && !isDestroyed) {
@@ -203,29 +208,26 @@
 		}
 	};
 
-	// sync with external vim mode control
-	$: if (externalVimMode !== null) {
-		localVimMode = externalVimMode;
-	} else {
-		localVimMode = $vimModeEnabled;
-	}
-
 	// Watch for vim mode changes
-	$: if (editor && !isDestroyed && typeof localVimMode === 'boolean') {
-		if (localVimMode && !vimModeInstance) {
-			// Wait for DOM updates to complete
-			tick().then(() => {
-				if (localVimMode && !vimModeInstance && !isDestroyed) {
-					initializeVimMode();
-				}
-			});
-		} else if (!localVimMode && vimModeInstance) {
-			destroyVimMode();
+	$effect.pre(() => {
+		if (editor && !isDestroyed && typeof localVimMode === 'boolean') {
+			if (localVimMode && !vimModeInstance) {
+				// Wait for DOM updates to complete
+				tick().then(() => {
+					if (localVimMode && !vimModeInstance && !isDestroyed) {
+						initializeVimMode();
+					}
+				});
+			} else if (!localVimMode && vimModeInstance) {
+				destroyVimMode();
+			}
 		}
-	}
+	});
 
-	let showExample = false;
-	$: hasToolbar = showVimToggle || showExpandButton || enableProxyCompletion || !!placeholder;
+	let showExample = $state(false);
+	let hasToolbar = $derived(
+		showVimToggle || showExpandButton || enableProxyCompletion || !!placeholder
+	);
 
 	const loadExample = () => {
 		if (editor && placeholder) {
@@ -253,7 +255,7 @@
 		role={isExpanded ? 'dialog' : undefined}
 		aria-modal={isExpanded ? 'true' : undefined}
 		aria-label={isExpanded ? 'Editor' : undefined}
-		on:keydown={(e) => {
+		onkeydown={(e) => {
 			if (isExpanded && e.key === 'Escape') {
 				e.stopPropagation();
 				isExpanded = false;
@@ -270,7 +272,7 @@
 				{#if showExpandButton}
 					<button
 						type="button"
-						on:click={() => (isExpanded = !isExpanded)}
+						onclick={() => (isExpanded = !isExpanded)}
 						aria-expanded={isExpanded}
 						class="h-8 inline-flex items-center justify-center gap-2 px-3 rounded-md border text-sm whitespace-nowrap cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600"
 					>
@@ -314,7 +316,7 @@
 				{#if placeholder && !isExpanded}
 					<button
 						type="button"
-						on:click={() => (showExample = !showExample)}
+						onclick={() => (showExample = !showExample)}
 						aria-expanded={showExample}
 						class="h-8 inline-flex items-center justify-center gap-2 px-3 rounded-md border text-sm whitespace-nowrap cursor-pointer transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cta-blue dark:focus-visible:ring-highlight-blue {showExample
 							? 'bg-cta-blue text-white border-cta-blue font-semibold hover:bg-active-blue'
@@ -373,7 +375,7 @@
 						>
 						<button
 							type="button"
-							on:click={loadExample}
+							onclick={loadExample}
 							class="pc-focus rounded-sm text-xs text-highlight-blue hover:underline"
 						>
 							Load example

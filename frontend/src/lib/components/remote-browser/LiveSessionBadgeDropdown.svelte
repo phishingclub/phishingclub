@@ -4,9 +4,9 @@
 	import { activeFormElement } from '$lib/store/activeFormElement';
 	import { scrollBarClassesVertical } from '$lib/utils/scrollbar';
 
-	export let victimConnected = false;
+	let { victimConnected = false, children } = $props();
 
-	let isMenuVisible = false;
+	let isMenuVisible = $state(false);
 	let menuX = 0;
 	let menuY = 0;
 	let menuRef = null;
@@ -97,14 +97,31 @@
 	};
 
 	onDestroy(_onDestroy);
+
+	// native listeners so stopPropagation keeps ending the event at the button,
+	// before the document listeners added in toggle
+	const buttonEvents = (node) => {
+		const onClick = (e) => {
+			e.stopPropagation();
+			e.preventDefault();
+			toggle(e);
+		};
+		node.addEventListener('click', onClick);
+		node.addEventListener('keydown', handleKeydown);
+		return {
+			destroy() {
+				node.removeEventListener('click', onClick);
+				node.removeEventListener('keydown', handleKeydown);
+			}
+		};
+	};
 </script>
 
 <div>
 	<button
 		bind:this={buttonRef}
 		class="pc-focus inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm text-sm leading-5 text-slate-700 transition-colors duration-150 hover:text-cta-blue dark:text-gray-200 dark:hover:text-highlight-blue"
-		on:click|stopPropagation|preventDefault={toggle}
-		on:keydown={handleKeydown}
+		use:buttonEvents
 	>
 		{#if victimConnected}
 			<span class="h-2 w-2 shrink-0 rounded-full {STATUS_DOTS.success} motion-safe:animate-pulse"></span>
@@ -124,7 +141,7 @@
 		class:hidden={!isMenuVisible}
 	>
 		<ul class="flex flex-col text-left">
-			<slot />
+			{@render children?.()}
 		</ul>
 	</div>
 </div>
