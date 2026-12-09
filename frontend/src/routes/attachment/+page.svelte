@@ -72,6 +72,7 @@
 
 	let attachments = $state.raw([]);
 	let attachmentsHasNextPage = $state(false);
+	let isTableLoading = $state(false);
 
 	// multi select
 	const selection = createTableSelection();
@@ -125,6 +126,7 @@
 	// component logic
 	const refreshAttachments = async () => {
 		try {
+			isTableLoading = true;
 			showIsLoading();
 			selection.clear();
 			const res = await api.attachment.getByContext(contextCompanyID, tableURLParams);
@@ -134,6 +136,7 @@
 			addToast('Failed to get attachments', 'Error');
 			console.error('failed to get attachments', e);
 		} finally {
+			isTableLoading = false;
 			hideIsLoading();
 		}
 	};
@@ -305,6 +308,7 @@
 	/>
 	<Table
 		selectable
+		isGhost={isTableLoading}
 		{headerState}
 		ontoggleAll={(detail) => selection.setPageSelection(selectablePageIds, detail)}
 		columns={[

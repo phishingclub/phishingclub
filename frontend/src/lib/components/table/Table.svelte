@@ -30,7 +30,7 @@
 		pagination = null,
 		sortable = [],
 		hasActions = true,
-		isGhost = false,
+		isGhost = undefined,
 		hasNextPage = true,
 		noSearch = false,
 		selectable = false,
@@ -52,6 +52,16 @@
 	// existing rows in place instead of tearing them down for a skeleton
 	let hasRenderedData = $state(false);
 	let showTimer = null;
+
+	// "No x found" is an answer, so it is only shown once the first load has
+	// finished. A table that does not report loading (isGhost undefined) is
+	// settled from the start. A reporting table settles when a load ends, when
+	// rows arrive, or when no load has started after a short grace period, so a
+	// table that never loads still shows its empty message.
+	const SETTLE_GRACE_MS = 400;
+	let settled = $state(untrack(() => isGhost === undefined));
+	let sawLoad = false;
+	let settleTimer = null;
 
 	const startBusy = () => {
 		if (busy || showTimer) {
@@ -79,8 +89,16 @@
 		}
 	});
 	$effect.pre(() => {
+		if (isGhost) {
+			sawLoad = true;
+		} else if (sawLoad) {
+			settled = true;
+		}
+	});
+	$effect.pre(() => {
 		if (hasData) {
 			hasRenderedData = true;
+			settled = true;
 		}
 	});
 
@@ -179,6 +197,8 @@
 	// behind the pinned actions column and no edge fade shows; on phones it keeps
 	// its width like a table with rows, or fixed columns squeeze the others to nothing
 	let isEmptyView = $derived(!hasData && !showSkeleton);
+	// first load not finished and nothing to show yet: neither skeleton nor empty message
+	let isPending = $derived(!hasData && !showSkeleton && !settled);
 	// an empty phone table without an actions column has nothing pinned to
 	// cover the extra columns, so it shows only the leading columns that fit
 	// (at least two) and fits the box with a round right end
@@ -208,6 +228,14 @@
 	let tableMinWidth = $derived(isEmptyView && (!isPhone || phoneEmptyFit) ? 0 : minTableWidth);
 
 	onMount(() => {
+		if (!settled) {
+			settleTimer = setTimeout(() => {
+				settleTimer = null;
+				if (!isGhost) {
+					settled = true;
+				}
+			}, SETTLE_GRACE_MS);
+		}
 		if (!pagination && sortable?.length) {
 			console.warn('You need to pass a pagination object to make the column sortable');
 		}
@@ -215,6 +243,7 @@
 
 	onDestroy(() => {
 		clearTimeout(showTimer);
+		clearTimeout(settleTimer);
 	});
 
 	let currentPage = $state(untrack(() => pagination && pagination.currentPage));
@@ -385,7 +414,11 @@
 								</TableRow>
 							{/each}
 						{:else}
-							{#if !hasData}
+							{#if isPending}
+								<tr aria-hidden="true">
+									<td colspan={columnsLength} class="px-4 py-12 sm:py-16"><div class="h-20"></div></td>
+								</tr>
+							{:else if !hasData}
 								<EmptyTableResult page={currentPage} {plural} colspan={columnsLength} />
 							{/if}
 							{@render children?.()}
