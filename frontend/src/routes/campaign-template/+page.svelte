@@ -1094,7 +1094,7 @@
 			{ column: 'API Sender', size: 'small' },
 			{ column: 'Before Landing Page', title: 'Before page', size: 'small' },
 			{ column: 'After Landing Page', title: 'After page', size: 'small' },
-			{ column: 'After landing page redirect URL', title: 'Redirect URL', size: 'small' },
+			{ column: 'After landing page redirect URL', title: 'Redirect URL', size: 'medium' },
 			{ column: 'Is complete', size: 'small', alignText: 'center' },
 			...(contextCompanyID ? [{ column: 'Scope', size: 'small' }] : [])
 		]}
