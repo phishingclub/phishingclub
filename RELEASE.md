@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.46.0] - 2026-12-10
+- Added company portal
+- Added experimental Postgres support
+- Added Bait Box install all
+- Added Bait Box setting to allow packages that run code
+- Added Bait Box image preview zoom and more filters
+- Added tags on templates, pages and emails, including Bait Box package tags
+- Added Remote Browser sandbox with fallback, egress guard and choice of installed browser
+- Added pinned and checksummed browser download for the Remote Browser
+- Added customizable time zone
+- Added page wait setting and desktop width page screenshots for reports
+- Added dateUnix, add, sub and div template functions, mul now takes any number
+- Added group rates for report charts
+- Added template domain and loop in report templates
+- Added editor keeps position on preview refresh
+- Added max of 100 rows per page in tables
+- Fix backup now includes branding files and more information in the modal
+- Fix disabled browser impersonation and cleaned out dependencies
+- Fix removed Bait Box beta tags.
+- Fix table row flash on quick load
+- Fix remote browser read the TLS fingerprint from a client header
+- Fix remote browser session could start for a closed campaign
+- Fix admin trusted IP header was read from any connection
+- Fix MFA codes had no attempt limit per account
+- Fix SCIM wrong tokens ran the slow hash check
+- Fix permissions checked late or not at all on QR, report PDF and recipient URL
+- Fix zip import could overwrite company assets
+- Fix API sender inserted recipient fields without escaping
+- Fix lure link could exhaust the server with browsers, proxy bodies and events
+- Fix device code tokens kept after capture, anonymize and recipient delete
+- Fix server log showed who interacted in anonymous campaigns
+- Fix save submitted data and anonymous options shown in red team mode
+- Fix Bait Box packages could install content of another type
+- Fix ACME HTTP-01 challenge not answered on the HTTP listener
+- Fix report images and screenshots taken before the page finished loading
+- Fix report sender and subject empty without screenshots
+- Fix report editor variable labels and preview sample data
+- Fix report file name now based on title with fallback
+- Fix campaign close cancelled a send in progress
+- Fix search ignored on lists without limit or sort
+- Fix recipient handles on program enrollment after lowercase migration
+- Fix long username panicked proxy request
+- Fix recipient uniqueness per company
+- Fix column header size on templates page
+- Fix create campaign modal overview boxes too narrow
+- Fix main modal tab issue
+- Bumped dependencies
+
 ## [1.45.0] - 2026-11-29
 - Added programs for continuous phishing simulation and awareness training
 - Added multiple templates per campaign
