@@ -63,6 +63,7 @@ func newPortalAuthFixture(t *testing.T) *portalAuthFixture {
 		},
 		PasswordVerifier: password.NewArgon2Verifier(),
 		PasswordHasher:   password.NewHasherWithDefaultValues(),
+		PasskeyService:   &Passkey{Common: common, Repository: &repository.Passkey{DB: base.db}},
 	}
 	base.hooks.SetSessionStore(auth)
 	f := &portalAuthFixture{portalFixture: base, auth: auth, sessions: sessions}
@@ -1245,5 +1246,123 @@ func TestPortalNetworkFilters(t *testing.T) {
 	// delete does after the policy
 	if err := allowDeny.DeleteByID(f.ctx, f.session, &c3Own); err != nil {
 		t.Fatalf("the list of a deleted policy: %v", err)
+	}
+}
+
+// TestPortalPasskeyOnlyUser checks a user with a passkey and no TOTP gets the
+// second factor step, never a setup that the password alone could finish,
+// signs in with the passkey on its host only, and can not remove the last
+// second factor
+func TestPortalPasskeyOnlyUser(t *testing.T) {
+	f := newPortalAuthFixture(t)
+	id := f.user("pat", data.RoleCompanyUser, &f.c1, false)
+	rp := mustRP(t, "portal.c1.test")
+	k := registerSoftKey(t, f.auth.PasskeyService, id, rp, "")
+	cl := client(f.host1)
+	cl.RequestHost = "portal.c1.test"
+
+	token, next, err := f.auth.Login(f.ctx, cl, "pat", testPortalPassword, "")
+	if err != nil || next != model.PortalStageTOTP {
+		t.Fatalf("login: next %q err %v", next, err)
+	}
+	if _, err := f.auth.GetTOTPSetup(f.ctx, cl, token); !errors.Is(err, ErrPortalSessionRefused) {
+		t.Fatalf("totp setup: %v", err)
+	}
+	if _, err := f.auth.BeginSetupPasskey(f.ctx, cl, token); !errors.Is(err, ErrPortalSessionRefused) {
+		t.Fatalf("passkey setup: %v", err)
+	}
+	methods, err := f.auth.LoginMFAMethods(f.ctx, cl, token)
+	if err != nil || methods.TOTP || !methods.Passkey {
+		t.Fatalf("methods: %+v %v", methods, err)
+	}
+	// a TOTP code is refused, from an empty secret or from a setup secret
+	// that was shown but never confirmed
+	if _, _, err := f.auth.LoginTOTP(f.ctx, cl, token, codeAt(t, "", 0)); !errors.Is(err, ErrPortalWrongCode) {
+		t.Fatalf("empty secret code: %v", err)
+	}
+	if err := f.users.SetupTOTP(f.ctx, &id, testPortalSecret, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.auth.LoginTOTP(f.ctx, cl, token, codeAt(t, testPortalSecret, 1)); !errors.Is(err, ErrPortalWrongCode) {
+		t.Fatalf("pending secret code: %v", err)
+	}
+	// a request host other than the portal host gets no ceremony
+	other := cl
+	other.RequestHost = "portal.c2.test"
+	if _, err := f.auth.BeginLoginPasskey(f.ctx, other, token); !errors.Is(err, ErrPortalBadRequest) {
+		t.Fatalf("other request host: %v", err)
+	}
+	c, err := f.auth.BeginLoginPasskey(f.ctx, cl, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, next, err := f.auth.LoginPasskey(f.ctx, cl, token, c.Ceremony, k.get(c, rp.ID, rp.Origin))
+	if err != nil || next != model.PortalLoginDone {
+		t.Fatalf("passkey login: next %q err %v", next, err)
+	}
+	ps, err := f.auth.Authenticate(f.ctx, full, cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.auth.PasskeyService.List(f.ctx, id)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("list: %d %v", len(rows), err)
+	}
+	if err := f.auth.RemovePasskey(f.ctx, ps, testPortalPassword, rows[0].ID); !errors.Is(err, ErrPortalLastFactor) {
+		t.Fatalf("remove last: %v", err)
+	}
+	if err := f.auth.RemovePasskey(f.ctx, ps, testPortalPassword, uuid.New()); !errors.Is(err, ErrPasskeyNotFound) {
+		t.Fatalf("remove unknown: %v", err)
+	}
+	// a passkey of another host can not sign in here, so the one of this
+	// host still can not be removed, and the other one can
+	registerSoftKey(t, f.auth.PasskeyService, id, mustRP(t, "portal.old.test"), "")
+	rows, err = f.auth.PasskeyService.List(f.ctx, id)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("list: %d %v", len(rows), err)
+	}
+	var here, old uuid.UUID
+	for _, row := range rows {
+		if row.RPID == "portal.c1.test" {
+			here = row.ID
+		} else {
+			old = row.ID
+		}
+	}
+	if err := f.auth.RemovePasskey(f.ctx, ps, testPortalPassword, here); !errors.Is(err, ErrPortalLastFactor) {
+		t.Fatalf("remove the only passkey of this host: %v", err)
+	}
+	if err := f.auth.RemovePasskey(f.ctx, ps, testPortalPassword, old); err != nil {
+		t.Fatalf("remove the passkey of another host: %v", err)
+	}
+}
+
+// TestPortalPasskeySetupClearsTOTPSecret checks the TOTP secret the setup
+// step showed is removed when the user sets up a passkey instead
+func TestPortalPasskeySetupClearsTOTPSecret(t *testing.T) {
+	f := newPortalAuthFixture(t)
+	id := f.user("sam", data.RoleCompanyUser, &f.c1, false)
+	rp := mustRP(t, "portal.c1.test")
+	cl := client(f.host1)
+	cl.RequestHost = "portal.c1.test"
+
+	token, next, err := f.auth.Login(f.ctx, cl, "sam", testPortalPassword, "")
+	if err != nil || next != model.PortalStageTOTPSetup {
+		t.Fatalf("login: next %q err %v", next, err)
+	}
+	setup, err := f.auth.GetTOTPSetup(f.ctx, cl, token)
+	if err != nil || setup.Secret == "" {
+		t.Fatalf("totp setup: %v", err)
+	}
+	c, err := f.auth.BeginSetupPasskey(f.ctx, cl, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := newSoftKey(t)
+	if _, _, err := f.auth.FinishSetupPasskey(f.ctx, cl, token, c.Ceremony, "", k.create(c, rp.ID, rp.Origin)); err != nil {
+		t.Fatal(err)
+	}
+	if row := f.storedUser(id); row.TOTPEnabled || row.TOTPSecret != "" || row.TOTPAuthURL != "" {
+		t.Fatalf("totp left after passkey setup: enabled %v secret %q", row.TOTPEnabled, row.TOTPSecret)
 	}
 }

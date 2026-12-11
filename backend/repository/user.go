@@ -196,6 +196,46 @@ func (r *User) GetMFARecoveryCode(
 	return dbUser.TOTPRecoveryCode, nil
 }
 
+// GetTOTPState gets the TOTP secret of a user and whether TOTP is enabled.
+// A secret with TOTP not enabled is one from a setup that was not finished.
+func (r *User) GetTOTPState(
+	ctx context.Context,
+	userID *uuid.UUID,
+) (string, bool, error) {
+	dbUser := &database.User{}
+	result := r.DB.WithContext(ctx).
+		Select("totp_secret", "totp_enabled").
+		Where("id = ?", userID.String()).
+		First(&dbUser)
+	if result.Error != nil {
+		return "", false, result.Error
+	}
+	return dbUser.TOTPSecret, dbUser.TOTPEnabled, nil
+}
+
+// ClearPendingTOTP removes the TOTP secret of a setup that was not finished.
+// A user whose TOTP is enabled is not changed.
+func (r *User) ClearPendingTOTP(
+	ctx context.Context,
+	userID *uuid.UUID,
+) error {
+	row := map[string]any{
+		"totp_secret":        "",
+		"totp_auth_url":      "",
+		"totp_recovery_code": "",
+	}
+	AddUpdatedAt(row)
+	result := r.DB.WithContext(ctx).
+		Model(&database.User{}).
+		Where("id = ?", userID.String()).
+		Where(clause.Eq{Column: clause.Column{Name: "totp_enabled"}, Value: false}).
+		Updates(row)
+	if result.Error != nil {
+		return errs.Wrap(result.Error)
+	}
+	return nil
+}
+
 // IsTOTPEnabled checks if TOTP is enabled for a user
 func (r *User) IsTOTPEnabled(
 	ctx context.Context,
@@ -369,7 +409,36 @@ func (r *User) DeleteByID(
 	if res.Error != nil {
 		return res.Error
 	}
-	return nil
+	return r.deletePasskeys(ctx, r.DB, id)
+}
+
+// deletePasskeys removes every passkey of a user
+func (r *User) deletePasskeys(ctx context.Context, db *gorm.DB, id *uuid.UUID) error {
+	res := db.WithContext(ctx).
+		Where(clause.Eq{Column: col(database.PASSKEY_TABLE, "user_id"), Value: id.String()}).
+		Delete(&database.Passkey{})
+	return errs.Wrap(res.Error)
+}
+
+// RemoveAllMFA removes the TOTP and every passkey of a user, so the user
+// sets up a second factor again at the next login
+func (r *User) RemoveAllMFA(ctx context.Context, id *uuid.UUID) error {
+	return r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		row := map[string]any{
+			"totp_enabled":       false,
+			"totp_secret":        "",
+			"totp_auth_url":      "",
+			"totp_recovery_code": "",
+		}
+		AddUpdatedAt(row)
+		res := tx.Model(&database.User{}).
+			Where(clause.Eq{Column: idCol(database.USER_TABLE), Value: id.String()}).
+			Updates(row)
+		if res.Error != nil {
+			return errs.Wrap(res.Error)
+		}
+		return r.deletePasskeys(ctx, tx, id)
+	})
 }
 
 // whereRoleIn keeps the users whose role has one of the names
@@ -1034,7 +1103,10 @@ func (r *User) DeleteCompanyUserByID(
 			"deleted_at":          now,
 			"updated_at":          now,
 		})
-	return errs.Wrap(res.Error)
+	if res.Error != nil {
+		return errs.Wrap(res.Error)
+	}
+	return r.deletePasskeys(ctx, r.DB, id)
 }
 
 // GetCompanyUserIDsByCompanyID returns the ids of every company admin row of

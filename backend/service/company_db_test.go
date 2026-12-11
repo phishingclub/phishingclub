@@ -106,6 +106,7 @@ func newDeleteFixture(t *testing.T) *deleteFixture {
 		&database.CompanyScimConfig{},
 		&database.Role{},
 		&database.User{},
+		&database.Passkey{},
 		&database.SMTPConfiguration{},
 		&database.Proxy{},
 		&database.OAuthProvider{},

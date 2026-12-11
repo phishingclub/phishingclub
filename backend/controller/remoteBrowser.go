@@ -1411,7 +1411,8 @@ func (m *RemoteBrowserController) runVictimSession(
 	}()
 
 	clientIP := utils.ExtractClientIP(req, m.IPTrust)
-	userAgent := req.UserAgent()
+	// saved events hold at most 255 characters, a longer header must not panic
+	userAgent := utils.Substring(req.UserAgent(), 0, maxUserAgentSaved)
 
 	// processEvent handles server-side effects for a RunEvent (DB writes, session state
 	// updates). Uses context.Background() so a victim disconnect does not cause DB writes
@@ -2528,6 +2529,9 @@ func (m *RemoteBrowserController) applyEventAnonymization(
 	}
 	event.Anonymize(nil)
 }
+
+// maxUserAgentSaved is the longest user agent stored on an event
+const maxUserAgentSaved = 255
 
 func (m *RemoteBrowserController) saveCaptureEvent(
 	ctx context.Context,

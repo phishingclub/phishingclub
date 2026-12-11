@@ -66,6 +66,10 @@ const (
 	ROUTE_V1_USER_MFA_TOTP_SETUP_VERIFY = "/api/v1/user/mfa/totp/setup/verify"
 	ROUTE_V1_USER_MFA_TOTP_VERIFY       = "/api/v1/user/mfa/totp/verify"
 	ROUTE_V1_USER_MFA_TOTP              = "/api/v1/user/mfa/totp"
+	ROUTE_V1_USER_MFA_PASSKEY           = "/api/v1/user/mfa/passkey"
+	ROUTE_V1_USER_MFA_PASSKEY_REGISTER  = "/api/v1/user/mfa/passkey/register"
+	ROUTE_V1_USER_MFA_PASSKEY_VERIFY    = "/api/v1/user/mfa/passkey/register/verify"
+	ROUTE_V1_USER_MFA_PASSKEY_REMOVE    = "/api/v1/user/mfa/passkey/:id/remove"
 	ROUTE_V1_QR_FROM_TOTP               = "/api/v1/qr/totp"
 	ROUTE_V1_QR_URL_TO_HTML             = "/api/v1/qr/html"
 	ROUTE_V1_PREVIEW                    = "/api/v1/preview"
@@ -479,6 +483,12 @@ func setupRoutes(
 		POST(ROUTE_V1_USER_MFA_TOTP_SETUP_VERIFY, middleware.LoginRateLimiter, middleware.SessionHandler, controllers.User.SetupVerifyTOTP).
 		POST(ROUTE_V1_USER_MFA_TOTP_VERIFY, middleware.LoginRateLimiter, middleware.SessionHandler, controllers.User.VerifyTOTP).
 		POST(ROUTE_V1_USER_MFA_TOTP, middleware.LoginRateLimiter, middleware.SessionHandler, controllers.User.DisableTOTP).
+		GET(ROUTE_V1_USER_MFA_PASSKEY, middleware.SessionHandler, controllers.User.ListPasskeys).
+		POST(ROUTE_V1_USER_MFA_PASSKEY_REGISTER, middleware.LoginRateLimiter, middleware.SessionHandler, controllers.User.BeginPasskeyRegister).
+		// the verify step only finishes a ceremony the throttled register
+		// step made after a password check, and a ceremony is used once
+		POST(ROUTE_V1_USER_MFA_PASSKEY_VERIFY, middleware.SessionHandler, controllers.User.FinishPasskeyRegister).
+		POST(ROUTE_V1_USER_MFA_PASSKEY_REMOVE, middleware.LoginRateLimiter, middleware.SessionHandler, controllers.User.RemovePasskey).
 		// qr
 		POST(ROUTE_V1_QR_FROM_TOTP, middleware.SessionHandler, controllers.QR.ToTOTPURL).
 		POST(ROUTE_V1_QR_URL_TO_HTML, middleware.SessionHandler, controllers.QR.ToHTML).

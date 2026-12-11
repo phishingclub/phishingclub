@@ -81,6 +81,7 @@ func newPortalAppFixture(t *testing.T) *portalAppFixture {
 		&database.Domain{},
 		&database.Role{},
 		&database.User{},
+		&database.Passkey{},
 		&database.Session{},
 		&database.CompanyPortalPolicy{},
 		&database.CompanyPortalPolicyAllowDeny{},
@@ -131,6 +132,7 @@ func newPortalAppFixture(t *testing.T) *portalAppFixture {
 		UserService:            &service.User{Common: common, UserRepository: users, TOTPReplayCache: service.NewTOTPReplayCache()},
 		PasswordVerifier:       password.NewArgon2Verifier(),
 		PasswordHasher:         password.NewHasherWithDefaultValues(),
+		PasskeyService:         &service.Passkey{Common: common, Repository: &repository.Passkey{DB: db}},
 	}
 	ssoRepo := &repository.CompanyPortalSSO{DB: db}
 	policy.SSORepository = ssoRepo
@@ -1020,9 +1022,11 @@ type portalReadFixture struct {
 	ids    map[string]uuid.UUID
 	cookie *http.Cookie
 	alice  uuid.UUID
-	calls  int
-	remote string
-	svc    *service.Portal
+	// bobPasskey is a passkey of a company admin of c2
+	bobPasskey uuid.UUID
+	calls      int
+	remote     string
+	svc        *service.Portal
 	// host is the portal host alice uses
 	host string
 	// attachments is the attachment folder of the previews
@@ -1178,8 +1182,14 @@ func newPortalReadFixture(t *testing.T) *portalReadFixture {
 		"view_programs": true, "view_recipients": true, "download_reports": true,
 	})
 	f.alice = base.user("alice", data.RoleCompanyUser, &c1)
-	base.user("bob", data.RoleCompanyUser, &c2)
+	bob := base.user("bob", data.RoleCompanyUser, &c2)
 	f.cookie = base.signIn("alice", "portal.c1.test", 0)
+	// a passkey of bob, which alice must not reach
+	f.bobPasskey = uuid.New()
+	f.create(&database.Passkey{
+		ID: &f.bobPasskey, CreatedAt: &f.now, UpdatedAt: &f.now, UserID: &bob,
+		Name: "bob key", RPID: "portal.c2.test", CredentialID: "bob-credential", Credential: "{}",
+	})
 	return f
 }
 
@@ -1395,7 +1405,8 @@ func (f *portalReadFixture) get(path string) *httptest.ResponseRecorder {
 func portalPublicRoute(path string) bool {
 	switch strings.TrimPrefix(path, ROUTE_PORTAL_V1) {
 	case ROUTE_PORTAL_LOGIN, ROUTE_PORTAL_LOGIN_TOTP, ROUTE_PORTAL_LOGIN_TOTP_SETUP, ROUTE_PORTAL_LOGIN_RENEW,
-		ROUTE_PORTAL_LOGIN_CANCEL,
+		ROUTE_PORTAL_LOGIN_CANCEL, ROUTE_PORTAL_LOGIN_MFA, ROUTE_PORTAL_LOGIN_PASSKEY, ROUTE_PORTAL_LOGIN_PASSKEY_BEGIN,
+		ROUTE_PORTAL_LOGIN_PASSKEY_SETUP, ROUTE_PORTAL_LOGIN_PASSKEY_SETUP_BEGIN,
 		ROUTE_PORTAL_SESSION_STATE:
 		return true
 	}
@@ -1477,8 +1488,14 @@ func (f *portalReadFixture) portalRouteCases(otherSession uuid.UUID) map[string]
 			foreign: with(v+ROUTE_PORTAL_ACCOUNT_SESSION_ID, otherSession, uuid.New()),
 		},
 		// no object and no list: they change only the signed in user
-		"POST " + v + ROUTE_PORTAL_LOGOUT:           {},
-		"POST " + v + ROUTE_PORTAL_ACCOUNT_PASSWORD: {},
+		"POST " + v + ROUTE_PORTAL_LOGOUT:                 {},
+		"POST " + v + ROUTE_PORTAL_ACCOUNT_PASSWORD:       {},
+		"GET " + v + ROUTE_PORTAL_ACCOUNT_PASSKEYS:        {own: []string{v + ROUTE_PORTAL_ACCOUNT_PASSKEYS}},
+		"POST " + v + ROUTE_PORTAL_ACCOUNT_PASSKEYS_BEGIN: {},
+		"POST " + v + ROUTE_PORTAL_ACCOUNT_PASSKEYS:       {},
+		"POST " + v + ROUTE_PORTAL_ACCOUNT_PASSKEY_REMOVE: {
+			foreign: with(v+ROUTE_PORTAL_ACCOUNT_PASSKEY_REMOVE, f.bobPasskey, uuid.New()),
+		},
 
 		"GET " + v + ROUTE_PORTAL_DASHBOARD: {own: []string{v + ROUTE_PORTAL_DASHBOARD}},
 		"GET " + v + ROUTE_PORTAL_CAMPAIGNS: {own: states(v + ROUTE_PORTAL_CAMPAIGNS)},

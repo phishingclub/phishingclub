@@ -73,6 +73,39 @@ func TestTOTPCodeUsedOnce(t *testing.T) {
 	}
 }
 
+// TestTOTPNeedsEnabled checks a code passes as a second factor only for a
+// user whose TOTP is enabled: not for an empty secret, whose codes anyone can
+// work out, and not for the secret of a setup that was not finished
+func TestTOTPNeedsEnabled(t *testing.T) {
+	f := newLoginAuditFixture(t)
+	if err := f.users.UserRepository.RemoveTOTP(f.ctx, &f.adminID); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := totp.GenerateCode("", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.users.CheckTOTP(f.ctx, &f.adminID, vo.NewString64Must(empty)); !errors.Is(err, errs.ErrUserWrongTOTP) {
+		t.Fatalf("empty secret: %v", err)
+	}
+	if err := f.users.CheckPendingTOTP(f.ctx, &f.adminID, vo.NewString64Must(empty)); !errors.Is(err, errs.ErrUserWrongTOTP) {
+		t.Fatalf("empty pending secret: %v", err)
+	}
+	if err := f.users.UserRepository.SetupTOTP(f.ctx, &f.adminID, loginTestSecret, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(loginTestSecret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.users.CheckTOTP(f.ctx, &f.adminID, vo.NewString64Must(code)); !errors.Is(err, errs.ErrUserWrongTOTP) {
+		t.Fatalf("pending secret as a second factor: %v", err)
+	}
+	if err := f.users.CheckPendingTOTP(f.ctx, &f.adminID, vo.NewString64Must(code)); err != nil {
+		t.Fatalf("pending secret at setup: %v", err)
+	}
+}
+
 // TestMFAWrongCodeLimit gives wrong codes at the same time, TOTP and recovery
 // codes mixed: only the allowed number is checked, then even the right code
 // is refused. Right codes do not use up attempts, and another account is not
@@ -315,6 +348,7 @@ func newLoginAuditFixture(t *testing.T) *loginAuditFixture {
 			&database.Role{},
 			&database.Company{},
 			&database.User{},
+			&database.Passkey{},
 			&database.Session{},
 			&database.CompanyScimConfig{},
 		),
@@ -383,6 +417,7 @@ func newLoginAuditFixture(t *testing.T) *loginAuditFixture {
 			UserRepository:   &repository.User{DB: db},
 			PasswordVerifier: password.NewArgon2Verifier(),
 			TOTPReplayCache:  NewTOTPReplayCache(),
+			PasskeyService:   &Passkey{Common: common, Repository: &repository.Passkey{DB: db}},
 		},
 		sessions: &Session{Common: common, SessionRepository: &repository.Session{DB: db}},
 		scim: &Scim{

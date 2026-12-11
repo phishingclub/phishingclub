@@ -164,8 +164,13 @@ func NewServices(
 		OptionRepository: repositories.Option,
 		DomainRepository: repositories.Domain,
 	}
+	passkeyService := &service.Passkey{
+		Common:     common,
+		Repository: repositories.Passkey,
+	}
 	userService := &service.User{
 		Common:            common,
+		PasskeyService:    passkeyService,
 		UserRepository:    repositories.User,
 		RoleRepository:    repositories.Role,
 		CompanyRepository: repositories.Company,
@@ -543,6 +548,7 @@ func NewServices(
 	allowDeny.PortalPolicyService = portalPolicy
 	companyAdmin := &service.CompanyAdmin{
 		Common:            common,
+		PasskeyService:    passkeyService,
 		UserRepository:    repositories.User,
 		RoleRepository:    repositories.Role,
 		CompanyRepository: repositories.Company,
@@ -562,6 +568,7 @@ func NewServices(
 		PasswordHasher:         utilities.PasswordHasher.WithPool(password.PortalPool),
 		SSORepository:          repositories.PortalSSO,
 		ProgramService:         program,
+		PasskeyService:         passkeyService,
 	}
 	portalHooks.SetSessionStore(portalAuth)
 	portalSSO := &service.PortalSSO{

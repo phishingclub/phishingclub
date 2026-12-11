@@ -28,6 +28,8 @@ type CompanyAdmin struct {
 	PasswordHasher    *password.Argon2Hasher
 	// PortalHooks ends the portal sessions of a changed company admin
 	PortalHooks *PortalHooks
+	// PasskeyService counts the passkeys of company admins
+	PasskeyService *Passkey
 }
 
 // CompanyAdminCreateRequest creates a company admin. Without a password and
@@ -195,10 +197,23 @@ func (s *CompanyAdmin) List(
 		s.Logger.Errorw("failed to list company admins", "error", err)
 		return nil, errs.Wrap(err)
 	}
+	ids := make([]uuid.UUID, 0, len(users.Rows))
+	for _, u := range users.Rows {
+		if id, err := u.ID.Get(); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	passkeys, err := s.PasskeyService.Repository.CountByUserIDs(ctx, ids)
+	if err != nil {
+		s.Logger.Errorw("failed to count company admin passkeys", "error", err)
+		return nil, errs.Wrap(err)
+	}
 	out := model.NewEmptyResult[model.CompanyAdmin]()
 	out.HasNextPage = users.HasNextPage
 	for _, u := range users.Rows {
-		out.Rows = append(out.Rows, model.ToCompanyAdmin(u))
+		admin := model.ToCompanyAdmin(u)
+		admin.Passkeys = passkeys[admin.ID]
+		out.Rows = append(out.Rows, admin)
 	}
 	// no audit on read
 	return out, nil
@@ -219,8 +234,15 @@ func (s *CompanyAdmin) Get(
 	if err != nil {
 		return nil, err
 	}
+	admin := model.ToCompanyAdmin(user)
+	n, err := s.PasskeyService.Count(ctx, admin.ID)
+	if err != nil {
+		s.Logger.Errorw("failed to count company admin passkeys", "error", err)
+		return nil, errs.Wrap(err)
+	}
+	admin.Passkeys = int(n)
 	// no audit on read
-	return model.ToCompanyAdmin(user), nil
+	return admin, nil
 }
 
 // Create makes a company admin of the company. It returns the id and the
@@ -416,8 +438,8 @@ func (s *CompanyAdmin) ResetPassword(
 	return "", nil
 }
 
-// ResetTOTP removes the TOTP of a company admin, who sets it up again at the
-// next login, and ends the portal sessions
+// ResetTOTP removes the TOTP and the passkeys of a company admin, who sets
+// up a second factor again at the next login, and ends the portal sessions
 func (s *CompanyAdmin) ResetTOTP(
 	ctx context.Context,
 	session *model.Session,
@@ -432,8 +454,8 @@ func (s *CompanyAdmin) ResetTOTP(
 	if _, err := s.target(ctx, companyID, userID); err != nil {
 		return err
 	}
-	if err := s.UserRepository.RemoveTOTP(ctx, userID); err != nil {
-		s.Logger.Errorw("failed to reset company admin TOTP", "error", err)
+	if err := s.UserRepository.RemoveAllMFA(ctx, userID); err != nil {
+		s.Logger.Errorw("failed to reset company admin MFA", "error", err)
 		return errs.Wrap(err)
 	}
 	if err := s.expireSessions(ctx, ae, userID); err != nil {

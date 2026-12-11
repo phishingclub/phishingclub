@@ -73,6 +73,30 @@ export class UserService {
 				throw new Error('Invalid login method.');
 			}
 		}
+		return await this.#afterLogin(res);
+	}
+
+	/**
+	 * login with a passkey
+	 *
+	 * @param {string} username
+	 * @param {string} password
+	 * @param {string} ceremony
+	 * @param {object} credential the answer of getPasskey
+	 * @returns {Promise<import('$lib/api/api').ApiResponse>}
+	 */
+	async loginPasskey(username, password, ceremony, credential) {
+		const res = await this.#apiClient.user.loginPasskey(username, password, ceremony, credential);
+		return await this.#afterLogin(res);
+	}
+
+	/**
+	 * keeps the logged in state when the login answer is a full login
+	 *
+	 * @param {import('$lib/api/api').ApiResponse} res
+	 * @returns {Promise<import('$lib/api/api').ApiResponse>}
+	 */
+	async #afterLogin(res) {
 		switch (res.statusCode) {
 			case 200: {
 				if (res.data.mfa) {

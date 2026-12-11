@@ -32,6 +32,7 @@ func SchemaTables() []any {
 		&database.Role{},
 		&database.User{},
 		&database.Session{},
+		&database.Passkey{},
 		&database.Recipient{},
 		&database.RecipientGroup{},
 		&database.RecipientGroupRecipient{},

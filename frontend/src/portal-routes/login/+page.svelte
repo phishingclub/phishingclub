@@ -1,7 +1,8 @@
 <script>
-	// Portal sign in. Steps: password, then TOTP (or TOTP setup on the first
-	// sign in). A temporary password from the operator is renewed after the
-	// TOTP code when TOTP is on, else before the TOTP setup; the page follows
+	// Portal sign in. Steps: password, then the second factor, a passkey or a
+	// TOTP code (or its setup on the first sign in). A temporary password from
+	// the operator is renewed after the second factor when one is set up, else
+	// before the setup; the page follows
 	// the next step the server answers. SSO is a browser navigation; its
 	// callback comes back here with a step or an error code in the query. On
 	// the shared login host the company is not known before sign in: the
@@ -24,6 +25,7 @@
 	import Button from '$lib/components/Button.svelte';
 	import ThemeToggle from '$lib/components/ThemeToggle.svelte';
 	import { addToast } from '$lib/store/toast';
+	import { createPasskey, getPasskey, passkeySupported } from '$lib/utils/webauthn.js';
 
 	const STEPS = ['password', 'totp', 'totp_setup', 'password_renew'];
 	const MIN_PASSWORD = 15;
@@ -59,6 +61,16 @@
 	let setupError = $state('');
 
 	let firstField = $state.raw();
+
+	const browserSupportsPasskeys = passkeySupported();
+	// the second factors of the totp step; null while loading
+	let mfaOptions = $state.raw(null);
+	let mfaLoadError = $state('');
+	// a passkey challenge fetched ahead, so the browser prompt opens right on the click
+	let passkeyChallenge = $state.raw(null);
+	let isPasskeyRunning = $state(false);
+	// the totp_setup step: '' while choosing, 'passkey' or 'app'
+	let setupMethod = $state('');
 
 	// email first SSO on the shared login host
 	let ssoEmail = $state('');
@@ -100,8 +112,17 @@
 		error = '';
 		code = '';
 		step = next;
+		passkeyChallenge = null;
+		if (next === 'totp') {
+			await loadMFA();
+		}
 		if (next === 'totp_setup') {
-			await loadSetup();
+			setupMethod = '';
+			if (browserSupportsPasskeys) {
+				preparePasskey('totp_setup');
+			} else {
+				await chooseApp();
+			}
 		}
 		focusFirst();
 	};
@@ -181,6 +202,108 @@
 		run(() => portalApi.login.password(username.trim(), password), 'Invalid credentials');
 
 	const submitTOTP = () => run(() => portalApi.login.totp(code.trim()), 'Invalid code');
+
+	// fetches a passkey challenge for the step, used once
+	const preparePasskey = async (forStep) => {
+		passkeyChallenge = null;
+		try {
+			const res =
+				forStep === 'totp'
+					? await portalApi.login.passkeyBegin()
+					: await portalApi.login.passkeySetupBegin();
+			if (step !== forStep || expired(res)) return;
+			if (res.success && res.data?.ceremony && res.data?.options) {
+				passkeyChallenge = res.data;
+			}
+		} catch (e) {
+			console.error('failed to start the passkey', e);
+		}
+	};
+
+	const loadMFA = async () => {
+		mfaOptions = null;
+		mfaLoadError = '';
+		try {
+			const res = await portalApi.login.mfa();
+			if (expired(res)) return;
+			if (!res.success || !res.data) {
+				mfaLoadError = messageFor(res, 'Sign in options failed to load');
+				return;
+			}
+			mfaOptions = { totp: res.data.totp === true, passkey: res.data.passkey === true };
+			if (mfaOptions.passkey && browserSupportsPasskeys) {
+				preparePasskey('totp');
+			}
+		} catch (e) {
+			console.error('failed to load the sign in options', e);
+			mfaLoadError = 'Sign in options failed to load';
+		}
+	};
+
+	// runs the browser passkey prompt and sends the answer, for the sign in
+	// or for the setup
+	const submitPasskey = async () => {
+		if (isSubmitting || isPasskeyRunning) return;
+		const forStep = step;
+		isPasskeyRunning = true;
+		error = '';
+		try {
+			let challenge = passkeyChallenge;
+			passkeyChallenge = null;
+			if (!challenge) {
+				await preparePasskey(forStep);
+				challenge = passkeyChallenge;
+				passkeyChallenge = null;
+			}
+			if (step !== forStep) return;
+			if (!challenge) {
+				error = 'Passkey not available, try again';
+				return;
+			}
+			let credential;
+			try {
+				credential =
+					forStep === 'totp'
+						? await getPasskey(challenge.options)
+						: await createPasskey(challenge.options);
+			} catch (e) {
+				error = e?.message || 'Passkey request failed';
+				preparePasskey(forStep);
+				return;
+			}
+			isPasskeyRunning = false;
+			await run(
+				() =>
+					forStep === 'totp'
+						? portalApi.login.passkey(challenge.ceremony, credential)
+						: portalApi.login.passkeySetup(challenge.ceremony, '', credential),
+				'Invalid passkey'
+			);
+			if (step === forStep && error) {
+				preparePasskey(forStep);
+			}
+		} finally {
+			isPasskeyRunning = false;
+		}
+	};
+
+	const chooseApp = async () => {
+		error = '';
+		setupMethod = 'app';
+		code = '';
+		await loadSetup();
+		focusFirst();
+	};
+
+	const chooseMethods = () => {
+		error = '';
+		setupMethod = '';
+		code = '';
+		if (!passkeyChallenge) {
+			preparePasskey('totp_setup');
+		}
+		focusFirst();
+	};
 
 	const submitDiscover = async () => {
 		const email = ssoEmail.trim();
@@ -311,7 +434,7 @@
 	const headings = {
 		password: 'Sign in',
 		totp: 'Verify',
-		totp_setup: 'Set up authenticator',
+		totp_setup: 'Set up MFA',
 		password_renew: 'New password'
 	};
 </script>
@@ -495,36 +618,128 @@
 							{/if}
 						{/if}
 					{:else if step === 'totp'}
-						<form onsubmit={onSubmit(submitTOTP)} class="flex flex-col gap-4" novalidate>
-							<div class="flex flex-col">
-								<label for="portal-totp" class={labelClass}>Authenticator code</label>
-								<input
-									id="portal-totp"
-									bind:this={firstField}
-									bind:value={code}
-									required
-									inputmode="numeric"
-									autocomplete="one-time-code"
-									maxlength="8"
-									aria-describedby="portal-totp-lost"
-									class="{inputClass} tracking-widest"
-								/>
-								<p id="portal-totp-lost" data-totp-lost class="mt-1 text-sm text-slate-500 dark:text-gray-400">
-									Lost your authenticator? Contact your administrator
+						<div class="flex flex-col gap-4">
+							{#if mfaLoadError}
+								<div class="text-sm text-slate-700 dark:text-gray-200" role="alert">
+									{mfaLoadError}
+									<button type="button" class="pc-focus portal-link ml-1 rounded-sm" onclick={loadMFA}
+										>Try again</button
+									>
+								</div>
+							{:else if !mfaOptions}
+								<p class="text-sm text-slate-500 dark:text-gray-400" role="status">Loading</p>
+							{:else}
+								{@const showPasskey = mfaOptions.passkey && browserSupportsPasskeys}
+								{#if showPasskey}
+									<button
+										type="button"
+										bind:this={firstField}
+										data-passkey-login
+										class={submitClass}
+										style={submitStyle}
+										disabled={isSubmitting || isPasskeyRunning}
+										onclick={submitPasskey}>Use passkey</button
+									>
+								{:else if mfaOptions.passkey && !mfaOptions.totp}
+									<p class="text-slate-700 dark:text-gray-200">
+										This browser can not use passkeys on this page.
+									</p>
+								{/if}
+								{#if mfaOptions.totp}
+									{#if showPasskey}
+										<div class="my-2 flex items-center gap-3 text-sm text-slate-500 dark:text-gray-400">
+											<span class="h-px flex-1 bg-gray-200 dark:bg-gray-700"></span>
+											<span>or</span>
+											<span class="h-px flex-1 bg-gray-200 dark:bg-gray-700"></span>
+										</div>
+									{/if}
+									<form onsubmit={onSubmit(submitTOTP)} class="flex flex-col gap-4" novalidate>
+										<div class="flex flex-col">
+											<label for="portal-totp" class={labelClass}>Authenticator code</label>
+											{#if showPasskey}
+												<input
+													id="portal-totp"
+													bind:value={code}
+													required
+													inputmode="numeric"
+													autocomplete="one-time-code"
+													maxlength="8"
+													aria-describedby="portal-totp-lost"
+													class="{inputClass} tracking-widest"
+												/>
+											{:else}
+												<input
+													id="portal-totp"
+													bind:this={firstField}
+													bind:value={code}
+													required
+													inputmode="numeric"
+													autocomplete="one-time-code"
+													maxlength="8"
+													aria-describedby="portal-totp-lost"
+													class="{inputClass} tracking-widest"
+												/>
+											{/if}
+											<p id="portal-totp-lost" data-totp-lost class="mt-1 text-sm text-slate-500 dark:text-gray-400">
+												Lost your authenticator? Contact your administrator
+											</p>
+										</div>
+										<button
+											type="submit"
+											class={showPasskey ? secondaryClass : `${submitClass} mt-4`}
+											style={showPasskey ? '' : submitStyle}
+											disabled={isSubmitting || isPasskeyRunning || !code.trim()}>Verify</button
+										>
+									</form>
+								{/if}
+								{#if !mfaOptions.totp && !mfaOptions.passkey}
+									<p class="text-slate-700 dark:text-gray-200" data-mfa-elsewhere>
+										Your passkey is registered on another address. Ask your administrator to reset
+										your sign in methods.
+									</p>
+								{/if}
+							{/if}
+							<div class="text-sm">
+								<button type="button" class="pc-focus portal-link rounded-sm" onclick={startOver}
+									>Start over</button
+								>
+							</div>
+						</div>
+					{:else if step === 'totp_setup' && setupMethod !== 'app'}
+						<div class="flex flex-col gap-4" data-mfa-choice>
+							<div>
+								<p class="font-semibold text-slate-800 dark:text-gray-100">Passkey (recommended)</p>
+								<p class="text-sm text-slate-600 dark:text-gray-300">
+									Works with the screen lock of your device or a security key.
 								</p>
 							</div>
 							<button
-								type="submit"
-								class="{submitClass} mt-4"
+								type="button"
+								bind:this={firstField}
+								data-passkey-setup
+								class={submitClass}
 								style={submitStyle}
-								disabled={isSubmitting || !code.trim()}>Verify</button
+								disabled={isSubmitting || isPasskeyRunning}
+								onclick={submitPasskey}>Set up passkey</button
+							>
+							<div class="my-2 flex items-center gap-3 text-sm text-slate-500 dark:text-gray-400">
+								<span class="h-px flex-1 bg-gray-200 dark:bg-gray-700"></span>
+								<span>or</span>
+								<span class="h-px flex-1 bg-gray-200 dark:bg-gray-700"></span>
+							</div>
+							<button
+								type="button"
+								data-app-setup
+								class={secondaryClass}
+								disabled={isSubmitting || isPasskeyRunning}
+								onclick={chooseApp}>Authenticator app</button
 							>
 							<div class="text-sm">
 								<button type="button" class="pc-focus portal-link rounded-sm" onclick={startOver}
 									>Start over</button
 								>
 							</div>
-						</form>
+						</div>
 					{:else if step === 'totp_setup'}
 						<form onsubmit={onSubmit(submitSetup)} class="flex flex-col gap-4" novalidate>
 							<p class="text-slate-700 dark:text-gray-200">Scan the QR code or enter the key in an authenticator app</p>
@@ -576,7 +791,12 @@
 									disabled={isSubmitting || !code.trim()}>Verify</button
 								>
 							{/if}
-							<div class="text-sm">
+							<div class="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+								{#if browserSupportsPasskeys}
+									<button type="button" class="pc-focus portal-link rounded-sm" onclick={chooseMethods}
+										>Use a passkey instead</button
+									>
+								{/if}
 								<button type="button" class="pc-focus portal-link rounded-sm" onclick={startOver}
 									>Start over</button
 								>

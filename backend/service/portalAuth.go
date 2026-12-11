@@ -105,11 +105,13 @@ func PortalHostFromContext(ctx context.Context) (PortalHost, bool) {
 	return h, true
 }
 
-// PortalClient is who sent a portal request
+// PortalClient is who sent a portal request. RequestHost is the host the
+// request was sent to, with its port, which a passkey origin needs.
 type PortalClient struct {
-	IP        string
-	UserAgent string
-	Host      PortalHost
+	IP          string
+	UserAgent   string
+	Host        PortalHost
+	RequestHost string
 }
 
 // PortalAuth is the company portal login and session service
@@ -130,6 +132,8 @@ type PortalAuth struct {
 	SSORepository *repository.CompanyPortalSSO
 	// ProgramService tells whether PDF reports are on for the install
 	ProgramService *Program
+	// PasskeyService holds the passkeys of company admins
+	PasskeyService *Passkey
 }
 
 // PasswordVerifier checks a password against a stored hash.
@@ -561,10 +565,15 @@ func (s *PortalAuth) prepareTOTPSetup(ctx context.Context, lu *repository.Portal
 	return errs.Wrap(s.UserRepository.SetupTOTP(ctx, &userID, key.Secret(), "", key.URL(), false))
 }
 
-// nextAfterPassword is the step after a password: TOTP when it is set up,
-// else its setup, with a new secret when fresh
+// nextAfterPassword is the step after a password: the second factor when
+// TOTP or a passkey is set up, else its setup, with a new TOTP secret when
+// fresh
 func (s *PortalAuth) nextAfterPassword(ctx context.Context, lu *repository.PortalLoginUser, host string, fresh bool) (string, error) {
-	if lu.User.TOTPEnabled {
+	hasMFA, err := s.hasMFA(ctx, lu)
+	if err != nil {
+		return "", err
+	}
+	if hasMFA {
 		return model.PortalStageTOTP, nil
 	}
 	if err := s.prepareTOTPSetup(ctx, lu, host, fresh); err != nil {
@@ -746,10 +755,14 @@ func (s *PortalAuth) Login(ctx context.Context, client PortalClient, username st
 	} else if !ok || !client.Host.allows(policy) {
 		return refuse("portalOff")
 	}
-	// with TOTP on, the code comes before a password renew, so a
+	// with a second factor set up, it comes before a password renew, so a
 	// temporary password alone can not set a new one
+	hasMFA, err := s.hasMFA(ctx, lu)
+	if err != nil {
+		return "", "", err
+	}
 	next := model.PortalStagePasswordRenew
-	if renew, rerr := lu.User.RequirePasswordRenew.Get(); lu.User.TOTPEnabled || rerr != nil || !renew {
+	if renew, rerr := lu.User.RequirePasswordRenew.Get(); hasMFA || rerr != nil || !renew {
 		next, err = s.nextAfterPassword(ctx, lu, client.Host.Host, false)
 		if err != nil {
 			return "", "", err
@@ -852,8 +865,10 @@ func (s *PortalAuth) GetTOTPSetup(ctx context.Context, client PortalClient, toke
 	if err != nil {
 		return nil, err
 	}
-	// a user who set up TOTP meanwhile signs in with it instead
-	if cs.user.User.TOTPEnabled {
+	// a user who set up a second factor meanwhile signs in with it instead
+	if hasMFA, err := s.hasMFA(ctx, cs.user); err != nil {
+		return nil, err
+	} else if hasMFA {
 		return nil, ErrPortalSessionRefused
 	}
 	userID := cs.row.UserID
@@ -903,7 +918,9 @@ func (s *PortalAuth) VerifyTOTPSetup(ctx context.Context, client PortalClient, t
 	}
 	ae := newPortalClientEvent("PortalAuth.SetupTOTP", client, &cs.row.UserID, cs.row.CompanyID)
 	defer s.auditDone(ae, &err)
-	if cs.user.User.TOTPEnabled {
+	if hasMFA, err := s.hasMFA(ctx, cs.user); err != nil {
+		return "", "", err
+	} else if hasMFA {
 		return "", "", ErrPortalSessionRefused
 	}
 	userID := cs.row.UserID
@@ -913,7 +930,7 @@ func (s *PortalAuth) VerifyTOTPSetup(ctx context.Context, client PortalClient, t
 		s.AuditLogNotAuthorized(ae)
 		return "", "", ErrPortalWrongCode
 	}
-	if err := s.UserService.CheckTOTP(ctx, &userID, token64); err != nil {
+	if err := s.UserService.CheckPendingTOTP(ctx, &userID, token64); err != nil {
 		if errors.Is(err, errs.ErrUserWrongTOTP) {
 			ae.Details["reason"] = "wrongCode"
 			s.AuditLogNotAuthorized(ae)
@@ -1053,23 +1070,12 @@ func (s *PortalAuth) ChangePassword(ctx context.Context, ps *model.PortalSession
 	userID := ps.User.ID.MustGet()
 	ae := newPortalEvent("PortalAuth.ChangePassword", ps.IP, &userID, ps.CompanyID)
 	defer s.auditDone(ae, &err)
-	stored, err := s.UserRepository.GetPasswordHashByID(ctx, &userID)
-	if err != nil {
-		return errs.Wrap(err)
-	}
-	hash := stored
-	if hash == "" || len(current) > portalMaxPasswordInput {
-		hash = password.DummyHash
-		current = ""
-	}
-	verified, verr := s.PasswordVerifier.VerifyContext(ctx, current, hash)
-	if errors.Is(verr, password.ErrBusy) {
-		return password.ErrBusy
-	}
-	if verr != nil || !verified || stored == "" {
-		ae.Details["reason"] = "wrongPassword"
-		s.AuditLogNotAuthorized(ae)
-		return ErrPortalWrongPassword
+	if err := s.checkCurrentPassword(ctx, userID, current); err != nil {
+		if errors.Is(err, ErrPortalWrongPassword) {
+			ae.Details["reason"] = "wrongPassword"
+			s.AuditLogNotAuthorized(ae)
+		}
+		return err
 	}
 	pw, verr := vo.NewReasonableLengthPassword(newPassword)
 	if verr != nil {

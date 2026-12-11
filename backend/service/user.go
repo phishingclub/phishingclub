@@ -43,6 +43,8 @@ type User struct {
 	// SessionRepository ends the other sessions of a user whose password
 	// changed
 	SessionRepository *repository.Session
+	// PasskeyService holds the passkeys of the user
+	PasskeyService *Passkey
 }
 
 // Create creates a new user
@@ -848,6 +850,14 @@ func (u *User) DisableTOTPWithRecoveryCode(
 		u.AuditLogNotAuthorized(ae)
 		return errs.ErrUserWrongRecoveryCode
 	}
+	// the recovery code is for a user who lost every second factor, so the
+	// passkeys go too, else the next login asks for one again
+	passkeys, err := u.PasskeyService.RemoveAll(ctx, *userID)
+	if err != nil {
+		u.Logger.Errorw("failed to remove passkeys after a recovery code", "error", err)
+		return err
+	}
+	ae.Details["passkeysRemoved"] = passkeys
 	u.AuditLogAuthorized(ae)
 	return nil
 }
@@ -873,11 +883,32 @@ func (u *User) CheckTOTPToDisable(
 	return err
 }
 
-// CheckTOTP verifies a TOTP token
+// CheckTOTP verifies a TOTP token against the TOTP of a user who has TOTP
+// enabled. A user without enabled TOTP never passes, also when a setup left a
+// secret behind: the second factor of such a user is a passkey.
 func (u *User) CheckTOTP(
 	ctx context.Context,
 	userID *uuid.UUID,
 	token *vo.String64,
+) error {
+	return u.checkTOTP(ctx, userID, token, true)
+}
+
+// CheckPendingTOTP verifies a TOTP token against the secret of a setup that
+// is not finished yet. A user who has TOTP enabled never passes.
+func (u *User) CheckPendingTOTP(
+	ctx context.Context,
+	userID *uuid.UUID,
+	token *vo.String64,
+) error {
+	return u.checkTOTP(ctx, userID, token, false)
+}
+
+func (u *User) checkTOTP(
+	ctx context.Context,
+	userID *uuid.UUID,
+	token *vo.String64,
+	enabled bool,
 ) error {
 	giveBack, ok := takeMFAAttempt(userID.String())
 	if !ok {
@@ -885,7 +916,7 @@ func (u *User) CheckTOTP(
 		return errs.ErrUserMFATooManyAttempts
 	}
 	// get the secret
-	secret, _, err := u.UserRepository.GetTOTP(
+	secret, isEnabled, err := u.UserRepository.GetTOTPState(
 		ctx,
 		userID,
 	)
@@ -893,6 +924,11 @@ func (u *User) CheckTOTP(
 		giveBack()
 		u.Logger.Errorw("failed to verify TOTP - failed to get TOTP", "error", err)
 		return err
+	}
+	// an empty secret gives codes anyone can work out, so it never passes
+	if isEnabled != enabled || secret == "" {
+		u.Logger.Debug("failed to verify TOTP - no TOTP of this kind")
+		return errs.ErrUserWrongTOTP
 	}
 	// verify the token, then use it up: of two requests with the same valid
 	// token only one passes

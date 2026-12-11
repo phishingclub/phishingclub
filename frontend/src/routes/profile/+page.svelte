@@ -23,6 +23,9 @@
 	import Alert from '$lib/components/Alert.svelte';
 	import FormFooter from '$lib/components/FormFooter.svelte';
 	import { onClickCopy } from '$lib/utils/common';
+	import Note from '$lib/components/Note.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
+	import { createPasskey, passkeySupported } from '$lib/utils/webauthn.js';
 
 	// same footer row as SettingsCard so profile and settings buttons line up
 	const footerClass = 'mt-auto pt-6 flex justify-end';
@@ -83,6 +86,21 @@
 
 	let hasPassword = $state(false);
 
+	// passkeys
+	let passkeys = $state.raw([]);
+	let passkeyHost = $state('');
+	// false when the admin is opened on an IP address
+	let passkeyHostSupported = $state(true);
+	const browserSupportsPasskeys = passkeySupported();
+	let isAddPasskeyModalVisible = $state(false);
+	let isRemovePasskeyModalVisible = $state(false);
+	let isPasskeySubmitting = $state(false);
+	let passkeyAddError = $state('');
+	let passkeyRemoveError = $state('');
+	let passkeyRemoveTarget = $state.raw(null);
+	let addPasskeyFormValues = $state({ password: '', name: '' });
+	let removePasskeyFormValues = $state({ password: '' });
+
 	// component logic
 	const resetMFAValues = () => {
 		mfaSetupFormValues.password = '';
@@ -98,6 +116,7 @@
 		showIsLoading();
 		await refreshUser();
 		await refreshIsMFAEnabled();
+		await refreshPasskeys();
 		await refreshMaskeAPIKey();
 		hideIsLoading();
 		isInitiallyLoaded = true;
@@ -355,6 +374,119 @@
 		isDisableMFAModalVisible = false;
 		resetMFAValues();
 	};
+
+	const refreshPasskeys = async () => {
+		try {
+			const res = await api.user.getPasskeys();
+			if (!res.success) {
+				throw res.error;
+			}
+			passkeys = res.data?.passkeys ?? [];
+			passkeyHost = res.data?.host ?? '';
+			passkeyHostSupported = res.data?.supported !== false;
+		} catch (err) {
+			console.error('failed to load passkeys', err);
+			addToast('Failed to load passkeys', 'Error');
+		}
+	};
+
+	const formatDate = (value) => {
+		if (!value) {
+			return '';
+		}
+		const d = new Date(value);
+		return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+	};
+
+	const openAddPasskeyModal = () => {
+		addPasskeyFormValues.password = '';
+		addPasskeyFormValues.name = '';
+		passkeyAddError = '';
+		isAddPasskeyModalVisible = true;
+	};
+
+	const closeAddPasskeyModal = () => {
+		isAddPasskeyModalVisible = false;
+		addPasskeyFormValues.password = '';
+		addPasskeyFormValues.name = '';
+		passkeyAddError = '';
+	};
+
+	const onSubmitAddPasskey = async () => {
+		passkeyAddError = '';
+		isPasskeySubmitting = true;
+		try {
+			const begin = await api.user.registerPasskey(addPasskeyFormValues.password);
+			if (!begin.success) {
+				passkeyAddError = begin.error;
+				return;
+			}
+			let credential;
+			try {
+				credential = await createPasskey(begin.data.options);
+			} catch (e) {
+				passkeyAddError = e?.message || 'Passkey request failed';
+				return;
+			}
+			const res = await api.user.registerPasskeyVerify(
+				begin.data.ceremony,
+				addPasskeyFormValues.name.trim(),
+				credential
+			);
+			if (!res.success) {
+				passkeyAddError = res.error;
+				return;
+			}
+			addToast('Passkey added', 'Success');
+			closeAddPasskeyModal();
+			refreshPasskeys();
+		} catch (e) {
+			addToast('Failed to add passkey', 'Error');
+			console.error('failed to add passkey', e);
+		} finally {
+			isPasskeySubmitting = false;
+		}
+	};
+
+	const openRemovePasskeyModal = (passkey) => {
+		passkeyRemoveTarget = passkey;
+		removePasskeyFormValues.password = '';
+		passkeyRemoveError = '';
+		isRemovePasskeyModalVisible = true;
+	};
+
+	const closeRemovePasskeyModal = () => {
+		isRemovePasskeyModalVisible = false;
+		passkeyRemoveTarget = null;
+		removePasskeyFormValues.password = '';
+		passkeyRemoveError = '';
+	};
+
+	const onSubmitRemovePasskey = async () => {
+		if (!passkeyRemoveTarget) {
+			return;
+		}
+		passkeyRemoveError = '';
+		isPasskeySubmitting = true;
+		try {
+			const res = await api.user.removePasskey(
+				passkeyRemoveTarget.id,
+				removePasskeyFormValues.password
+			);
+			if (!res.success) {
+				passkeyRemoveError = res.error;
+				return;
+			}
+			addToast('Passkey removed', 'Success');
+			closeRemovePasskeyModal();
+			refreshPasskeys();
+		} catch (e) {
+			addToast('Failed to remove passkey', 'Error');
+			console.error('failed to remove passkey', e);
+		} finally {
+			isPasskeySubmitting = false;
+		}
+	};
 </script>
 
 <HeadTitle title="Profile" />
@@ -493,6 +625,66 @@
 					{/if}
 				</SettingsCard>
 
+				<SettingsCard
+					title="Passkeys"
+					description={hasPassword
+						? 'Sign in with your device screen lock or a security key instead of a code.'
+						: ''}
+				>
+					{#if hasPassword}
+						{#if passkeys.length}
+							<ul class="divide-y divide-gray-200 dark:divide-gray-700 text-sm" data-passkeys>
+								{#each passkeys as passkey (passkey.id)}
+									<li class="flex items-start justify-between gap-4 py-3">
+										<div class="min-w-0">
+											<p
+												class="font-semibold text-gray-700 dark:text-gray-100 break-words"
+												title={passkey.name}
+											>
+												{passkey.name}
+											</p>
+											<p class="text-gray-500 dark:text-gray-400 break-all">
+												Registered for {passkey.rpId}
+											</p>
+											<p class="text-gray-500 dark:text-gray-400">
+												Added {formatDate(passkey.createdAt)}, last used
+												{#if passkey.lastUsedAt}
+													<RelativeTime value={passkey.lastUsedAt} />
+												{:else}
+													never
+												{/if}
+											</p>
+										</div>
+										<button
+											type="button"
+											class="pc-focus shrink-0 rounded-sm text-sm font-semibold uppercase text-red-700 dark:text-red-400 hover:underline"
+											onclick={() => openRemovePasskeyModal(passkey)}>Remove</button
+										>
+									</li>
+								{/each}
+							</ul>
+						{:else}
+							<p class={noteClass}>No passkeys added.</p>
+						{/if}
+						{#if !passkeyHostSupported}
+							<Note boxed class="mt-4">
+								Passkeys need the admin to be opened on a domain name with a dot, such as
+								admin.example.com. {passkeyHost} can not hold a passkey.
+							</Note>
+						{:else if !browserSupportsPasskeys}
+							<Note boxed class="mt-4">This browser can not use passkeys on this page.</Note>
+						{:else}
+							<div class={footerClass}>
+								<Button size={'large'} type="button" onclick={openAddPasskeyModal}
+									>Add passkey</Button
+								>
+							</div>
+						{/if}
+					{:else}
+						<p class={noteClass}>MFA is managed through your SSO provider.</p>
+					{/if}
+				</SettingsCard>
+
 				<SettingsCard title="API Access">
 					<Form fullHeight fullWidth onsubmit={onClickCreateAPIKey}>
 						{#if !!apiKey.length}
@@ -554,6 +746,78 @@
 				<FormFooter closeModal={closeDisableMFAModal} okText="Disable MFA" />
 			</FormGrid>
 		</Modal>
+		<Modal
+			bind:visible={isAddPasskeyModalVisible}
+			headerText="Add passkey"
+			onClose={closeAddPasskeyModal}
+			isSubmitting={isPasskeySubmitting}
+		>
+			<FormGrid onsubmit={onSubmitAddPasskey} isSubmitting={isPasskeySubmitting}>
+				<FormColumns>
+					<FormColumn>
+						<div class="space-y-4 w-full">
+							<p class="text-sm text-gray-700 dark:text-gray-300">
+								Confirm your password. Your browser then asks you to create the passkey.
+							</p>
+							<PasswordField
+								required
+								minLength={16}
+								maxLength={64}
+								width="full"
+								bind:value={addPasskeyFormValues.password}>Password</PasswordField
+							>
+							<TextField
+								optional
+								maxLength={64}
+								width="full"
+								placeholder="e.g. Work laptop"
+								bind:value={addPasskeyFormValues.name}>Name</TextField
+							>
+							<FormError message={passkeyAddError} />
+						</div>
+					</FormColumn>
+				</FormColumns>
+				<FormFooter
+					closeModal={closeAddPasskeyModal}
+					isSubmitting={isPasskeySubmitting}
+					okText="Add passkey"
+				/>
+			</FormGrid>
+		</Modal>
+
+		<Modal
+			bind:visible={isRemovePasskeyModalVisible}
+			headerText="Remove passkey"
+			onClose={closeRemovePasskeyModal}
+			isSubmitting={isPasskeySubmitting}
+		>
+			<FormGrid onsubmit={onSubmitRemovePasskey} isSubmitting={isPasskeySubmitting}>
+				<FormColumns>
+					<FormColumn>
+						<div class="space-y-4 w-full">
+							<p class="text-sm text-gray-700 dark:text-gray-300">
+								Removes <span class="font-semibold">{passkeyRemoveTarget?.name}</span>. Confirm with
+								your password.
+							</p>
+							<PasswordField
+								required
+								minLength={16}
+								maxLength={64}
+								width="full"
+								bind:value={removePasskeyFormValues.password}>Password</PasswordField
+							>
+							<FormError message={passkeyRemoveError} />
+						</div>
+					</FormColumn>
+				</FormColumns>
+				<FormFooter
+					closeModal={closeRemovePasskeyModal}
+					isSubmitting={isPasskeySubmitting}
+					okText="Remove"
+				/>
+			</FormGrid>
+		</Modal>
+
 		<!--
 		bind:visible={isMFASetupModalVisible}
 		-->

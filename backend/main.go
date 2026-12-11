@@ -772,9 +772,9 @@ func interactiveAccountRecovery(repositories *app.Repositories, utils *app.Utili
 	}
 	// remove any SSO or TOTP related data
 	user.SSOID = nullable.NewNullableWithValue("")
-	err = repositories.User.RemoveTOTP(context.TODO(), &uid)
+	err = repositories.User.RemoveAllMFA(context.TODO(), &uid)
 	if err != nil {
-		_, _ = fmt.Println("Failed to remove TOTP:", err)
+		_, _ = fmt.Println("Failed to remove TOTP and passkeys:", err)
 	}
 	err = repositories.User.UpdateUserToNoSSO(context.TODO(), &uid)
 	if err != nil {

@@ -26,23 +26,31 @@ import (
 
 // portal API routes
 const (
-	ROUTE_PORTAL_V1                 = "/api/portal/v1"
-	ROUTE_PORTAL_LOGIN              = "/login"
-	ROUTE_PORTAL_LOGIN_TOTP         = "/login/totp"
-	ROUTE_PORTAL_LOGIN_TOTP_SETUP   = "/login/totp-setup"
-	ROUTE_PORTAL_LOGIN_RENEW        = "/login/password-renew"
-	ROUTE_PORTAL_LOGIN_CANCEL       = "/login/cancel"
-	ROUTE_PORTAL_LOGOUT             = "/logout"
-	ROUTE_PORTAL_SESSION            = "/session"
-	ROUTE_PORTAL_SESSION_STATE      = "/session/state"
-	ROUTE_PORTAL_ACCOUNT_PASSWORD   = "/account/password"
-	ROUTE_PORTAL_ACCOUNT_SESSIONS   = "/account/sessions"
-	ROUTE_PORTAL_ACCOUNT_SESSION_ID = "/account/sessions/:id"
-	ROUTE_PORTAL_BRANDING           = "/branding"
-	ROUTE_PORTAL_BRANDING_IMAGE     = "/branding/image/:slot"
-	ROUTE_PORTAL_SSO_LOGIN          = "/sso/login"
-	ROUTE_PORTAL_SSO_CALLBACK       = "/sso/callback/:companyID"
-	ROUTE_PORTAL_SSO_DISCOVER       = "/sso/discover"
+	ROUTE_PORTAL_V1                        = "/api/portal/v1"
+	ROUTE_PORTAL_LOGIN                     = "/login"
+	ROUTE_PORTAL_LOGIN_TOTP                = "/login/totp"
+	ROUTE_PORTAL_LOGIN_TOTP_SETUP          = "/login/totp-setup"
+	ROUTE_PORTAL_LOGIN_RENEW               = "/login/password-renew"
+	ROUTE_PORTAL_LOGIN_CANCEL              = "/login/cancel"
+	ROUTE_PORTAL_LOGIN_MFA                 = "/login/mfa"
+	ROUTE_PORTAL_LOGIN_PASSKEY             = "/login/passkey"
+	ROUTE_PORTAL_LOGIN_PASSKEY_BEGIN       = "/login/passkey/begin"
+	ROUTE_PORTAL_LOGIN_PASSKEY_SETUP       = "/login/passkey-setup"
+	ROUTE_PORTAL_LOGIN_PASSKEY_SETUP_BEGIN = "/login/passkey-setup/begin"
+	ROUTE_PORTAL_ACCOUNT_PASSKEYS          = "/account/passkeys"
+	ROUTE_PORTAL_ACCOUNT_PASSKEYS_BEGIN    = "/account/passkeys/begin"
+	ROUTE_PORTAL_ACCOUNT_PASSKEY_REMOVE    = "/account/passkeys/:id/remove"
+	ROUTE_PORTAL_LOGOUT                    = "/logout"
+	ROUTE_PORTAL_SESSION                   = "/session"
+	ROUTE_PORTAL_SESSION_STATE             = "/session/state"
+	ROUTE_PORTAL_ACCOUNT_PASSWORD          = "/account/password"
+	ROUTE_PORTAL_ACCOUNT_SESSIONS          = "/account/sessions"
+	ROUTE_PORTAL_ACCOUNT_SESSION_ID        = "/account/sessions/:id"
+	ROUTE_PORTAL_BRANDING                  = "/branding"
+	ROUTE_PORTAL_BRANDING_IMAGE            = "/branding/image/:slot"
+	ROUTE_PORTAL_SSO_LOGIN                 = "/sso/login"
+	ROUTE_PORTAL_SSO_CALLBACK              = "/sso/callback/:companyID"
+	ROUTE_PORTAL_SSO_DISCOVER              = "/sso/discover"
 )
 
 // portal read API routes
@@ -309,6 +317,11 @@ func NewPortalEngine(
 	v1.POST(ROUTE_PORTAL_LOGIN_TOTP_SETUP, loginLimit, ctrl.VerifyTOTPSetup)
 	v1.POST(ROUTE_PORTAL_LOGIN_RENEW, loginLimit, ctrl.RenewPassword)
 	v1.POST(ROUTE_PORTAL_LOGIN_CANCEL, loginLimit, ctrl.CancelLogin)
+	v1.GET(ROUTE_PORTAL_LOGIN_MFA, loginLimit, ctrl.LoginMFA)
+	v1.POST(ROUTE_PORTAL_LOGIN_PASSKEY_BEGIN, loginLimit, ctrl.BeginLoginPasskey)
+	v1.POST(ROUTE_PORTAL_LOGIN_PASSKEY, loginLimit, ctrl.LoginPasskey)
+	v1.POST(ROUTE_PORTAL_LOGIN_PASSKEY_SETUP_BEGIN, loginLimit, ctrl.BeginSetupPasskey)
+	v1.POST(ROUTE_PORTAL_LOGIN_PASSKEY_SETUP, loginLimit, ctrl.FinishSetupPasskey)
 	// SSO, browser navigations without the X-Portal header
 	ssoCtrl := &controller.PortalSSO{
 		Common:           ctrl.Common,
@@ -338,6 +351,10 @@ func NewPortalEngine(
 	authed.POST(ROUTE_PORTAL_ACCOUNT_PASSWORD, loginLimit, ctrl.ChangePassword)
 	authed.GET(ROUTE_PORTAL_ACCOUNT_SESSIONS, ctrl.Sessions)
 	authed.DELETE(ROUTE_PORTAL_ACCOUNT_SESSION_ID, ctrl.RevokeSession)
+	authed.GET(ROUTE_PORTAL_ACCOUNT_PASSKEYS, ctrl.Passkeys)
+	authed.POST(ROUTE_PORTAL_ACCOUNT_PASSKEYS_BEGIN, loginLimit, ctrl.BeginAddPasskey)
+	authed.POST(ROUTE_PORTAL_ACCOUNT_PASSKEYS, loginLimit, ctrl.AddPasskey)
+	authed.POST(ROUTE_PORTAL_ACCOUNT_PASSKEY_REMOVE, loginLimit, ctrl.RemovePasskey)
 	addPortalReadRoutes(authed, &controller.PortalRead{
 		Common:        controller.Common{Response: response, Logger: logger},
 		PortalService: services.Portal,

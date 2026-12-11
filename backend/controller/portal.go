@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -65,9 +66,10 @@ func (c *Portal) portalClient(g *gin.Context) (service.PortalClient, bool) {
 		return service.PortalClient{}, false
 	}
 	return service.PortalClient{
-		IP:        g.ClientIP(),
-		UserAgent: g.Request.UserAgent(),
-		Host:      host,
+		IP:          g.ClientIP(),
+		UserAgent:   g.Request.UserAgent(),
+		Host:        host,
+		RequestHost: g.Request.Host,
 	}, true
 }
 
@@ -108,8 +110,14 @@ func (c *Portal) handlePortalError(g *gin.Context, err error) bool {
 		errors.Is(err, service.ErrPortalWrongCode),
 		errors.Is(err, service.ErrPortalWrongPassword),
 		errors.Is(err, service.ErrPortalPasswordRule),
-		errors.Is(err, service.ErrPortalBadRequest):
+		errors.Is(err, service.ErrPortalBadRequest),
+		errors.Is(err, service.ErrPortalLastFactor),
+		errors.Is(err, service.ErrPasskeyInvalid),
+		errors.Is(err, service.ErrPasskeyHost),
+		errors.Is(err, service.ErrPasskeyLimit):
 		c.Response.BadRequestMessage(g, err.Error())
+	case errors.Is(err, service.ErrPasskeyNotFound):
+		c.Response.NotFound(g)
 	case errors.Is(err, errs.ErrUserMFATooManyAttempts):
 		c.Response.TooManyRequests(g, "Too many attempts, try again in a few minutes")
 	case errors.Is(err, password.ErrBusy):
@@ -351,4 +359,158 @@ func (c *Portal) SessionState(g *gin.Context) {
 		return
 	}
 	c.Response.OK(g, &portalSessionState{SignedIn: signedIn})
+}
+
+type portalPasskeyRequest struct {
+	Ceremony   string          `json:"ceremony"`
+	Name       string          `json:"name"`
+	Credential json.RawMessage `json:"credential"`
+}
+
+type portalPasswordRequest struct {
+	Password string `json:"password"`
+}
+
+// LoginMFA tells the second factor step which methods it can use
+func (c *Portal) LoginMFA(g *gin.Context) {
+	client, ok := c.portalClient(g)
+	if !ok {
+		return
+	}
+	out, err := c.PortalAuthService.LoginMFAMethods(g.Request.Context(), client, portalToken(g))
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	c.Response.OK(g, out)
+}
+
+// BeginLoginPasskey starts the passkey ceremony of the second factor step
+func (c *Portal) BeginLoginPasskey(g *gin.Context) {
+	client, ok := c.portalClient(g)
+	if !ok {
+		return
+	}
+	out, err := c.PortalAuthService.BeginLoginPasskey(g.Request.Context(), client, portalToken(g))
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	c.Response.OK(g, out)
+}
+
+// LoginPasskey checks the passkey of the second factor step
+func (c *Portal) LoginPasskey(g *gin.Context) {
+	client, ok := c.portalClient(g)
+	if !ok {
+		return
+	}
+	var req portalPasskeyRequest
+	if !c.handleParseRequest(g, &req) {
+		return
+	}
+	token, next, err := c.PortalAuthService.LoginPasskey(g.Request.Context(), client, portalToken(g), req.Ceremony, req.Credential)
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	SetPortalCookie(g, token)
+	c.Response.OK(g, model.PortalLoginStep{Next: next})
+}
+
+// BeginSetupPasskey starts adding the first passkey in the setup step
+func (c *Portal) BeginSetupPasskey(g *gin.Context) {
+	client, ok := c.portalClient(g)
+	if !ok {
+		return
+	}
+	out, err := c.PortalAuthService.BeginSetupPasskey(g.Request.Context(), client, portalToken(g))
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	c.Response.OK(g, out)
+}
+
+// FinishSetupPasskey stores the first passkey of the setup step
+func (c *Portal) FinishSetupPasskey(g *gin.Context) {
+	client, ok := c.portalClient(g)
+	if !ok {
+		return
+	}
+	var req portalPasskeyRequest
+	if !c.handleParseRequest(g, &req) {
+		return
+	}
+	token, next, err := c.PortalAuthService.FinishSetupPasskey(g.Request.Context(), client, portalToken(g), req.Ceremony, req.Name, req.Credential)
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	SetPortalCookie(g, token)
+	c.Response.OK(g, model.PortalLoginStep{Next: next})
+}
+
+// Passkeys lists the passkeys of the signed in user
+func (c *Portal) Passkeys(g *gin.Context) {
+	ps, ok := c.portalSession(g)
+	if !ok {
+		return
+	}
+	out, err := c.PortalAuthService.ListPasskeys(g.Request.Context(), ps)
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	c.Response.OK(g, out)
+}
+
+// BeginAddPasskey checks the password and starts adding a passkey
+func (c *Portal) BeginAddPasskey(g *gin.Context) {
+	ps, ok := c.portalSession(g)
+	if !ok {
+		return
+	}
+	var req portalPasswordRequest
+	if !c.handleParseRequest(g, &req) {
+		return
+	}
+	out, err := c.PortalAuthService.BeginAddPasskey(g.Request.Context(), ps, g.Request.Host, req.Password)
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	c.Response.OK(g, out)
+}
+
+// AddPasskey stores the new passkey
+func (c *Portal) AddPasskey(g *gin.Context) {
+	ps, ok := c.portalSession(g)
+	if !ok {
+		return
+	}
+	var req portalPasskeyRequest
+	if !c.handleParseRequest(g, &req) {
+		return
+	}
+	out, err := c.PortalAuthService.FinishAddPasskey(g.Request.Context(), ps, g.Request.Host, req.Ceremony, req.Name, req.Credential)
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	c.Response.OK(g, out)
+}
+
+// RemovePasskey checks the password and removes one passkey
+func (c *Portal) RemovePasskey(g *gin.Context) {
+	ps, ok := c.portalSession(g)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(g.Param("id"))
+	if err != nil {
+		c.Response.NotFound(g)
+		return
+	}
+	// a missing or malformed body is an empty password, so an id of
+	// another user is not found before the password is read
+	var req portalPasswordRequest
+	_ = g.ShouldBindJSON(&req)
+	err = c.PortalAuthService.RemovePasskey(g.Request.Context(), ps, req.Password, id)
+	if !c.handlePortalError(g, err) {
+		return
+	}
+	c.Response.OK(g, nil)
 }

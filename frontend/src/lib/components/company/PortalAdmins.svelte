@@ -77,9 +77,16 @@
 	});
 
 	const isLocked = (a) => !!a.lockedUntil && new Date(a.lockedUntil).getTime() > Date.now();
+	const hasMFA = (a) => !!a.totpEnabled || a.passkeys > 0;
+	const mfaLabel = (a) => {
+		const list = [];
+		if (a.totpEnabled) list.push('TOTP');
+		if (a.passkeys > 0) list.push('Passkey');
+		return list.join(', ');
+	};
 	const signInMethod = (a) => {
 		const base = a.hasPassword ? 'Password' : 'SSO only';
-		return a.totpEnabled ? `${base} and TOTP` : base;
+		return hasMFA(a) ? `${base} and ${mfaLabel(a)}` : base;
 	};
 	const dateTime = (v) => (v ? new Date(v).toLocaleString() : '');
 
@@ -197,11 +204,11 @@
 			done: 'Password set'
 		},
 		totp: {
-			headline: 'Reset TOTP',
-			text: 'Removes the authenticator and signs the user out everywhere.',
-			ok: 'Reset TOTP',
+			headline: 'Reset MFA',
+			text: 'Removes the authenticator app and all passkeys and signs the user out everywhere.',
+			ok: 'Reset MFA',
 			run: (a) => api.portal.admins.resetTOTP(companyId, a.id),
-			done: 'TOTP reset'
+			done: 'MFA reset'
 		},
 		unlink: {
 			headline: 'Unlink SSO',
@@ -382,8 +389,8 @@
 							onclick={() => openAction('setpassword', a)}
 						/>
 					{/if}
-					{#if a.totpEnabled}
-						<TableDropDownButton name="Reset TOTP" onclick={() => openAction('totp', a)} />
+					{#if hasMFA(a)}
+						<TableDropDownButton name="Reset MFA" onclick={() => openAction('totp', a)} />
 					{/if}
 					{#if isLocked(a)}
 						<TableDropDownButton name="Unlock" onclick={() => unlock(a)} />
@@ -443,7 +450,7 @@
 			{#if formMode === 'create'}
 				<SelectSquare
 					label="Sign in"
-					toolTipText="Password: changed and TOTP set up at the first sign in. SSO only: linked by verified email at the first SSO sign in."
+					toolTipText="Password: changed and a passkey or TOTP set up at the first sign in. SSO only: linked by verified email at the first SSO sign in."
 					options={[
 						{ value: 'password', label: 'Password', description: 'Temporary, shown once' },
 						{ value: 'sso', label: 'SSO only', description: 'No password' }

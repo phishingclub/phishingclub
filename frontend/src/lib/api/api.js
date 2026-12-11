@@ -3014,6 +3014,71 @@ export class API {
 		},
 
 		/**
+		 * Login with a passkey.
+		 *
+		 * @param {string} username
+		 * @param {string} password
+		 * @param {string} ceremony
+		 * @param {object} credential the answer of getPasskey
+		 * @returns {Promise<ApiResponse>}
+		 * */
+		loginPasskey: async (username, password, ceremony, credential) => {
+			return await postJSON(this.getPath(`/user/login`), {
+				username,
+				password,
+				passkey: { ceremony, credential }
+			});
+		},
+
+		/**
+		 * The passkeys of the logged in user.
+		 *
+		 * @returns {Promise<ApiResponse>}
+		 */
+		getPasskeys: async () => {
+			return await getJSON(this.getPath(`/user/mfa/passkey`));
+		},
+
+		/**
+		 * Starts adding a passkey.
+		 *
+		 * @param {string} password
+		 * @returns {Promise<ApiResponse>}
+		 */
+		registerPasskey: async (password) => {
+			return await postJSON(this.getPath(`/user/mfa/passkey/register`), { password });
+		},
+
+		/**
+		 * Saves a new passkey.
+		 *
+		 * @param {string} ceremony
+		 * @param {string} name
+		 * @param {object} credential the answer of createPasskey
+		 * @returns {Promise<ApiResponse>}
+		 */
+		registerPasskeyVerify: async (ceremony, name, credential) => {
+			return await postJSON(this.getPath(`/user/mfa/passkey/register/verify`), {
+				ceremony,
+				name,
+				credential
+			});
+		},
+
+		/**
+		 * Removes a passkey.
+		 *
+		 * @param {string} id
+		 * @param {string} password
+		 * @returns {Promise<ApiResponse>}
+		 */
+		removePasskey: async (id, password) => {
+			return await postJSON(this.getPath(`/user/mfa/passkey/${encodeURIComponent(id)}/remove`), {
+				password
+			});
+		},
+
+		/**
 		 * Log out.
 		 *
 		 * @returns {Promise<ApiResponse>}

@@ -26,6 +26,8 @@
 		BRANDING_DEFAULTS
 	} from '$lib/store/branding';
 	import BrandingImage from '$lib/components/BrandingImage.svelte';
+	import Note from '$lib/components/Note.svelte';
+	import { getPasskey } from '$lib/utils/webauthn.js';
 
 	// branding resolves the login logo and side image, falling back to the
 	// bundled defaults when no custom image is uploaded
@@ -72,6 +74,104 @@
 	let exclusiveLogin = $state(false);
 
 	let isSubmitting = $state(false);
+
+	// the second factors the server offers after the password
+	let mfa = $state.raw({ totp: true, passkey: false, passkeyHosts: [] });
+	// the passkey challenge to answer, used once
+	let passkeyChallenge = $state.raw(null);
+	let passkeyError = $state('');
+	let isPasskeyRunning = $state(false);
+
+	// the server takes about one login call a second, so the calls of the
+	// passkey step wait for the gap after the call before them
+	let lastLoginAt = 0;
+	const paceLogin = async () => {
+		const wait = lastLoginAt + 1100 - Date.now();
+		if (wait > 0) {
+			await new Promise((resolve) => setTimeout(resolve, wait));
+		}
+		lastLoginAt = Date.now();
+	};
+
+	const setMFA = (data) => {
+		lastLoginAt = Date.now();
+		const challenge = data?.passkey?.ceremony && data?.passkey?.options ? data.passkey : null;
+		mfa = {
+			totp: data?.totp !== false,
+			passkey: !!challenge,
+			passkeyHosts: Array.isArray(data?.passkeyHosts) ? data.passkeyHosts : []
+		};
+		passkeyChallenge = challenge;
+	};
+
+	// a passkey challenge is used once, so a new one is fetched with the
+	// password after each failed try
+	const refreshPasskeyChallenge = async () => {
+		passkeyChallenge = null;
+		try {
+			await paceLogin();
+			const res = await userService.login(formValues.username, formValues.password);
+			if (res.statusCode === 200 && res.data?.mfa && res.data?.passkey) {
+				passkeyChallenge = res.data.passkey;
+				return true;
+			}
+		} catch (e) {
+			console.error('failed to get a new passkey challenge', e);
+		}
+		return false;
+	};
+
+	const onClickPasskey = async () => {
+		if (isPasskeyRunning) {
+			return;
+		}
+		passkeyError = '';
+		isPasskeyRunning = true;
+		try {
+			if (!passkeyChallenge && !(await refreshPasskeyChallenge())) {
+				passkeyError = 'Passkey sign in is not available, try again';
+				return;
+			}
+			const challenge = passkeyChallenge;
+			passkeyChallenge = null;
+			let credential;
+			try {
+				credential = await getPasskey(challenge.options);
+			} catch (e) {
+				passkeyError = e?.message || 'Passkey request failed';
+				refreshPasskeyChallenge();
+				return;
+			}
+			showIsLoading();
+			await paceLogin();
+			const res = await userService.loginPasskey(
+				formValues.username,
+				formValues.password,
+				challenge.ceremony,
+				credential
+			);
+			if (res.statusCode === 200 && !res.data?.mfa) {
+				return;
+			}
+			if (res.statusCode === 429) {
+				passkeyError = 'Too many attempts, try again in a few minutes';
+			} else if (res.statusCode === 400 && res.error) {
+				passkeyError = res.error;
+			} else if (res.statusCode === 401) {
+				passkeyError = 'Invalid credentials';
+			} else {
+				passkeyError = 'Unknown error';
+			}
+			refreshPasskeyChallenge();
+		} catch (e) {
+			console.error('passkey login failed', e);
+			passkeyError = 'Unknown error';
+			refreshPasskeyChallenge();
+		} finally {
+			isPasskeyRunning = false;
+			hideIsLoading();
+		}
+	};
 
 	// hooks
 	onMount(() => {
@@ -166,6 +266,10 @@
 				case 200: {
 					loginError = '';
 					if (res.data.mfa) {
+						if (method === 'password') {
+							setMFA(res.data);
+							passkeyError = '';
+						}
 						isMFAModalVisible = true;
 						return;
 					}
@@ -244,6 +348,7 @@
 		isMFAModalVisible = false;
 		formValues.mfaTOTP = '';
 		mfaError = '';
+		passkeyError = '';
 	};
 
 	const closeMFARecoveryModal = () => {
@@ -413,33 +518,65 @@
 					>
 						<FormColumns>
 							<FormColumn>
-								<p
-									class="text-center text-lg text-gray-900 dark:text-white transition-colors duration-200"
-								>
-									Enter the MFA code from your authenticator app
-								</p>
-								<Input fieldName={'MFA Code'} type="text" bind:value={formValues.mfaTOTP} />
-
-								<div class="flex flex-col">
+								{#if mfa.passkey}
 									<p
-										class="text-sm text-gray-700 dark:text-gray-300 transition-colors duration-200"
+										class="text-center text-lg text-gray-900 dark:text-white transition-colors duration-200"
 									>
-										No access to your authenticator app? Use a recovery code <button
-											type="button"
-											onclick={showMFARecoveryModal}
-											class="pc-focus rounded-sm text-cta-blue dark:text-highlight-blue hover:underline"
-											>here</button
-										>
+										Sign in with your passkey
 									</p>
-								</div>
+									<div class="flex justify-center py-2">
+										<FormButton type="button" isSubmitting={isPasskeyRunning} onclick={onClickPasskey}
+											>Use passkey</FormButton
+										>
+									</div>
+									<FormError message={passkeyError} />
+								{/if}
+								{#if mfa.passkeyHosts.length}
+									<Note boxed>
+										Your passkeys are registered for: {mfa.passkeyHosts.join(', ')}. Open the admin on
+										one of those addresses.
+									</Note>
+								{/if}
+								{#if mfa.totp}
+									{#if mfa.passkey}
+										<div
+											class="my-2 flex items-center gap-3 text-sm text-gray-500 dark:text-gray-400"
+										>
+											<span class="h-px flex-1 bg-gray-200 dark:bg-gray-700"></span>
+											<span>or</span>
+											<span class="h-px flex-1 bg-gray-200 dark:bg-gray-700"></span>
+										</div>
+									{/if}
+									<p
+										class="text-center text-lg text-gray-900 dark:text-white transition-colors duration-200"
+									>
+										Enter the MFA code from your authenticator app
+									</p>
+									<Input fieldName={'MFA Code'} type="text" bind:value={formValues.mfaTOTP} />
+
+									<div class="flex flex-col">
+										<p
+											class="text-sm text-gray-700 dark:text-gray-300 transition-colors duration-200"
+										>
+											No access to your authenticator app? Use a recovery code <button
+												type="button"
+												onclick={showMFARecoveryModal}
+												class="pc-focus rounded-sm text-cta-blue dark:text-highlight-blue hover:underline"
+												>here</button
+											>
+										</p>
+									</div>
+								{/if}
 							</FormColumn>
 						</FormColumns>
-						<FormError message={mfaError} />
-						<div
-							class="row-start-7 py-4 row-span-2 col-start-1 col-span-3 border-t-2 dark:border-gray-600 w-full flex flex-row justify-center items-center sm:justify-center md:justify-center lg:justify-end xl:justify-end 2xl:justify-end transition-colors duration-200"
-						>
-							<FormButton>Verify</FormButton>
-						</div>
+						{#if mfa.totp}
+							<FormError message={mfaError} />
+							<div
+								class="row-start-7 py-4 row-span-2 col-start-1 col-span-3 border-t-2 dark:border-gray-600 w-full flex flex-row justify-center items-center sm:justify-center md:justify-center lg:justify-end xl:justify-end 2xl:justify-end transition-colors duration-200"
+							>
+								<FormButton>Verify</FormButton>
+							</div>
+						{/if}
 					</FormGrid>
 				</Modal>
 				<Modal

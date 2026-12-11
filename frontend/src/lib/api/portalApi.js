@@ -154,6 +154,15 @@ export const portalApi = {
 		totpSetup: () => get('/login/totp-setup', false),
 		/** @param {string} code */
 		totpSetupVerify: (code) => post('/login/totp-setup', { code }, false),
+		/** the second factors of the login step: totp and passkey */
+		mfa: () => get('/login/mfa', false),
+		passkeyBegin: () => post('/login/passkey/begin', {}, false),
+		/** @param {string} ceremony @param {object} credential */
+		passkey: (ceremony, credential) => post('/login/passkey', { ceremony, credential }, false),
+		passkeySetupBegin: () => post('/login/passkey-setup/begin', {}, false),
+		/** @param {string} ceremony @param {string} name @param {object} credential */
+		passkeySetup: (ceremony, name, credential) =>
+			post('/login/passkey-setup', { ceremony, name, credential }, false),
 		/** @param {string} password */
 		passwordRenew: (password) => post('/login/password-renew', { password }, false),
 		/** ends the login step, a full session is kept */
@@ -176,7 +185,15 @@ export const portalApi = {
 		/** @param {PortalListQuery} query */
 		sessions: (query) => get(`/account/sessions?${listQuery(query)}`),
 		/** @param {string} id */
-		revokeSession: (id) => del(`/account/sessions/${enc(id)}`)
+		revokeSession: (id) => del(`/account/sessions/${enc(id)}`),
+		passkeys: () => get('/account/passkeys'),
+		/** @param {string} password */
+		passkeyBegin: (password) => post('/account/passkeys/begin', { password }),
+		/** @param {string} ceremony @param {string} name @param {object} credential */
+		addPasskey: (ceremony, name, credential) =>
+			post('/account/passkeys', { ceremony, name, credential }),
+		/** @param {string} id @param {string} password */
+		removePasskey: (id, password) => post(`/account/passkeys/${enc(id)}/remove`, { password })
 	},
 	dashboard: {
 		get: () => get('/dashboard')

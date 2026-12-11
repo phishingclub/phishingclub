@@ -91,6 +91,7 @@ func newPortalFixture(t *testing.T) *portalFixture {
 		&database.Option{},
 		&database.Role{},
 		&database.User{},
+		&database.Passkey{},
 		&database.CompanyPortalPolicy{},
 		&database.CompanyPortalPolicyAllowDeny{},
 		&database.CompanyPortalSSO{},
@@ -164,6 +165,7 @@ func newPortalFixture(t *testing.T) *portalFixture {
 		CompanyRepository: companyRepo,
 		PasswordHasher:    password.NewHasherWithDefaultValues(),
 		PortalHooks:       hooks,
+		PasskeyService:    &Passkey{Common: common, Repository: &repository.Passkey{DB: base.db}},
 	}
 	return f
 }

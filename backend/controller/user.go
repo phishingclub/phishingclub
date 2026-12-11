@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/go-errors/errors"
@@ -34,10 +35,17 @@ var UserColumnsMap = map[string]string{
 
 // UserLoginRequest is a request for login with username and password
 type UserLoginRequest struct {
-	Username        string `json:"username"`
-	Password        string `json:"password"`
-	TOTP            string `json:"totp"`
-	MFARecoveryCode string `json:"recoveryCode"`
+	Username        string            `json:"username"`
+	Password        string            `json:"password"`
+	TOTP            string            `json:"totp"`
+	MFARecoveryCode string            `json:"recoveryCode"`
+	Passkey         *PasskeyAssertion `json:"passkey"`
+}
+
+// PasskeyAssertion is the browser answer of a passkey login ceremony
+type PasskeyAssertion struct {
+	Ceremony   string          `json:"ceremony"`
+	Credential json.RawMessage `json:"credential"`
 }
 
 // UserSetupTOTPRequest is a request for setting up TOTP
@@ -504,35 +512,71 @@ func (c *User) Login(g *gin.Context) {
 	userID := user.ID.MustGet()
 	MFATokenSupplied := len(req.TOTP) > 0
 	MFARecoveryCodeSupplied := len(req.MFARecoveryCode) > 0
-	mfaEnabled, err := c.UserService.IsTOTPEnabledByUserID(
+	passkeySupplied := req.Passkey != nil
+	mfaEnabled, err := c.UserService.IsMFAEnabledByUserID(
 		g,
 		&userID,
 	)
-	if errors.Is(err, errs.ErrUserWrongTOTP) {
-		c.Response.BadRequestMessage(g, "Invalid TOTP")
-		return
-	}
 	if ok := c.handleErrors(g, err); !ok {
 		return
 	}
 	if mfaEnabled {
-		// if tokens or recovery codes are supplied
-		// return mfa is required
-		if !MFATokenSupplied && !MFARecoveryCodeSupplied {
+		// without a second factor the answer says which ones the user can
+		// use here, with a new passkey ceremony when there are passkeys
+		// for this host
+		if !MFATokenSupplied && !MFARecoveryCodeSupplied && !passkeySupplied {
+			userName := ""
+			if v, err := user.Username.Get(); err == nil {
+				userName = v.String()
+			}
+			options, err := c.UserService.LoginMFAOptions(
+				g.Request.Context(),
+				&userID,
+				userName,
+				g.Request.Host,
+			)
+			if ok := c.handleErrors(g, err); !ok {
+				return
+			}
 			c.Response.OK(
 				g,
 				gin.H{
-					"mfa": true,
+					"mfa":          true,
+					"totp":         options.TOTP,
+					"passkey":      options.Passkey,
+					"passkeyHosts": options.Hosts,
 				},
 			)
 			return
 		}
-		// if the client has given both a TOTP and a recovery code
-		// we return a bad request
-		if MFATokenSupplied && MFARecoveryCodeSupplied {
+		// only one second factor is accepted per login
+		supplied := 0
+		for _, given := range []bool{MFATokenSupplied, MFARecoveryCodeSupplied, passkeySupplied} {
+			if given {
+				supplied++
+			}
+		}
+		if supplied > 1 {
 			c.UserService.RejectLoginMFA(&userID, g.ClientIP(), "bothCodes")
-			c.Response.BadRequestMessage(g, "Cannot supply both MFA token and MFA recovery code")
+			c.Response.BadRequestMessage(g, "Give only one of TOTP, recovery code or passkey")
 			return
+		}
+		if passkeySupplied {
+			err := c.UserService.CheckLoginPasskey(
+				g.Request.Context(),
+				&userID,
+				g.Request.Host,
+				req.Passkey.Ceremony,
+				req.Passkey.Credential,
+				g.ClientIP(),
+			)
+			if errors.Is(err, service.ErrPasskeyInvalid) {
+				c.Response.BadRequestMessage(g, "Invalid passkey")
+				return
+			}
+			if ok := c.handleErrors(g, err); !ok {
+				return
+			}
 		}
 		// verify the TOTP MFA token
 		userID := user.ID.MustGet()

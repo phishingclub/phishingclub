@@ -39,6 +39,7 @@ type Repositories struct {
 	CampaignDefaults    *repository.CampaignDefaults
 	PortalPolicy        *repository.CompanyPortalPolicy
 	PortalSession       *repository.PortalSession
+	Passkey             *repository.Passkey
 	PortalSSO           *repository.CompanyPortalSSO
 	PortalBranding      *repository.PortalBranding
 	ReportInbox         *repository.ReportInbox
@@ -86,6 +87,7 @@ func NewRepositories(
 		CampaignDefaults:    &repository.CampaignDefaults{DB: db},
 		PortalPolicy:        &repository.CompanyPortalPolicy{DB: db},
 		PortalSession:       &repository.PortalSession{DB: db},
+		Passkey:             &repository.Passkey{DB: db},
 		PortalSSO:           &repository.CompanyPortalSSO{DB: db},
 		PortalBranding:      &repository.PortalBranding{DB: db},
 		ReportInbox:         &repository.ReportInbox{DB: db},

@@ -20,6 +20,7 @@ type CompanyAdmin struct {
 	HasPassword          bool       `json:"hasPassword"`
 	RequirePasswordRenew bool       `json:"requirePasswordRenew"`
 	TOTPEnabled          bool       `json:"totpEnabled"`
+	Passkeys             int        `json:"passkeys"`
 	SSOLinked            bool       `json:"ssoLinked"`
 	FailedLogins         int        `json:"failedLogins"`
 	LockedUntil          *time.Time `json:"lockedUntil"`
