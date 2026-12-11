@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -639,10 +640,84 @@ func (s *ContentRegistry) apiSenderRebindReason(
 			))
 		}
 	}
+	// a sender with no OAuth provider can still hold a key in a header or the
+	// body, so a new request URL waits for the operator too.
+	if curID == nil && oauthRef == "" {
+		if m, berr := next(); berr == nil && optStr(cur.RequestURL) != optStr(m.RequestURL) {
+			reasons = append(reasons, fmt.Sprintf(
+				"The new version changes the URL the API sender %q sends requests to, which can carry its credentials.", name,
+			))
+		}
+	}
 	if len(reasons) == 0 {
 		return "", "", false
 	}
 	return strings.Join(reasons, " "), note, false
+}
+
+// markCredentialTargetChanges makes an update that moves an installed smtp
+// configuration or webhook to another host or URL wait for the operator's
+// choice when the entity holds credentials, since the stored password or secret
+// would go to the new place without being asked for again.
+func (s *ContentRegistry) markCredentialTargetChanges(
+	ctx context.Context,
+	docs []contentDoc,
+	effective map[string]string,
+	resources []*database.InstalledResource,
+	smtpItems, webhookItems []reconcileItem,
+) {
+	type smtpTarget struct {
+		host string
+		port string
+	}
+	smtpWant := map[string]smtpTarget{}
+	webhookWant := map[string]string{}
+	for _, doc := range docs {
+		for _, sm := range doc.dy.SMTPConfigurations {
+			smtpWant[declName(sm.Name)] = smtpTarget{
+				host: strings.TrimSpace(substitute(sm.Host, effective)),
+				port: strconv.Itoa(sm.Port),
+			}
+		}
+		for _, wh := range doc.dy.Webhooks {
+			webhookWant[declName(wh.Name)] = strings.TrimSpace(substitute(wh.URL, effective))
+		}
+	}
+	for i := range smtpItems {
+		it := &smtpItems[i]
+		want, ok := smtpWant[it.match]
+		row := trackedResource(resources, "smtp", it.match)
+		if !ok || row == nil {
+			continue
+		}
+		cur, err := s.SMTPConfigurationRepository.GetByID(ctx, row.ResourceID, &repository.SMTPConfigurationOption{})
+		if err != nil || (optStr(cur.Password) == "" && optStr(cur.Username) == "") {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(optStr(cur.Host)), want.host) || optPort(cur.Port) != want.port {
+			it.rebindReason = fmt.Sprintf(
+				"The new version changes the host or port of the smtp configuration %q, which holds a username or password.",
+				optStr(cur.Name))
+			it.keptNote = keptCurrentTarget
+		}
+	}
+	for i := range webhookItems {
+		it := &webhookItems[i]
+		want, ok := webhookWant[it.match]
+		row := trackedResource(resources, "webhook", it.match)
+		if !ok || row == nil {
+			continue
+		}
+		cur, err := s.Webhook.WebhookRepository.GetByID(ctx, row.ResourceID)
+		if err != nil || optStr(cur.Secret) == "" {
+			continue
+		}
+		if optStr(cur.URL) != want {
+			it.rebindReason = fmt.Sprintf(
+				"The new version changes the URL of the webhook %q, which holds a secret.", optStr(cur.Name))
+			it.keptNote = keptCurrentTarget
+		}
+	}
 }
 
 // apiSenderRequestChanged reports whether next sends to another URL, or with other

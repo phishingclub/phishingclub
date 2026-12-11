@@ -26,14 +26,16 @@ const keptLocalEdit = "kept (local edit"
 
 // keptCurrent starts the skipped entry for a resource the operator kept as it is
 // although it has no local edit: an API sender keeping its OAuth provider or its
-// request, or an authorized OAuth provider keeping its URLs. The Bait Box page
-// matches it too.
+// request, an authorized OAuth provider keeping its URLs, or an smtp
+// configuration or webhook keeping the place its credentials are sent. The
+// Bait Box page matches it too.
 const keptCurrent = "kept (current"
 
 const (
 	keptCurrentOAuth   = keptCurrent + " OAuth provider)"
 	keptCurrentURLs    = keptCurrent + " OAuth provider URLs)"
 	keptCurrentRequest = keptCurrent + " request)"
+	keptCurrentTarget  = keptCurrent + " destination)"
 )
 
 // unresolvedConflicts returns the conflicts the caller has not chosen a
@@ -1831,7 +1833,9 @@ func (s *ContentRegistry) applyUpdate(
 	})
 	smItems, smCur := s.buildSMTPReconcile(ctx, session, docs, effective, resources, undo, smHeaders)
 	add("smtp", 30, &result.Others, smItems, smCur)
-	addSpec("webhook", 30)
+	whItems, whCur := s.specReconcile(ctx, session, "webhook", pkg, docs, effective, resources, undo)
+	s.markCredentialTargetChanges(ctx, docs, effective, resources, smItems, whItems)
+	add("webhook", 30, &result.Others, whItems, whCur)
 	opItems, opCur := s.specReconcile(ctx, session, "oauthprovider", pkg, docs, effective, resources, undo)
 	s.markOAuthURLChanges(ctx, docs, effective, resources, opItems)
 	add("oauthprovider", 20, &result.Others, opItems, opCur)

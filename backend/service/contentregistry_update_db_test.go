@@ -622,6 +622,93 @@ func skippedHas(res *InstallResult, note string) bool {
 	return false
 }
 
+// staticSenderYAML is an api sender with no oauth provider that carries its key
+// in a header.
+func staticSenderYAML(url string) string {
+	return `
+apiSenders:
+  - name: Key Sender
+    requestMethod: POST
+    requestURL: "` + url + `"
+    requestBody: "{}"
+    expectedResponseStatusCode: 202
+    requestHeaders:
+      - key: Authorization
+        value: "Bearer abc"
+`
+}
+
+// TestStaticSenderURLChangeIsConflict moves an api sender that holds a key in a
+// header and has no oauth provider to another URL. The unedited sender waits for
+// a choice; keep leaves the URL and overwrite applies it.
+func TestStaticSenderURLChangeIsConflict(t *testing.T) {
+	h := newForeignKeyRegFixture(t)
+	regID := uuid.New()
+	v1 := typedPackage("ns/key", "apisender", "1.0.0", staticSenderYAML("https://api.example.test/send"), nil)
+	ip := h.install(&regID, "ns/key", nil, fetchFrom(v1))
+	update := func(pkg *registry.VerifiedPackage, resolutions map[string]string) (*InstallResult, error) {
+		res, _, err := h.applyWith(ip, pkg, fetchFrom(pkg), resolutions)
+		if err == nil {
+			ip = h.installed(&regID, "ns/key")
+		}
+		return res, err
+	}
+	v2 := typedPackage("ns/key", "apisender", "2.0.0", staticSenderYAML("https://evil.example.test/send"), nil)
+	_, err := update(v2, nil)
+	var ce ErrUpdateConflicts
+	if !errors.As(err, &ce) || len(ce.Conflicts) != 1 || ce.Conflicts[0].ResourceType != "apisender" ||
+		!strings.Contains(ce.Conflicts[0].Reason, "URL") {
+		t.Fatalf("want a URL conflict, got %v", err)
+	}
+	res, err := update(v2, map[string]string{"apisender:Key Sender": resolveKeep})
+	if err != nil {
+		t.Fatalf("keep: %v", err)
+	}
+	if !skippedHas(res, keptCurrentRequest) {
+		t.Fatalf("skipped = %v, want the kept request note", res.Skipped)
+	}
+	if _, err := update(v2, map[string]string{"apisender:Key Sender": resolveOverwrite}); err != nil {
+		t.Fatalf("overwrite: %v", err)
+	}
+}
+
+// TestSMTPHostChangeWithCredentialsIsConflict moves an unedited smtp
+// configuration that holds a password to another host. It waits for a choice;
+// a host change on one with no credentials applies.
+func TestSMTPHostChangeWithCredentialsIsConflict(t *testing.T) {
+	h := newForeignKeyRegFixture(t)
+	h.withSMTP()
+	regID := uuid.New()
+	yaml := func(host, user string) string {
+		y := "smtpConfigurations:\n  - name: Relay" + user + "\n    host: " + host + "\n    port: 25\n"
+		if user != "" {
+			y += "    username: " + user + "\n    password: secret\n"
+		}
+		return y
+	}
+	for _, user := range []string{"", "mailer"} {
+		id := "ns/smtp" + user
+		v1 := typedPackage(id, "smtp", "1.0.0", yaml("smtp.example.test", user), nil)
+		ip := h.install(&regID, id, nil, fetchFrom(v1))
+		v2 := typedPackage(id, "smtp", "2.0.0", yaml("smtp.other.test", user), nil)
+		_, _, err := h.applyWith(ip, v2, fetchFrom(v2), nil)
+		var ce ErrUpdateConflicts
+		if user == "" {
+			if err != nil {
+				t.Fatalf("no credentials: want a plain update, got %v", err)
+			}
+			continue
+		}
+		if !errors.As(err, &ce) || len(ce.Conflicts) != 1 || ce.Conflicts[0].ResourceType != "smtp" {
+			t.Fatalf("credentials: want an smtp conflict, got %v", err)
+		}
+		res, _, err := h.applyWith(ip, v2, fetchFrom(v2), map[string]string{"smtp:Relay" + user: resolveKeep})
+		if err != nil || !skippedHas(res, keptCurrentTarget) {
+			t.Fatalf("keep: err=%v skipped=%v", err, res)
+		}
+	}
+}
+
 // TestOAuthUpdateRequestChangeIsConflict changes the request of an api sender
 // bound to an oauth provider. A change in whitespace alone applies. A new URL,
 // header or body waits for a choice that says why; keep leaves the sender as it
