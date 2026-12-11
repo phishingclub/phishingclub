@@ -156,6 +156,25 @@ func (u *User) getOperatorUser(ctx context.Context, userID *uuid.UUID, options *
 	return user, nil
 }
 
+// ssoBinding builds the value stored as the SSO link: the scope of the
+// provider, a bar, then the subject. The scope holds no bar, the subject may.
+func ssoBinding(scope, subject string) string {
+	if subject == "" {
+		return ""
+	}
+	return scope + "|" + subject
+}
+
+// splitSSOBinding splits a stored link at the first bar. A value without a
+// bar has no scope.
+func splitSSOBinding(v string) (scope, subject string) {
+	scope, subject, found := strings.Cut(v, "|")
+	if !found {
+		return "", v
+	}
+	return scope, subject
+}
+
 // CreateFromSSO resolves an existing user for an SSO login.
 // Users are never auto provisioned, an administrator must create the user
 // first, so an unknown identity is rejected. Matching is done on the email
@@ -209,8 +228,27 @@ func (u *User) CreateFromSSO(
 	}
 	uid := existingUser.ID.MustGet()
 	ae.UserID = uid.String()
-	// store the current provider subject id for reference, overwriting any
-	// previous value so a change of SSO method does not lock the account out.
+	// the email only finds the user. The account is bound to the provider
+	// subject: once linked, a login from the same provider scope must carry
+	// the same subject, so a changed mail or UPN cannot take over the admin.
+	// A different scope (another provider, tenant or issuer) or a value from
+	// before scopes existed is linked again, so changing the SSO setup does
+	// not lock an admin out.
+	inScope, inSubject := splitSSOBinding(externalID)
+	if inSubject == "" {
+		ae.Details["reason"] = "noSubject"
+		u.AuditLogNotAuthorized(ae)
+		return nil, errs.Wrap(errs.ErrSSOUserNotProvisioned)
+	}
+	if stored, err := existingUser.SSOID.Get(); err == nil && stored != "" {
+		storedScope, storedSubject := splitSSOBinding(stored)
+		if storedScope == inScope && storedSubject != inSubject {
+			u.Logger.Warnw("rejected SSO login, the subject differs from the linked one")
+			ae.Details["reason"] = "subjectMismatch"
+			u.AuditLogNotAuthorized(ae)
+			return nil, errs.Wrap(errs.ErrSSOUserNotProvisioned)
+		}
+	}
 	// the password is left intact, whether password login is allowed is
 	// governed by the exclusive SSO mode, not by destroying the password here
 	if err := u.UserRepository.SetSSOID(ctx, &uid, externalID); err != nil {

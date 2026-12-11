@@ -673,6 +673,61 @@ func TestRejectLoginMFAAudit(t *testing.T) {
 	}
 }
 
+func TestSSOSubjectBinding(t *testing.T) {
+	f := newLoginAuditFixture(t)
+	ip := "203.0.113.30"
+	email := "auditadmin@example.test"
+	stored := func() string {
+		var row database.User
+		if err := f.db.Where("id = ?", f.adminID.String()).First(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row.SSOID
+	}
+
+	// a value from before scopes existed is linked again
+	if err := f.users.UserRepository.SetSSOID(f.ctx, &f.adminID, "legacy-oid"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.users.CreateFromSSO(f.ctx, "A", email, "entra:t1|oid-1", ip); err != nil {
+		t.Fatalf("first scoped login should link: %v", err)
+	}
+	if stored() != "entra:t1|oid-1" {
+		t.Fatalf("unexpected link %q", stored())
+	}
+	// same scope, other subject, as when a mail is moved to another account
+	if _, err := f.users.CreateFromSSO(f.ctx, "A", email, "entra:t1|oid-2", ip); !errors.Is(err, errs.ErrSSOUserNotProvisioned) {
+		t.Fatalf("a different subject must be refused, got %v", err)
+	}
+	if stored() != "entra:t1|oid-1" {
+		t.Fatalf("a refused login must not change the link, got %q", stored())
+	}
+	// no subject is never a match
+	if _, err := f.users.CreateFromSSO(f.ctx, "A", email, "entra:t1|", ip); err == nil {
+		t.Fatal("an empty subject must be refused")
+	}
+	// the same subject still logs in
+	if _, err := f.users.CreateFromSSO(f.ctx, "A", email, "entra:t1|oid-1", ip); err != nil {
+		t.Fatalf("the linked subject must pass: %v", err)
+	}
+	// another provider scope links again so a changed setup is not a lockout
+	if _, err := f.users.CreateFromSSO(f.ctx, "A", email, "oidc:abc|sub|with|bars", ip); err != nil {
+		t.Fatalf("a new scope should link: %v", err)
+	}
+	if stored() != "oidc:abc|sub|with|bars" {
+		t.Fatalf("unexpected link %q", stored())
+	}
+	found := false
+	for _, e := range f.events("User.SSOLogin") {
+		if details(e)["reason"] == "subjectMismatch" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the mismatch must be audited")
+	}
+}
+
 func TestSSOInvalidEmailAudit(t *testing.T) {
 	f := newLoginAuditFixture(t)
 	if _, err := f.users.CreateFromSSO(f.ctx, "X", "not an email", "sub-3", "203.0.113.22"); err == nil {

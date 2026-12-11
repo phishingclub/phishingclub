@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -250,7 +252,13 @@ func (s *SSO) HandlEntraIDCallback(
 		// Fallback to email prefix if no name available
 		name = strings.Split(email, "@")[0]
 	}
-	userID, err := s.UserService.CreateFromSSO(g, name, email, userInfo.ID, g.ClientIP())
+	// the link is the object id within the configured tenant, not the mail or
+	// UPN, which a directory writer can change. The scope comes only from the
+	// saved config so a login can not pick its own scope
+	tenant := strings.ToLower(strings.TrimSpace(ssoOpt.TenantID.String()))
+	userID, err := s.UserService.CreateFromSSO(
+		g, name, email, ssoBinding("entra:"+tenant, userInfo.ID), g.ClientIP(),
+	)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
@@ -440,7 +448,14 @@ func (s *SSO) HandleOIDCCallback(
 	if name == "" {
 		name = strings.Split(userInfo.Email, "@")[0]
 	}
-	userID, err := s.UserService.CreateFromSSO(g, name, userInfo.Email, userInfo.Subject, g.ClientIP())
+	// the scope names the issuer and client, so a subject is only compared
+	// with one from the same provider setup
+	scopeSum := sha256.Sum256([]byte(ssoOpt.IssuerURL.String() + "\n" + ssoOpt.ClientID.String()))
+	userID, err := s.UserService.CreateFromSSO(
+		g, name, userInfo.Email,
+		ssoBinding("oidc:"+hex.EncodeToString(scopeSum[:8]), userInfo.Subject),
+		g.ClientIP(),
+	)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
