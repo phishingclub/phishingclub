@@ -2331,7 +2331,7 @@
 		const ofRecipients = ['of recipients', r.recipients];
 		const ofSent = ['of sent', r.emailsSent];
 		const ofReads = ['of reads', r.trackingPixelLoaded];
-		const ofVisits = ['of visits', r.websiteLoaded];
+		const ofVisits = ['of clicked', r.websiteLoaded];
 		const ofStarted = ['of started', r.trainingStarted];
 		const list = [
 			{

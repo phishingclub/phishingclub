@@ -86,7 +86,7 @@
 		const ofRecipients = ['of recipients', r.recipients];
 		const ofSent = ['of sent', r.sent];
 		const ofReads = ['of reads', r.read];
-		const ofVisits = ['of visits', r.clicked];
+		const ofVisits = ['of clicked', r.clicked];
 		const list = [
 			{ key: 'recipients', title: 'Recipients', value: r.recipients, color: 'text-recipients', icon: 'recipients' },
 			{ key: 'sent', title: 'Sent', value: r.sent, color: 'text-message-sent', icon: 'sent', percentages: of(r.sent, [ofRecipients]) },
