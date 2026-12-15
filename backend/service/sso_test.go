@@ -34,3 +34,20 @@ func TestOIDCFailureReason(t *testing.T) {
 		}
 	}
 }
+
+func TestSSOLoginStatusBreakglass(t *testing.T) {
+	cases := []struct {
+		enabled, exclusive, breakglass, want bool
+	}{
+		{true, true, false, true},
+		{true, true, true, false},
+		{true, false, false, false},
+		{false, true, false, false},
+	}
+	for _, c := range cases {
+		got := newSSOLoginStatus(c.enabled, data.SSOProviderOIDC, c.exclusive, c.breakglass)
+		if got.ExclusiveLogin != c.want || got.Enabled != c.enabled {
+			t.Errorf("%+v: exclusive=%v enabled=%v", c, got.ExclusiveLogin, got.Enabled)
+		}
+	}
+}

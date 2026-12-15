@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/phishingclub/phishingclub/config"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
@@ -26,6 +27,7 @@ const (
 type SSO struct {
 	Common
 	*service.SSO
+	Config *config.Config
 }
 
 // Upsert upserts a SSO configuration
@@ -53,7 +55,7 @@ func (s *SSO) Upsert(g *gin.Context) {
 }
 
 func (s *SSO) IsEnabled(g *gin.Context) {
-	status, err := s.SSO.LoginStatus(g.Request.Context())
+	status, err := s.SSO.LoginStatus(g.Request.Context(), s.Config.Authentication.LocalLoginBreakglass)
 	if err != nil {
 		// fail closed for the login page, report SSO as unavailable
 		s.Response.OK(g, &service.SSOLoginStatus{})

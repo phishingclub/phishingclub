@@ -331,18 +331,26 @@ type SSOLoginStatus struct {
 }
 
 // LoginStatus reports whether SSO is active, which provider is configured and
-// whether local login is exclusive.
-func (s *SSO) LoginStatus(ctx context.Context) (*SSOLoginStatus, error) {
+// whether local login is exclusive. The breakglass argument comes from the
+// server config. When set, local login stays available so the login page must
+// not report it as exclusive.
+func (s *SSO) LoginStatus(ctx context.Context, breakglass bool) (*SSOLoginStatus, error) {
 	ssoOpt, err := s.GetSSOOptionWithoutAuth(ctx)
 	if err != nil {
 		return nil, errs.Wrap(err)
 	}
 	enabled := s.MSALClient != nil || s.OIDCClient != nil
+	return newSSOLoginStatus(enabled, ssoOpt.Provider(), ssoOpt.ExclusiveLogin, breakglass), nil
+}
+
+// newSSOLoginStatus builds the login page status. Break glass keeps local login
+// available, so it clears the exclusive flag.
+func newSSOLoginStatus(enabled bool, provider string, exclusive bool, breakglass bool) *SSOLoginStatus {
 	return &SSOLoginStatus{
 		Enabled:        enabled,
-		ProviderType:   ssoOpt.Provider(),
-		ExclusiveLogin: enabled && ssoOpt.ExclusiveLogin,
-	}, nil
+		ProviderType:   provider,
+		ExclusiveLogin: enabled && exclusive && !breakglass,
+	}
 }
 
 // IsExclusiveLoginEnabled reports whether local username and password login is

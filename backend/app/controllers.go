@@ -213,7 +213,7 @@ func NewControllers(
 		IdentifierService: services.Identifier,
 	}
 	version := &controller.Version{Common: common}
-	sso := &controller.SSO{Common: common, SSO: services.SSO}
+	sso := &controller.SSO{Common: common, SSO: services.SSO, Config: conf}
 	update := &controller.Update{
 		Common:        common,
 		UpdateService: services.Update,
