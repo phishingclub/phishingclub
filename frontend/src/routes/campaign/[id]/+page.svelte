@@ -625,6 +625,12 @@
 				map.set(s.crID, s);
 			}
 			liveSessions = map;
+			// closing ends every live session and refuses new ones, so once the
+			// list is empty on a closed campaign there is nothing more to poll
+			if (campaign.closedAt && map.size === 0) {
+				clearInterval(liveSessionPollInterval);
+				liveSessionPollInterval = null;
+			}
 		} catch {
 			// network error during poll, silently skip this tick
 		}
@@ -2517,6 +2523,9 @@
 				<div class="sm:pl-4 sm:border-l sm:border-gray-200 dark:sm:border-gray-700">
 					<AutoRefresh
 						isLoading={false}
+						pausedReason={campaign.closedAt
+							? 'Auto-Refresh is off because the campaign is closed'
+							: ''}
 						onRefresh={async () => {
 							try {
 								await setResults();

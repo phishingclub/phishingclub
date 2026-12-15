@@ -22,6 +22,8 @@
 		// marks the field as invalid with a red border
 		error = false,
 		disabled = false,
+		// tooltip on the input, the shown value when empty
+		inputTitle = '',
 		// id of the help or error text that describes the field
 		ariaDescribedBy = null,
 		onSelect = (value) => {},
@@ -362,7 +364,7 @@
 				aria-invalid={error ? 'true' : undefined}
 				aria-describedby={ariaDescribedBy || undefined}
 				value={showDropdown ? value : displayValue}
-				title={displayValue}
+				title={inputTitle || displayValue}
 				onfocus={handleFocus}
 				onblur={handleBlur}
 				oninput={handleInput}

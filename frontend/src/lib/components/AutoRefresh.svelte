@@ -11,7 +11,10 @@
 		isLoading = false,
 		pageId: pageIdProp = undefined,
 		// a small normal weight label, for a toolbar
-		plain = false
+		plain = false,
+		// a reason text. While set, nothing refreshes, the selector is disabled
+		// and the reason shows as its tooltip. The saved interval is kept.
+		pausedReason = ''
 	} = $props();
 
 	// fixed when the component is created, so a route change while the page
@@ -41,7 +44,7 @@
 
 	const startAutoRefresh = () => {
 		stopAutoRefresh();
-		if ($autoRefreshStore.enabled && $autoRefreshStore.interval > 0) {
+		if (!pausedReason && $autoRefreshStore.enabled && $autoRefreshStore.interval > 0) {
 			intervalId = setInterval(async () => {
 				// skip refresh if disabled, loading, or a dropdown is open
 				if (!$autoRefreshStore.enabled || isLoading || $activeFormElement !== null) return;
@@ -89,16 +92,22 @@
 			: 'font-semibold'} text-slate-600 dark:text-gray-300 transition-colors duration-200 whitespace-nowrap"
 		aria-hidden="true">Auto-Refresh</span
 	>
-	<TextFieldSelect
-		id="autoRefresh"
-		value={$autoRefreshStore.enabled
-			? options.byValue($autoRefreshStore.interval.toString())
-			: 'Disabled'}
-		onSelect={handleIntervalChange}
-		options={options.keys()}
-		inline={true}
-		hideLabel={true}
-		placeholder="Auto-Refresh"
-		size={'small'}
-	></TextFieldSelect>
+	<div title={pausedReason}>
+		<TextFieldSelect
+			id="autoRefresh"
+			value={pausedReason
+				? 'Disabled'
+				: $autoRefreshStore.enabled
+					? options.byValue($autoRefreshStore.interval.toString())
+					: 'Disabled'}
+			onSelect={handleIntervalChange}
+			options={options.keys()}
+			inline={true}
+			hideLabel={true}
+			placeholder="Auto-Refresh"
+			size={'small'}
+			disabled={!!pausedReason}
+			inputTitle={pausedReason}
+		></TextFieldSelect>
+	</div>
 </div>
