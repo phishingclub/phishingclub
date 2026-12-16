@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/oapi-codegen/nullable"
+	"github.com/phishingclub/phishingclub/model"
 )
 
 // renderAPI renders an API sender template for a place of the request
@@ -153,5 +156,27 @@ func TestAPIBodyContext(t *testing.T) {
 		if got := apiBodyContext(c.contentType, c.body); got != c.want {
 			t.Errorf("content type %q body %q: got %d, want %d", c.contentType, c.body, got, c.want)
 		}
+	}
+}
+
+// TestAPISenderHeadersAreTemplates checks the key and the value of a request
+// header are filled with the data of the recipient
+func TestAPISenderHeadersAreTemplates(t *testing.T) {
+	headers, err := model.NewAPISenderHeader("X-{{.FirstName}}: Bearer {{.APIKey}} for {{.Email}}\nX-Plain: fixed")
+	if err != nil {
+		t.Fatalf("headers: %v", err)
+	}
+	sender := &model.APISender{RequestHeaders: nullable.NewNullableWithValue(*headers)}
+	data := map[string]any{"FirstName": "Ann", "APIKey": "key", "Email": "ann@example.test"}
+
+	got, err := (&APISender{}).buildHeader(sender, &data, TemplateFuncs())
+	if err != nil {
+		t.Fatalf("build headers: %v", err)
+	}
+	if len(got) != 2 || got[0].Key != "X-Ann" || got[0].Value != "Bearer key for ann@example.test" {
+		t.Fatalf("header was not rendered: %+v", got)
+	}
+	if got[1].Key != "X-Plain" || got[1].Value != "fixed" {
+		t.Fatalf("a plain header changed: %+v", got[1])
 	}
 }

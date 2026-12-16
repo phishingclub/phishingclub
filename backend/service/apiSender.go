@@ -930,7 +930,6 @@ func (a *APISender) sendRequest(
 		reqCancel()
 		return nil, func() {}, errs.Wrap(err)
 	}
-	// TODO these headers should be enrished with template variables like {{.FirstName}} or etc
 	for _, header := range apiRequestHeaders {
 		req.Header.Set(header.Key, header.Value)
 	}
