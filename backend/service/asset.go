@@ -320,10 +320,9 @@ func (a *Asset) Create(
 		)
 		if err != nil {
 			a.Logger.Debugw("failed to save asset", "error", err)
-			// TODO remove all previously uploaded files
-			// buut maybe not, it would be annoying if there is a multi user system
-			// and a user uploads a huge amount of files and one fails and does this
-			// repeatedly to burn the server
+			// the files of this and the later rows have no row, remove them so a
+			// retry does not meet them. The rows already saved keep their files
+			a.FileService.RemoveUploads(files[len(ids):])
 			return ids, errs.Wrap(err)
 		}
 		ids = append(ids, id)

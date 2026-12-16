@@ -82,11 +82,15 @@ func (f *File) RemoveEmptyFolderRecursively(
 	return nil
 }
 
-// Upload uploads files using os.Root for security
+// Upload uploads files using os.Root for security. When one file fails, the
+// files this call already wrote are removed again, so a retry does not meet
+// them as existing files. A file that was there before the call is never
+// removed.
 func (f *File) Upload(
 	g *gin.Context,
 	files []*RootFileUpload,
 ) (int, error) {
+	written := []*RootFileUpload{}
 	for _, fileUpload := range files {
 		root := fileUpload.Root
 		relativePath := fileUpload.RelativePath
@@ -94,14 +98,17 @@ func (f *File) Upload(
 
 		dst, err := f.createInRoot(root, relativePath, false)
 		if err != nil {
+			f.RemoveUploads(written)
 			return 0, err
 		}
 		defer dst.Close()
+		written = append(written, fileUpload)
 
 		// open uploaded file
 		src, err := file.Open()
 		if err != nil {
 			f.Logger.Errorw("failed to open uploaded file", "error", err)
+			f.RemoveUploads(written)
 			return 0, errs.Wrap(err)
 		}
 		defer src.Close()
@@ -110,12 +117,24 @@ func (f *File) Upload(
 		_, err = io.Copy(dst, src)
 		if err != nil {
 			f.Logger.Errorw("failed to copy file content", "error", err)
+			f.RemoveUploads(written)
 			return 0, errs.Wrap(err)
 		}
 
 		f.Logger.Debugw("file uploaded successfully", "path", relativePath)
 	}
 	return len(files), nil
+}
+
+// RemoveUploads removes the files of uploads that were written by this
+// process. A file that can not be removed is logged and the rest are still
+// removed.
+func (f *File) RemoveUploads(uploads []*RootFileUpload) {
+	for _, upload := range uploads {
+		if err := upload.Root.Remove(upload.RelativePath); err != nil && !os.IsNotExist(err) {
+			f.Logger.Errorw("failed to remove uploaded file", "path", upload.RelativePath, "error", err)
+		}
+	}
 }
 
 // UploadFile uploads a file using os.Root for security
