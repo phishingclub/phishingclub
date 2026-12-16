@@ -332,7 +332,6 @@ func (a *Asset) Create(g *gin.Context) {
 			)
 			return
 		}
-		// TODO multi user validate that the company id is the same as the session company id or that the session is a super admin
 		// TODO can the creation of the ID be moved to the repo
 		var domainID string
 		if domain != nil {

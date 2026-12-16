@@ -263,7 +263,6 @@ func (a *Attachment) Create(g *gin.Context) {
 	}
 	attachments := []*model.Attachment{}
 	for _, file := range multipartData.File["files"] {
-		// TODO multi user validate that the company id is the same as the session company id or that the session is a super admin
 		// check max file size
 		maxFile, err := a.OptionService.GetOption(g, session, data.OptionKeyMaxFileUploadSizeMB)
 		if ok := a.handleErrors(g, err); !ok {
