@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"bytes"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/model"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 // sessionWithRole is a session of a user with the role
@@ -53,5 +56,37 @@ func TestQRNeedsPermission(t *testing.T) {
 		if w := serveWithSession(sessionWithRole(data.RoleSuperAdministrator), body, handler); w.Code != http.StatusOK || w.Body.Len() == 0 {
 			t.Errorf("%s: an administrator got %d", name, w.Code)
 		}
+	}
+}
+
+// TestQRTOTPResponseIsOnlyThePNG checks a QR code response is the PNG and
+// nothing after it, and that no failure is logged for a request that worked
+func TestQRTOTPResponseIsOnlyThePNG(t *testing.T) {
+	logBuf := &bytes.Buffer{}
+	logger := zap.New(zapcore.NewCore(
+		zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),
+		zapcore.AddSync(logBuf),
+		zapcore.DebugLevel,
+	)).Sugar()
+	q := &QRGenerator{Common: Common{Response: api.NewJSONResponseHandler(), Logger: logger}}
+	body := `{"url":"otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"}`
+	w := serveWithSession(sessionWithRole(data.RoleSuperAdministrator), body, q.ToTOTPURL)
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body.String())
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("content type %q", ct)
+	}
+	img := w.Body.Bytes()
+	if _, err := png.Decode(bytes.NewReader(img)); err != nil {
+		t.Fatalf("not a PNG: %v", err)
+	}
+	// the IEND chunk is 4 bytes of type and 4 bytes of checksum and ends a PNG
+	end := bytes.LastIndex(img, []byte("IEND"))
+	if end < 0 || end+8 != len(img) {
+		t.Fatalf("%d bytes follow the PNG: %q", len(img)-(end+8), img[end+8:])
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("a request that worked logged: %s", logBuf.String())
 	}
 }

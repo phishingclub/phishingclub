@@ -86,7 +86,7 @@ func (q *QRGenerator) ToTOTPURL(g *gin.Context) {
 	// output QR code as png
 	g.Writer.Header().Set("Content-Type", "image/png")
 	err = png.Encode(g.Writer, qrCode)
-	if err == nil {
+	if err != nil {
 		q.Logger.Debugw("failed to encode QR code",
 			"error", err,
 		)
