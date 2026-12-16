@@ -8,7 +8,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/phishingclub/phishingclub/data"
-	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/service"
 	"github.com/phishingclub/phishingclub/vo"
@@ -186,15 +185,7 @@ func (c *Log) TestLog(g *gin.Context) {
 	if !ok {
 		return
 	}
-	// check permissions
-	isAuthorized, err := service.IsAuthorized(session, data.PERMISSION_ALLOW_GLOBAL)
-	if err != nil && !errors.Is(err, errs.ErrAuthorizationFailed) {
-		handleServerError(g, c.Response, err)
-		return
-	}
-	if !isAuthorized {
-		// TODO audit log
-		c.Response.Unauthorized(g)
+	if ok := c.handleErrors(g, c.OptionService.AuthorizeTestLog(session)); !ok {
 		return
 	}
 	c.Logger.Debug("Log: DEBUG Test")

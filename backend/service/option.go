@@ -131,7 +131,17 @@ func auditOptionValue(key string, value string) string {
 // audits a denied attempt. The caller changes the levels in memory before
 // they are stored, so this must run before any level is changed.
 func (o *Option) AuthorizeSetLogLevel(session *model.Session) error {
-	ae := NewAuditEvent("Log.SetLevel", session)
+	return o.authorizeLogAction(session, "Log.SetLevel")
+}
+
+// AuthorizeTestLog checks the session may write the test log lines and audits
+// a denied attempt
+func (o *Option) AuthorizeTestLog(session *model.Session) error {
+	return o.authorizeLogAction(session, "Log.Test")
+}
+
+func (o *Option) authorizeLogAction(session *model.Session, action string) error {
+	ae := NewAuditEvent(action, session)
 	isAuthorized, err := IsAuthorized(session, data.PERMISSION_ALLOW_GLOBAL)
 	if err != nil && !errors.Is(err, errs.ErrAuthorizationFailed) {
 		o.LogAuthError(err)

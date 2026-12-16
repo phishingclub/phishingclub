@@ -75,3 +75,47 @@ func TestSetLevelDeniedWithoutPermission(t *testing.T) {
 		t.Fatalf("audit event should carry the client IP: %q", got)
 	}
 }
+
+// a session whose role holds no permissions must not write the test log lines,
+// and the attempt must be in the audit log
+func TestTestLogDeniedWithoutPermission(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	auditBuf := &bytes.Buffer{}
+	auditLogger := zap.New(zapcore.NewCore(
+		zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),
+		zapcore.AddSync(auditBuf),
+		zapcore.InfoLevel,
+	)).Sugar()
+	ctrl := &Log{
+		Common: Common{
+			Response: api.NewJSONResponseHandler(),
+			Logger:   zap.NewNop().Sugar(),
+		},
+		OptionService: &service.Option{
+			Common: service.Common{Logger: zap.NewNop().Sugar(), AuditLogger: auditLogger},
+		},
+	}
+	session := &model.Session{
+		IP: "192.0.2.10",
+		User: &model.User{
+			ID:   nullable.NewNullableWithValue(uuid.New()),
+			Role: &model.Role{Name: data.RoleCompanyUser},
+		},
+	}
+	r := gin.New()
+	r.GET("/log/test", func(g *gin.Context) {
+		g.Set("session", session)
+		ctrl.TestLog(g)
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/log/test", nil))
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d: %s", w.Code, w.Body.String())
+	}
+	got := auditBuf.String()
+	if !strings.Contains(got, `"name":"Log.Test"`) || !strings.Contains(got, `"authorized":false`) {
+		t.Fatalf("denied attempt missing from audit log: %q", got)
+	}
+}

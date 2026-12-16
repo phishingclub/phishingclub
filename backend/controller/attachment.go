@@ -8,14 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/go-errors/errors"
-
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 	"github.com/phishingclub/phishingclub/data"
 	"github.com/phishingclub/phishingclub/database"
-	"github.com/phishingclub/phishingclub/errs"
 	"github.com/phishingclub/phishingclub/model"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/service"
@@ -147,20 +144,7 @@ func (a *Attachment) GetAllForContext(g *gin.Context) {
 	if !ok {
 		return
 	}
-	// check permissions
-	isAuthorized, err := service.IsAuthorized(session, data.PERMISSION_ALLOW_GLOBAL)
-	if err != nil && !errors.Is(err, errs.ErrAuthorizationFailed) {
-		a.Logger.Errorw("failed to check permissions",
-			"error", err,
-		)
-		a.Response.ServerError(g)
-		return
-	}
-	if !isAuthorized {
-		// TODO audit log
-		_ = handleAuthorizationError(g, a.Response, errs.ErrAuthorizationFailed)
-		return
-	}
+	// the attachment service checks the permission and audits a denied attempt
 	// parse request
 	companyID := companyIDFromRequestQuery(g)
 	// if there is no companyID then it is a global attachment request
