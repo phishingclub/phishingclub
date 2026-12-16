@@ -401,6 +401,16 @@ func (c *Campaign) Create(
 		c.Logger.Errorw("failed to create campaign", "error", err)
 		return nil, errs.Wrap(err)
 	}
+	// a failure after the insert removes the half made campaign, so it does
+	// not stay in the list and a retry does not collide on the name
+	defer func() {
+		if err == nil {
+			return
+		}
+		if delErr := c.deleteByID(context.WithoutCancel(ctx), session, id, false); delErr != nil {
+			c.Logger.Errorw("failed to remove campaign that was not created", "campaignID", id.String(), "error", delErr)
+		}
+	}()
 
 	// save webhook configurations if present
 	if campaign.Webhooks.IsSpecified() && !campaign.Webhooks.IsNull() {
@@ -470,7 +480,6 @@ func (c *Campaign) Create(
 		err = c.schedule(ctx, session, createdCampaign)
 		if err != nil {
 			c.Logger.Errorw("failed to schedule campaign", "error", err)
-			// TODO we should delete the campaign as it was not scheduled
 			return nil, errs.Wrap(err)
 		}
 	}

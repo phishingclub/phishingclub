@@ -1188,3 +1188,34 @@ func TestSelfManagedNewGroupStaysMixedAfterAdd(t *testing.T) {
 		}
 	}
 }
+
+// TestCampaignCreateRemovesCampaignOnFailure checks a create that fails after
+// the campaign row is written leaves no campaign behind
+func TestCampaignCreateRemovesCampaignOnFailure(t *testing.T) {
+	f := newPoolFixture(t, testdb.AutoMigrate(&database.MicrosoftDeviceCode{}))
+	f.svc.MicrosoftDeviceCodeRepository = &repository.MicrosoftDeviceCode{DB: f.db}
+	templateID := f.template(templateOpts{})
+	groupID := f.group([]string{"x", "x"})
+	campaign := &model.Campaign{
+		Name:              nullable.NewNullableWithValue(*vo.NewString64Must("failing create")),
+		SortField:         nullable.NewNullableWithValue(*vo.NewCampaignSortFieldMust("email")),
+		SortOrder:         nullable.NewNullableWithValue(*vo.NewCampaignSendingOrderMust("asc")),
+		TemplateID:        nullable.NewNullableWithValue(templateID),
+		RecipientGroupIDs: nullable.NewNullableWithValue([]*uuid.UUID{&groupID}),
+		// a null entry fails after the campaign row is written
+		Scripts: nullable.NewNullableWithValue([]*model.CampaignScript{nil}),
+	}
+	if _, err := f.svc.Create(f.ctx, f.session, campaign); err == nil {
+		t.Fatal("create with a null script entry must fail")
+	}
+	var count int64
+	f.db.Model(&database.Campaign{}).Count(&count)
+	if count != 0 {
+		t.Fatalf("the failed create left %d campaign rows", count)
+	}
+	// the name is free again for a retry
+	campaign.Scripts = nullable.NewNullNullable[[]*model.CampaignScript]()
+	if _, err := f.svc.Create(f.ctx, f.session, campaign); err != nil {
+		t.Fatalf("retry after the failed create: %v", err)
+	}
+}
