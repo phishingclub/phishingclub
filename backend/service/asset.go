@@ -93,7 +93,6 @@ func (a *Asset) Create(
 	contextFolder := ""
 	// ensure that all assets have the same context
 	// and map assets to files
-	// @TODO move out of here
 	differentContextError := fmt.Errorf(
 		"all assets must have the same context '%s'",
 		contextFolder,

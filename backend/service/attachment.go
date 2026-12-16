@@ -57,7 +57,6 @@ func (a *Attachment) Create(
 	contextFolder := ""
 	// ensure that all attachments have the same context
 	// and map attachments to files
-	// @TODO move out of here
 	differentContextError := fmt.Errorf(
 		"all attachments must have the same context '%s'",
 		contextFolder,
