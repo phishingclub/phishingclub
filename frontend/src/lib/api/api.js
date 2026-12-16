@@ -345,15 +345,8 @@ export class API {
 		 * @returns {Promise<ApiResponse>}
 		 */
 		upload: async (data) => {
-			const res = await fetch(this.getPath(`/asset`), {
-				method: 'POST',
-				// content-type is set automatically by the browser
-				body: data
-			});
-			// TODO all of these to json things can fail we need to do something more
-			const body = await res.json();
-
-			return newResponse(body.success, res.status, body.error, body.data);
+			// content-type is set automatically by the browser
+			return await postMultipart(this.getPath(`/asset`), data);
 		},
 
 		/**
@@ -534,15 +527,8 @@ export class API {
 		 * @returns {Promise<ApiResponse>}
 		 */
 		upload: async (data) => {
-			const res = await fetch(this.getPath(`/attachment`), {
-				method: 'POST',
-				// content-type is set automatically by the browser
-				body: data
-			});
-			// TODO all of these to json things can fail we need to do something more
-			const body = await res.json();
-
-			return newResponse(body.success, res.status, body.error, body.data);
+			// content-type is set automatically by the browser
+			return await postMultipart(this.getPath(`/attachment`), data);
 		},
 
 		/**
@@ -4370,6 +4356,28 @@ export class API {
 		 */
 		qr: async (qr) => {
 			return await postJSON(this.getPath(`/qr/html`), qr);
+		},
+
+		/**
+		 * Renders the QR code image of a TOTP setup URL
+		 * @param {string} url - the otpauth URL
+		 * @returns {Promise<{success: boolean, statusCode?: number, error?: string, data?: Blob}>} the PNG as data
+		 */
+		qrTOTP: async (url) => {
+			const response = await fetch(this.getPath('/qr/totp'), {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ url })
+			});
+			if (!response.ok) {
+				return {
+					success: false,
+					statusCode: response.status,
+					error: 'Failed to render the QR code'
+				};
+			}
+			return { success: true, statusCode: response.status, data: await response.blob() };
 		}
 	};
 

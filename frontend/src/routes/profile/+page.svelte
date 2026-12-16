@@ -235,26 +235,17 @@
 			mfaValues.totpURL = res.data.url;
 			mfaValues.totpRecoveryCode = res.data.recoveryCode;
 
-			// send a POST request to get the QR code
-			// TODO move this to the API client
-			const qrResponse = await fetch(`/api/v1/qr/totp`, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify({
-					url: res.data.url
-				})
-			});
-			if (!qrResponse.ok) {
+			const qrRes = await api.utils.qrTOTP(res.data.url);
+			if (!qrRes.success) {
 				throw new Error('failed to get QR code');
 			}
-			const blob = await qrResponse.blob();
-			const imageBlob = URL.createObjectURL(blob);
+			const imageBlob = URL.createObjectURL(qrRes.data);
 			const img = document.getElementById('totp-qr-code');
 			if (!(img instanceof HTMLImageElement)) {
 				throw new Error('failed to get img element');
 			}
+			// the image holds its own copy once loaded
+			img.onload = () => URL.revokeObjectURL(imageBlob);
 			img.src = imageBlob;
 		} catch (e) {
 			addToast('Failed to setup OTP MFA', 'Error');
