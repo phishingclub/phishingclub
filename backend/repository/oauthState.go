@@ -138,20 +138,6 @@ func (r *OAuthState) SetResult(
 	return nil
 }
 
-// DeleteExpired deletes expired oauth state tokens
-func (r *OAuthState) DeleteExpired(ctx context.Context) error {
-	now := time.Now()
-	result := r.DB.WithContext(ctx).
-		Where("expires_at < ?", now).
-		Delete(&database.OAuthState{})
-
-	if result.Error != nil {
-		return errs.Wrap(result.Error)
-	}
-
-	return nil
-}
-
 // toModel converts database model to domain model
 func (r *OAuthState) toModel(dbState *database.OAuthState) *model.OAuthState {
 	return model.OAuthStateFromDB(dbState)

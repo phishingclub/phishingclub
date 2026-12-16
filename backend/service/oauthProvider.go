@@ -1036,19 +1036,6 @@ func ptrTime(t time.Time) *time.Time {
 	return &t
 }
 
-/* @TODO the logic is here, but i dont think we really need to implement it
-// CleanupExpiredStates removes expired oauth state tokens from database
-// should be called periodically (e.g., daily)
-func (o *OAuthProvider) CleanupExpiredStates(ctx context.Context) error {
-	err := o.OAuthStateRepository.DeleteExpired(ctx)
-	if err != nil {
-		o.Logger.Errorw("failed to cleanup expired oauth states", "error", err)
-		return errs.Wrap(err)
-	}
-	return nil
-}
-**/
-
 // checkNotUsedByReportInbox refuses with a clear message when a reporting inbox
 // signs in with the provider
 func (o *OAuthProvider) checkNotUsedByReportInbox(ctx context.Context, id uuid.UUID) error {
