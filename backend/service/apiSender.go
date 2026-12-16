@@ -965,22 +965,6 @@ func (a *APISender) sendRequest(
 type apiRequestURL = bytes.Buffer
 type apiRequestBody = bytes.Buffer
 
-func (a *APISender) buildRequest(
-	ctx context.Context,
-	apiSender *model.APISender,
-	domainName string,
-	urlKey string,
-	urlPath string,
-	campaignRecipient *model.CampaignRecipient,
-	email *model.Email, // todo is this superfluous? it should be in the campaign recipient?
-	companyID *uuid.UUID,
-	campaignID uuid.UUID,
-	recipientID uuid.UUID,
-	flowCtx *FlowContext, // nil when no campaign flow context is available
-) (*apiRequestURL, []*model.HTTPHeader, *apiRequestBody, error) {
-	return a.buildRequestWithCustomURL(ctx, apiSender, domainName, urlKey, urlPath, campaignRecipient, email, "", "", companyID, campaignID, recipientID, flowCtx)
-}
-
 // buildRequestWithCustomURL builds an API request with optional custom campaign URL
 func (a *APISender) buildRequestWithCustomURL(
 	ctx context.Context,
