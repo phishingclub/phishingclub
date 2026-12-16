@@ -1567,24 +1567,6 @@ func (r *Campaign) EachCampaignEventForExport(
 	return errs.Wrap(rows.Err())
 }
 
-// GetCampaignCountByTemplateID gets the count of campaigns by template id
-func (r *Campaign) GetCampaignCountByTemplateID(
-	ctx context.Context,
-	templateID *uuid.UUID,
-) (int, error) {
-	var count int64
-	res := r.whereUsesTemplates(
-		r.DB.Model(&database.Campaign{}),
-		[]string{templateID.String()},
-	).
-		Count(&count)
-
-	if res.Error != nil {
-		return 0, res.Error
-	}
-	return int(count), nil
-}
-
 // GetResultStats gets the read, clicked and submitted data grouped per recipient
 // or by anon id if anonymized data
 func (r *Campaign) GetResultStats(

@@ -734,28 +734,6 @@ func (c *CampaignTemplate) UpdateByID(
 		c.AuditLogNotAuthorized(ae)
 		return errs.ErrAuthorizationFailed
 	}
-	/* TODO consider to reintroduce this, but only stop updates towards templates that are used in scheduled or
-	   	    not stopped/closed campaigns
-
-	// if this template is used by a campaign, we cannot update it as it has been used for scheduling
-	campaignCount, err := c.CampaignRepository.GetCampaignCountByTemplateID(ctx, id)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		c.Logger.Errorw("failed to get campaign by campaign template id","error ,err)
-		return err
-	}
-	if campaignCount > 0 {
-		c.Logger.Error("cannot update campaign template as it is used by a campaign")
-		s := "campaign"
-		if campaignCount > 1 {
-			s = "campaigns"
-		}
-		return validate.WrapErrorWithField(
-			fmt.Errorf("template used by %d %s", campaignCount, s),
-			"cant update",
-		)
-	}
-	*/
-
 	// get the campaign template and change values
 	incoming, err := c.CampaignTemplateRepository.GetByID(ctx, id, nil)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
