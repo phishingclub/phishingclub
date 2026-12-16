@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"context"
 	"time"
 
 	"github.com/go-errors/errors"
@@ -133,7 +132,7 @@ func (c *Log) SetLevel(g *gin.Context) {
 			Key:   *vo.NewString127Must(data.OptionKeyDBLogLevel),
 			Value: *dbLevel,
 		}
-		err := c.persist(
+		err := c.OptionService.SetOptionByKey(
 			g,
 			session,
 			&dbLogLevelOption,
@@ -166,7 +165,7 @@ func (c *Log) SetLevel(g *gin.Context) {
 			Key:   *vo.NewString127Must(data.OptionKeyLogLevel),
 			Value: *vo.NewOptionalString1MBMust(request.Level),
 		}
-		err := c.persist(
+		err := c.OptionService.SetOptionByKey(
 			g,
 			session,
 			&logLevel,
@@ -193,18 +192,4 @@ func (c *Log) TestLog(g *gin.Context) {
 	c.Logger.Warn("Log: WARN Test")
 	c.Logger.Error("Log: ERROR Test")
 	c.Response.OK(g, nil)
-}
-
-// persit saves the log level
-// TODO this has become empty and superflous
-func (c *Log) persist(
-	ctx context.Context,
-	session *model.Session,
-	logLevel *model.Option,
-) error {
-	return c.OptionService.SetOptionByKey(
-		ctx,
-		session,
-		logLevel,
-	)
 }
