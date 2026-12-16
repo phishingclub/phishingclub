@@ -60,6 +60,20 @@ func TestDevSeedFreshDatabase(t *testing.T) {
 		t.Fatalf("de row content %q / %q", languages[0].EmailName, languages[0].LandingPageName)
 	}
 
+	// every group of a company holds the recipients seeded for that company
+	var emptyGroups, companyGroups int64
+	if err := db.Model(&database.RecipientGroup{}).Where("company_id IS NOT NULL").Count(&companyGroups).Error; err != nil {
+		t.Fatalf("company groups: %v", err)
+	}
+	if err := db.Model(&database.RecipientGroup{}).
+		Where("company_id IS NOT NULL AND id NOT IN (?)", db.Model(&database.RecipientGroupRecipient{}).Select("recipient_group_id")).
+		Count(&emptyGroups).Error; err != nil {
+		t.Fatalf("empty groups: %v", err)
+	}
+	if companyGroups == 0 || emptyGroups != 0 {
+		t.Fatalf("company groups %d, of them without recipients %d", companyGroups, emptyGroups)
+	}
+
 	var countries []string
 	if err := db.Model(&database.Recipient{}).
 		Where("email IN ?", []string{TEST_RECIPIENT_EMAIL_1, TEST_RECIPIENT_EMAIL_2, TEST_RECIPIENT_EMAIL_3, TEST_RECIPIENT_EMAIL_4}).

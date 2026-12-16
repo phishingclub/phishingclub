@@ -34,16 +34,14 @@ type DevelopmentRecipient struct {
 	CompanyID string
 }
 
-// tcmpRecpMap holds the company name and the recipient emails
-// so it can later be added to different groups
-// map[companyID][]recpUUID
-var tmpRecpMap = map[string][]*uuid.UUID{}
-
+// SeedDevelopmentRecipients seeds recipients and returns the ids of the
+// recipients of each company by company id, so they can be added to groups
 func SeedDevelopmentRecipients(
 	recipientRepository *repository.Recipient,
 	companyRepository *repository.Company,
 	faker *gofakeit.Faker,
-) error {
+) (map[string][]*uuid.UUID, error) {
+	byCompany := map[string][]*uuid.UUID{}
 	// add known recipients
 	recipients := []DevelopmentRecipient{
 		{
@@ -104,9 +102,9 @@ func SeedDevelopmentRecipients(
 			Misc:       faker.Sentence(10),
 		})
 	}
-	err := createDevelopmentRecipients(recipients, recipientRepository)
+	err := createDevelopmentRecipients(recipients, recipientRepository, byCompany)
 	if err != nil {
-		return errors.Errorf("failed to seed development recipients: %w", err)
+		return nil, errors.Errorf("failed to seed development recipients: %w", err)
 	}
 	// random recipients attached to companies
 	err = forEachDevelopmentCompany(companyRepository, func(company *model.Company) error {
@@ -135,27 +133,26 @@ func SeedDevelopmentRecipients(
 				CompanyID:  company.ID.MustGet().String(),
 			})
 		}
-		err := createDevelopmentRecipients(recipients, recipientRepository)
+		err := createDevelopmentRecipients(recipients, recipientRepository, byCompany)
 		if err != nil {
 			return errors.Errorf("failed to seed development recipients: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
-		return errors.Errorf("failed to seed development recipients: %w", err)
+		return nil, errors.Errorf("failed to seed development recipients: %w", err)
 	}
-	// TODO remove the tmp data, not sure why but last i removed it, it
-	// broke the seeding of the company data
-	//tmpRecpMap = map[string][]*uuid.UUID{}
-	return nil
+	return byCompany, nil
 }
 
-// SeedDevelopmentRecipientGroups seeds recipient groups
+// SeedDevelopmentRecipientGroups seeds recipient groups. companyRecipients are
+// the recipient ids of each company by company id, from SeedDevelopmentRecipients
 func SeedDevelopmentRecipientGroups(
 	faker *gofakeit.Faker,
 	companyRepository *repository.Company,
 	recipientRepository *repository.Recipient,
 	recipientGroupRepository *repository.RecipientGroup,
+	companyRecipients map[string][]*uuid.UUID,
 ) error {
 	// recipients holds the recipients we want to add to the recipient group
 	recipients := []*struct {
@@ -263,7 +260,7 @@ func SeedDevelopmentRecipientGroups(
 		groupName := nullable.NewNullableWithValue(
 			*groupNameVO,
 		)
-		recpUUIDs := tmpRecpMap[companyID.String()]
+		recpUUIDs := companyRecipients[companyID.String()]
 		// create the group
 		rg := model.RecipientGroup{
 			Name:      groupName,
@@ -310,9 +307,12 @@ func SeedDevelopmentRecipientGroups(
 	return nil
 }
 
+// createDevelopmentRecipients inserts the recipients and adds the id of each
+// recipient that belongs to a company to byCompany
 func createDevelopmentRecipients(
 	devRecps []DevelopmentRecipient,
 	recipientRepository *repository.Recipient,
+	byCompany map[string][]*uuid.UUID,
 ) error {
 	for _, recipient := range devRecps {
 		firstName := nullable.NewNullableWithValue(
@@ -389,11 +389,11 @@ func createDevelopmentRecipients(
 		if err != nil {
 			return errors.Errorf("failed to insert: %s", err)
 		}
-		// adding the recipient to the tmpRecpMap
+		// remember the recipient of the company for the groups
 		if recipient.CompanyID.IsSpecified() && !recipient.CompanyID.IsNull() {
 			cid := recipient.CompanyID.MustGet()
 			cidStr := cid.String()
-			tmpRecpMap[cidStr] = append(tmpRecpMap[cidStr], id)
+			byCompany[cidStr] = append(byCompany[cidStr], id)
 		}
 	}
 	return nil

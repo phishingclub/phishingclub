@@ -151,7 +151,7 @@ func SeedDevelopmentData(
 	if err != nil {
 		return errors.Errorf("failed to seed development smtp configurations: %w", err)
 	}
-	err = SeedDevelopmentRecipients(repositories.Recipient, repositories.Company, faker)
+	companyRecipients, err := SeedDevelopmentRecipients(repositories.Recipient, repositories.Company, faker)
 	if err != nil {
 		return errors.Errorf("failed to seed development recipients: %w", err)
 	}
@@ -160,6 +160,7 @@ func SeedDevelopmentData(
 		repositories.Company,
 		repositories.Recipient,
 		repositories.RecipientGroup,
+		companyRecipients,
 	)
 	if err != nil {
 		return errors.Errorf("failed to seed development recipient groups: %w", err)
