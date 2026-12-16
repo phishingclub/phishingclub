@@ -1293,7 +1293,6 @@ func (c *Campaign) schedule(
 			campaignDuration += slot.End.Sub(slot.Start)
 		}
 		//  interval is the minutes between each recipient schedule
-		//interval := int(campaignDuration.Minutes()) / (recipientsCount - 1) // -1 as the first send it placed at the start time
 		interval := time.Duration(campaignDuration.Nanoseconds() / int64(recipientsCount-1))
 		// schedule each recipient
 		// iterate through the time again and progess on each interval until all recipients are set
@@ -1358,7 +1357,6 @@ func (c *Campaign) schedule(
 	// it is when there is no constraints, equal distribution between start and end datetime
 	campaignDuration := endAt.Sub(startAt)
 	// Calculate interval between emails
-	// TODO make this work in minutes
 	interval := time.Duration(campaignDuration.Nanoseconds() / int64(recipientsCount-1))
 	for i, recipient := range recipients {
 		// calculate base time from original schedule, not previous jittered time
