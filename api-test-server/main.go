@@ -41,7 +41,7 @@ func (m *Message) isValid() error {
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api-sender/{clientID}", handleAPISender)
-	mux.HandleFunc("POST /webhook", handleTestWebhook) // todo rename method and usage to test prefoxhl
+	mux.HandleFunc("POST /webhook", handleTestWebhook)
 	mux.HandleFunc("GET /test-login", handleLoginPage)
 	mux.HandleFunc("POST /test-login", handleLogin)
 	mux.HandleFunc("GET /test-dashboard", handleDashboard)
