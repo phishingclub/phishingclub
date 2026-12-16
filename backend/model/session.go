@@ -8,7 +8,8 @@ import (
 	"github.com/phishingclub/phishingclub/errs"
 )
 
-// todo move this to a global place like data or a config of sorts
+// SessionIdleTimeout is how long a session lives without use, SessionMaxAgeAt
+// is the longest a session lives in total
 const (
 	SessionIdleTimeout = 24 * time.Hour
 	SessionMaxAgeAt    = 24 * 3 * time.Hour
