@@ -219,7 +219,6 @@ func (a *Asset) ToDBMap() map[string]any {
 			m["domain_name"] = domainName.String()
 		}
 	}
-	// TODO is a global asset attached to a domain? if not then this should be possible to set to null like company ID
 	if a.DomainID.IsSpecified() {
 		m["domain_id"] = nil
 		if domainID, err := a.DomainID.Get(); err == nil {
