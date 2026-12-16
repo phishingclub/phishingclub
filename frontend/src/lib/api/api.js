@@ -51,7 +51,9 @@ const getOffset = (currentPage, perPage) => {
 
 const appendQuery = (query) => {
 	if (!query) {
-		return '_'; // append after this method hack
+		// callers put the company query after this one and it starts with &, so
+		// something must come first. The backend ignores a parameter named _
+		return '_';
 	}
 
 	// extract only the state properties we need, avoiding methods and internal properties
