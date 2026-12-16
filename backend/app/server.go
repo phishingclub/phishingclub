@@ -1067,8 +1067,9 @@ func (p *pageEvents) webhooks(eventName string, capturedData map[string]interfac
 		return nil
 	}
 	return p.s.services.Campaign.HandleWebhooks(
-		// TODO this should be tied to a application wide context not the request
-		context.TODO(),
+		// not the request context on purpose, a visitor who closes the page must
+		// not stop the webhooks and scripts of the event
+		context.Background(),
 		&p.campaignID,
 		&p.recipientID,
 		eventName,
