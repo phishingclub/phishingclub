@@ -4286,29 +4286,6 @@ func (c *Campaign) sendCampaignMessagesWithTemplate(
 		return func(campaignRecipient *model.CampaignRecipient) (*mail.Msg, error) {
 			m := mail.NewMsg(messageOptions...)
 			var err error
-			/* TODO at the moment the mail envelope from is a email, so it can not be empty by definition
-			if envelopefrom.string() == "" {
-				// extract the email only from mail.mailheaderfrom
-				// and use that as the envelope from
-				// this is a fallback if the envelope from is not set
-				address, err := netmail.parseaddress(email.mailheaderfrom)
-				if err != nil {
-					c.logger.errorw("failed to parse mail header 'from'", "error", err)
-					return false,errs.Wrap(err)
-				}
-				err = m.envelopefrom(address.address)
-				if err != nil {
-					c.logger.errorw("failed to set envelope from", "error", err)
-					return false,errs.Wrap(err)
-				}
-			} else {
-				err = m.envelopefrom(email.mailenvelopefrom)
-				if err != nil {
-					c.logger.errorw("failed to set envelope from", "error", err)
-					return false,errs.Wrap(err)
-				}
-			}
-			*/
 			err = m.EnvelopeFrom(email.MailEnvelopeFrom.MustGet().String())
 			if err != nil {
 				c.Logger.Errorw("failed to set envelope from", "error", err)
