@@ -21,9 +21,11 @@ import (
 	"github.com/phishingclub/phishingclub/ipdata"
 	"github.com/phishingclub/phishingclub/middleware"
 	"github.com/phishingclub/phishingclub/model"
+	"github.com/phishingclub/phishingclub/proxy"
 	"github.com/phishingclub/phishingclub/repository"
 	"github.com/phishingclub/phishingclub/service"
 	"github.com/phishingclub/phishingclub/testdb"
+	"github.com/phishingclub/phishingclub/utils"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -1509,6 +1511,154 @@ func TestNotFoundMatchesMixedCaseHost(t *testing.T) {
 		}
 		if got := w.Body.String(); got != tc.body {
 			t.Errorf("host %q: body = %q, want %q", tc.host, got, tc.body)
+		}
+	}
+}
+
+// staticPageFixture serves the static pages of a domain through the full
+// handler chain, the same way the phishing server does
+type staticPageFixture struct {
+	t      *testing.T
+	router *gin.Engine
+}
+
+func newStaticPageFixture(t *testing.T) *staticPageFixture {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	dir := t.TempDir()
+	db, err := testdb.Open(t, filepath.Join(dir, "static.db")+"?_foreign_keys=ON&_busy_timeout=5000")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(
+		&database.Company{}, &database.Domain{}, &database.Identifier{},
+		&database.CampaignRecipient{}, &database.Asset{}, &database.AssetHeader{},
+		&database.AllowDeny{}, &database.AssetAllowDeny{}, &database.Option{},
+	); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	for _, d := range []*database.Domain{
+		{
+			ID: uuid.New(), Name: "site.test", Type: "regular", HostWebsite: true,
+			PageContent:         "ok {{.Domain}} {{.BaseURL}} {{.URL}}",
+			PageNotFoundContent: "nf {{.Domain}} {{.BaseURL}} {{.URL}}",
+		},
+		{
+			ID: uuid.New(), Name: "broken.test", Type: "regular", HostWebsite: true,
+			PageContent: "{{ .Missing", PageNotFoundContent: "{{ .Missing",
+		},
+	} {
+		if err := db.Create(d).Error; err != nil {
+			t.Fatalf("create domain: %v", err)
+		}
+	}
+	s := &Server{
+		db:            db,
+		logger:        zap.NewNop().Sugar(),
+		staticPath:    filepath.Join(dir, "assets"),
+		ja4Middleware: &middleware.JA4Middleware{},
+		proxyServer: proxy.NewProxyHandler(
+			zap.NewNop().Sugar(), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+			&repository.Option{DB: db}, nil, nil, utils.IPTrust{},
+		),
+		repositories: &Repositories{
+			Identifier:        &repository.Identifier{DB: db},
+			CampaignRecipient: &repository.CampaignRecipient{DB: db},
+			Asset:             &repository.Asset{DB: db},
+		},
+	}
+	r := gin.New()
+	r.Use(s.Handler)
+	r.NoRoute(s.handlerNotFound)
+	return &staticPageFixture{t: t, router: r}
+}
+
+func (f *staticPageFixture) get(host, target string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Host = host
+	f.router.ServeHTTP(w, req)
+	return w
+}
+
+// TestDomainStaticPages checks the pages a domain serves for its own website:
+// the page on /, and the not found page on any other path, with the template
+// variables they get
+func TestDomainStaticPages(t *testing.T) {
+	f := newStaticPageFixture(t)
+
+	w := f.get("site.test", "/")
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("page: status %d, type %q", w.Code, w.Header().Get("Content-Type"))
+	}
+	if want := "ok site.test https://site.test/ https://site.test/"; w.Body.String() != want {
+		t.Fatalf("page body = %q, want %q", w.Body.String(), want)
+	}
+
+	w = f.get("site.test", "/missing?a=1")
+	if w.Code != http.StatusNotFound || w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Fatalf("not found: status %d, type %q", w.Code, w.Header().Get("Content-Type"))
+	}
+	if want := "nf site.test https://site.test/ /missing?a=1"; w.Body.String() != want {
+		t.Fatalf("not found body = %q, want %q", w.Body.String(), want)
+	}
+
+	// a template that does not parse is answered with a server error and no page
+	for _, target := range []string{"/", "/missing"} {
+		w = f.get("broken.test", target)
+		if w.Code != http.StatusInternalServerError || w.Body.Len() != 0 {
+			t.Fatalf("broken %s: status %d, body %q", target, w.Code, w.Body.String())
+		}
+	}
+
+	// a host that is not a domain gets no page
+	if w = f.get("unknown.test", "/"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "site.test") {
+		t.Fatalf("unknown host: status %d, body %q", w.Code, w.Body.String())
+	}
+}
+
+// TestHandlerNotFoundServesDomainTemplate checks the fallback not found
+// handler fills the template variables of the domain not found page
+func TestHandlerNotFoundServesDomainTemplate(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := testdb.Open(t, filepath.Join(t.TempDir(), "nf.db")+"?_foreign_keys=ON&_busy_timeout=5000")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&database.Company{}, &database.Domain{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	for name, content := range map[string]string{
+		"site.test":   "nf {{.Domain}} {{.BaseURL}} {{.URL}}",
+		"broken.test": "{{ .Missing",
+	} {
+		if err := db.Create(&database.Domain{ID: uuid.New(), Name: name, Type: "regular", PageNotFoundContent: content}).Error; err != nil {
+			t.Fatalf("create domain: %v", err)
+		}
+	}
+	s := &Server{db: db, logger: zap.NewNop().Sugar()}
+
+	for host, want := range map[string]struct {
+		status int
+		body   string
+	}{
+		"site.test":   {http.StatusNotFound, "nf site.test https://site.test/ /nothing?x=1"},
+		"broken.test": {http.StatusInternalServerError, ""},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/nothing?x=1", nil)
+		c.Request.Host = host
+		s.handlerNotFound(c)
+		if got := c.Writer.Status(); got != want.status {
+			t.Errorf("%s: status = %d, want %d", host, got, want.status)
+		}
+		if w.Body.String() != want.body {
+			t.Errorf("%s: body = %q, want %q", host, w.Body.String(), want.body)
+		}
+		if want.status == http.StatusNotFound && w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+			t.Errorf("%s: content type = %q", host, w.Header().Get("Content-Type"))
 		}
 	}
 }

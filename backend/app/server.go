@@ -775,38 +775,9 @@ func (s *Server) Handler(c *gin.Context) {
 			c.Abort()
 			return
 		}
-		// TODO extract this into another method, maybe file
-		t, err := textTmpl.
-			New("staticContent").
-			Funcs(service.TemplateFuncs()).
-			Parse(string(domain.PageNotFoundContent))
-
-		if err != nil {
-			s.logger.Errorw("failed to parse static content template",
-				"error", err,
-			)
-			c.Status(http.StatusInternalServerError)
-			return
+		if s.serveDomainTemplate(c, host, domain.PageNotFoundContent, http.StatusNotFound, c.Request.URL.String()) {
+			c.Abort()
 		}
-		var buf bytes.Buffer
-		err = t.Execute(&buf, map[string]any{
-			"Domain":  host,
-			"BaseURL": "https://" + host + "/",
-			"URL":     c.Request.URL.String(),
-		})
-		if err != nil {
-			s.logger.Errorw("failed to execute static content template",
-				"error", err,
-			)
-			c.Status(http.StatusInternalServerError)
-			return
-		}
-		c.Data(
-			http.StatusNotFound,
-			"text/html; charset=utf-8",
-			[]byte(buf.Bytes()),
-		)
-		c.Abort()
 		return
 	}
 	// serve the static page
@@ -823,38 +794,42 @@ func (s *Server) Handler(c *gin.Context) {
 		c.Abort()
 		return
 	}
+	if s.serveDomainTemplate(c, host, domain.PageContent, http.StatusOK, "https://"+host+c.Request.URL.String()) {
+		c.Abort()
+	}
+}
+
+// serveDomainTemplate parses the stored template of a domain page, fills in
+// the domain variables and writes it with the status. It returns false when
+// the template does not parse or run, after answering with a server error and
+// no page.
+func (s *Server) serveDomainTemplate(c *gin.Context, host, content string, status int, pageURL string) bool {
 	t, err := textTmpl.
 		New("staticContent").
 		Funcs(service.TemplateFuncs()).
-		Parse(domain.PageContent)
-
+		Parse(content)
 	if err != nil {
 		s.logger.Errorw("failed to parse static content template",
 			"error", errs.Wrap(err),
 		)
 		c.Status(http.StatusInternalServerError)
-		return
+		return false
 	}
-	buf := &bytes.Buffer{}
-	err = t.Execute(buf, map[string]any{
+	var buf bytes.Buffer
+	err = t.Execute(&buf, map[string]any{
 		"Domain":  host,
 		"BaseURL": "https://" + host + "/",
-		"URL":     "https://" + host + c.Request.URL.String(),
+		"URL":     pageURL,
 	})
 	if err != nil {
 		s.logger.Errorw("failed to execute static content template",
 			"error", errs.Wrap(err),
 		)
 		c.Status(http.StatusInternalServerError)
-		return
+		return false
 	}
-
-	c.Data(
-		http.StatusOK,
-		"text/html; charset=utf-8",
-		buf.Bytes(),
-	)
-	c.Abort()
+	c.Data(status, "text/html; charset=utf-8", buf.Bytes())
+	return true
 }
 
 // domainRedirectStatus returns the status to use for a domain redirect and
@@ -914,34 +889,7 @@ func (s *Server) handlerNotFound(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	t := textTmpl.New("staticContent")
-	t = t.Funcs(service.TemplateFuncs())
-	tmpl, err := t.Parse(string(domain.PageNotFoundContent))
-	if err != nil {
-		s.logger.Errorw("failed to parse static content template",
-			"error", errs.Wrap(err),
-		)
-		c.Status(http.StatusInternalServerError)
-		return
-	}
-	var buf bytes.Buffer
-	err = tmpl.Execute(&buf, map[string]any{
-		"Domain":  host,
-		"BaseURL": "https://" + host + "/",
-		"URL":     c.Request.URL.String(),
-	})
-	if err != nil {
-		s.logger.Errorw("failed to execute static content template",
-			"error", err,
-		)
-		c.Status(http.StatusInternalServerError)
-		return
-	}
-	c.Data(
-		http.StatusNotFound,
-		"text/html; charset=utf-8",
-		[]byte(buf.Bytes()),
-	)
+	s.serveDomainTemplate(c, host, domain.PageNotFoundContent, http.StatusNotFound, c.Request.URL.String())
 }
 
 // pageVisitEventName maps a page type to the campaign event recorded for a visit.
