@@ -706,7 +706,6 @@ func setupRoutes(
 		GET(ROUTE_V1_EMAIL_CONTENT_ID, middleware.SessionHandler, controllers.Email.GetContentByID).
 		POST(ROUTE_V1_EMAIL_SEND_TEST, middleware.SessionHandler, controllers.Email.SendTestEmail).
 		POST(ROUTE_V1_EMAIL, middleware.SessionHandler, controllers.Email.Create).
-		// TODO PATCH
 		POST(ROUTE_V1_EMAIL_ID, middleware.SessionHandler, controllers.Email.UpdateByID).
 		DELETE(ROUTE_V1_EMAIL_ID, middleware.SessionHandler, controllers.Email.DeleteByID).
 		// email attachments
@@ -716,7 +715,6 @@ func setupRoutes(
 		GET(ROUTE_V1_CAMPAIGN_TEMPLATE, middleware.SessionHandler, controllers.CampaignTemplate.GetAll).
 		GET(ROUTE_v1_CAMPAIGN_TEMPLATE_ID, middleware.SessionHandler, controllers.CampaignTemplate.GetByID).
 		GET(ROUTE_V1_CAMPAIGN_TEMPLATE_ALLOW_LISTING, middleware.SessionHandler, controllers.AllowListing.GetByTemplateID).
-		// TODO PATCH
 		POST(ROUTE_V1_CAMPAIGN_TEMPLATE, middleware.SessionHandler, controllers.CampaignTemplate.Create).
 		POST(ROUTE_v1_CAMPAIGN_TEMPLATE_ID, middleware.SessionHandler, controllers.CampaignTemplate.UpdateByID).
 		DELETE(ROUTE_v1_CAMPAIGN_TEMPLATE_ID, middleware.SessionHandler, controllers.CampaignTemplate.DeleteByID).
@@ -744,7 +742,6 @@ func setupRoutes(
 		GET(ROUTE_V1_CAMPAIGN_ALLOW_LISTING, middleware.SessionHandler, controllers.AllowListing.GetByCampaignID).
 		GET(ROUTE_V1_CAMPAIGN_NAME, middleware.SessionHandler, controllers.Campaign.GetByName).
 		POST(ROUTE_V1_CAMPAIGN, middleware.SessionHandler, controllers.Campaign.Create).
-		// TODO PATCH
 		POST(ROUTE_V1_CAMPAIGN_ID, middleware.SessionHandler, controllers.Campaign.UpdateByID).
 		POST(ROUTE_V1_CAMPAIGN_CLOSE, middleware.SessionHandler, controllers.Campaign.CloseCampaignByID).
 		POST(ROUTE_V1_CAMPAIGN_PAUSE, middleware.SessionHandler, controllers.Campaign.PauseCampaignByID).
