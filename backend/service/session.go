@@ -72,7 +72,6 @@ func (s *Session) GetAndExtendSession(g *gin.Context) (*model.Session, error) {
 		return nil, errs.Wrap(err)
 	}
 	if err != nil {
-		// TODO audit log? if the error is because the session IP changed
 		s.Logger.Debugw("failed to validate and extend session", "error", err)
 		return nil, errs.Wrap(err)
 	}
