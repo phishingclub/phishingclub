@@ -3327,7 +3327,6 @@ func (c *Campaign) UpdateByID(
 		}
 	}
 	// re-schedule the campaign
-	// TODO should this all be in the schedule method
 	// remove all existing schedules if the campaign is not self-managed
 	if !incoming.IsSelfManaged() {
 		err = c.CampaignRecipientRepository.DeleteByCampaigID(
