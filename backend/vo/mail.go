@@ -116,7 +116,8 @@ func (e OptionalEmail) String() string {
 }
 
 // MailEnvelopeFrom is the envelope header - Bounce / Return-Path
-// the simplified format is: <email> as in <user@domain.tld>
+// it is a bare address such as user@domain.tld, the mail client adds the
+// angle brackets when it sends MAIL FROM
 type MailEnvelopeFrom struct {
 	inner string
 }
@@ -127,7 +128,6 @@ func NewMailEnvelopeFrom(mailFrom string) (*MailEnvelopeFrom, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid envelope from: %w", err)
 	}
-	// TODO figure if this is required to be in <> or not
 	return &MailEnvelopeFrom{
 		inner: email.String(),
 	}, nil
@@ -161,8 +161,7 @@ func (m *MailEnvelopeFrom) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// String returns the string representation of the mail from
-// the format is "Sender Name <sender@domain.tld>"
+// String returns the bare address
 func (m MailEnvelopeFrom) String() string {
 	return m.inner
 }
