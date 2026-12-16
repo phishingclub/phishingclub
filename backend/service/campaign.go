@@ -1363,9 +1363,6 @@ func (c *Campaign) schedule(
 		baseTime := startAt.Add(time.Duration(i) * interval)
 		// apply jitter to send time
 		jitteredSentAt := applyJitter(baseTime, jitterMin, jitterMax, startAt, endAt)
-		// todo perhaps this array is unnecesssary
-		//recpID := recipient.ID.MustGet()
-		//campaignID := campaign.ID.MustGet()
 		campaignRecipients[i] = &model.CampaignRecipient{
 			RecipientID:    recipient.ID,
 			CampaignID:     campaign.ID,
