@@ -86,9 +86,8 @@ func (a *Asset) Create(
 		a.AuditLogNotAuthorized(ae)
 		return ids, errs.ErrAuthorizationFailed
 	}
-	// @TODO for now we allow dublicate names - should we?
-	// without no dubs it is easier to reason between assets
-	// with dubs it is easier to import a collection of files and etc
+	// the name is a label and may repeat. The file path is what identifies a
+	// file, and an upload to a path that already exists is refused
 
 	// upload the files
 	contextFolder := ""
