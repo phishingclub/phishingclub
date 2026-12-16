@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/caddyserver/certmagic"
@@ -1150,12 +1151,7 @@ func (a *administrationServer) StartServer(
 		// Maximum size of request headers (512 KB)
 		MaxHeaderBytes: 1 << 19,
 	}
-	a.Server.ErrorLog = log.New(
-		&SkipFirstTlsToZapWriter{
-			logger:    a.logger,
-			serverPtr: a.Server,
-		}, "", 0,
-	)
+	a.Server.ErrorLog = log.New(&SkipFirstTlsToZapWriter{logger: a.logger}, "", 0)
 
 	a.logger.Debugw("TLS settings",
 		"certPath", conf.TLSCertPath(),
@@ -1200,50 +1196,8 @@ func (a *administrationServer) StartServer(
 		}
 	}()
 
-	// test the connection to the administration server
-	// and send a startup message
-	// TODO the connectivity check has been disabled as it fucks up the auto tls
-	// as it calls the certmagic DecisionFunc from addreses such as ::1 and I am not
-	// sure we it is safe to allow list all of them or if I know all of the potential addresses.
-	/*
-		go func() {
-			a.logger.Debug("testing connectivity to administration server...")
-			// wait for connection to the server
-			attempts := 1
-			for {
-				dialer := &net.Dialer{
-					Timeout:   time.Second,
-					KeepAlive: time.Second,
-				}
-				conn, err := tls.DialWithDialer(
-					dialer,
-					"tcp",
-					ln.Addr().String(),
-					&tls.Config{
-						InsecureSkipVerify: true,
-					},
-				)
-				if err != nil {
-					a.logger.Debugw("failed to connect to administration server",
-						"attempt", attempts,
-					)
-					time.Sleep(1 * time.Second)
-					if attempts == 3 {
-						startupMessage <- server.NewStartupMessage(
-							false,
-							fmt.Errorf("failed to connect to administration server"),
-						)
-						break
-					}
-					attempts += 1
-					continue
-				}
-				conn.Close()
-				startupMessage <- server.NewStartupMessage(true, nil)
-				break
-			}
-		}()
-	*/
+	// the startup message is sent without dialing the server, a dial by address
+	// would call the certificate decision function with that address
 	startupMessage <- server.NewStartupMessage(true, nil)
 
 	return startupMessage, ln, nil
@@ -1259,26 +1213,17 @@ func (fw *fwdToZapWriter) Write(p []byte) (n int, err error) {
 	return len(p), nil
 }
 
-// SkipFirstTlsToZapWriter is a weird Writer that replaces itself
-// when it has seen a TLS handshake error it is used for handling
-// a special annoying case where a health check on startup creates
-// a tls handshake that we want to ignore
+// SkipFirstTlsToZapWriter is the error log writer of a server that boots with
+// a port probe. The probe opens a plain connection and closes it, which the
+// server logs as a TLS handshake error. The first such error is dropped and
+// every other message is logged.
 type SkipFirstTlsToZapWriter struct {
-	logger *zap.SugaredLogger
-	// ignore first tls
-	serverPtr *http.Server
+	logger  *zap.SugaredLogger
+	skipped atomic.Bool
 }
 
 func (fw *SkipFirstTlsToZapWriter) Write(p []byte) (n int, err error) {
-	if strings.Contains(string(p), "TLS handshake error") {
-		// After catching the first TLS error, replace the ErrorLog with direct logger
-		fw.serverPtr.ErrorLog = log.New(
-			&fwdToZapWriter{
-				logger: fw.logger,
-			},
-			"",
-			0,
-		)
+	if strings.Contains(string(p), "TLS handshake error") && fw.skipped.CompareAndSwap(false, true) {
 		return len(p), nil
 	}
 	fw.logger.Errorw(string(p))

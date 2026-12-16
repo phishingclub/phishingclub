@@ -187,9 +187,8 @@ func NewServer(
 }
 
 // defaultServer creates a new default HTTP server
-// skipFirstTLS sets a writer that ignores the first TLS handshake error and then
-// replaces the logger with the normal logger, this is a hack to fix a annoying output
-// created from the port ready probing done while booting the application
+// skipFirstTLS sets a writer that ignores the first TLS handshake error, which
+// the port ready probe done while booting the application causes
 func (s *Server) defaultServer(handler http.Handler, skipFirstTLS bool) *http.Server {
 	server := &http.Server{
 		Handler: handler,
@@ -206,12 +205,7 @@ func (s *Server) defaultServer(handler http.Handler, skipFirstTLS bool) *http.Se
 		ErrorLog:       log.New(&fwdToZapWriter{logger: s.logger}, "", 0),
 	}
 	if skipFirstTLS {
-		server.ErrorLog = log.New(
-			&SkipFirstTlsToZapWriter{
-				logger:    s.logger,
-				serverPtr: server,
-			}, "", 0,
-		)
+		server.ErrorLog = log.New(&SkipFirstTlsToZapWriter{logger: s.logger}, "", 0)
 	}
 	return server
 }

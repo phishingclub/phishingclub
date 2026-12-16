@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/pem"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"github.com/phishingclub/phishingclub/acme"
 	"github.com/phishingclub/phishingclub/config"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 // seedCert writes a self signed certificate covering the given hostnames to the
@@ -95,5 +98,30 @@ func TestHandleTLSCertificate_CreatesWhenMissing(t *testing.T) {
 	}
 	if _, err := os.Stat(keyPath); err != nil {
 		t.Fatalf("expected a key to be created: %v", err)
+	}
+}
+
+// TestSkipFirstTlsToZapWriterSkipsOnlyFirst checks the first TLS handshake
+// error is dropped and every later message is logged
+func TestSkipFirstTlsToZapWriterSkipsOnlyFirst(t *testing.T) {
+	var out bytes.Buffer
+	core := zapcore.NewCore(
+		zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()),
+		zapcore.AddSync(&out), zapcore.DebugLevel,
+	)
+	l := log.New(&SkipFirstTlsToZapWriter{logger: zap.New(core).Sugar()}, "", 0)
+
+	l.Print("http: TLS handshake error from 10.0.0.1:1: EOF")
+	if out.Len() != 0 {
+		t.Fatalf("the first handshake error was logged: %s", out.String())
+	}
+	l.Print("http: some other error")
+	if !bytes.Contains(out.Bytes(), []byte("some other error")) {
+		t.Fatalf("a message after the first was dropped: %s", out.String())
+	}
+	out.Reset()
+	l.Print("http: TLS handshake error from 10.0.0.2:2: EOF")
+	if !bytes.Contains(out.Bytes(), []byte("TLS handshake error")) {
+		t.Fatalf("a later handshake error was dropped: %s", out.String())
 	}
 }
