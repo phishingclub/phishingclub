@@ -195,9 +195,6 @@ func (a *Asset) Create(
 				"Path",
 			)
 		}
-		// TODO a global asset can be attached to a global domain but
-		// a company domain can not have a global asset ( asset without company id )
-		// a company domain can not have a domain that belongs to another company
 		if asset.DomainID.IsSpecified() && !asset.DomainID.IsNull() {
 			assetDomainID := asset.DomainID.MustGet()
 			domain, err := a.DomainRepository.GetByID(

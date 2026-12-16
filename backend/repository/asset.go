@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"mime"
 	"path/filepath"
 	"slices"
@@ -55,18 +56,13 @@ func (r *Asset) GetAllByDomainAndContext(
 	queryArgs *vo.QueryArgs,
 ) (*model.Result[model.Asset], error) {
 	result := model.NewEmptyResult[model.Asset]()
-	db := r.DB
-	// domain specific context
-	// TODO this might need to be refactored such that both domain id and company is
-	// indivuadually checked, this is important to check if roles are implemented
-	if domainID != nil {
-		db = db.
-			Joins("left join domains on domains.id = assets.domain_id").
-			Select(r.joinSelectString()).
-			Where("(assets.company_id = ? OR assets.company_id IS NULL) AND domain_id = ?", companyID, domainID)
-	} else {
-		db.Where("assets.company_id = ?", companyID)
+	if domainID == nil {
+		return result, errors.New("domain id is required")
 	}
+	db := r.DB.
+		Joins("left join domains on domains.id = assets.domain_id").
+		Select(r.joinSelectString()).
+		Where("(assets.company_id = ? OR assets.company_id IS NULL) AND domain_id = ?", companyID, domainID)
 	db, err := useQuery(db, database.ASSET_TABLE, queryArgs, assetAllowedColumns...)
 	if err != nil {
 		return result, errs.Wrap(err)

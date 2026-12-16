@@ -247,6 +247,10 @@ func TestAssetListHasAllowDeny(t *testing.T) {
 		return r.Rows, nil
 	}
 	check("domain", 2)(rows(f.repo.GetAllByDomainAndContext(ctx, &d, &c, nil)))
+	// without a domain the listing is refused, it is never an unfiltered list
+	if _, err := f.repo.GetAllByDomainAndContext(ctx, nil, &c, nil); err == nil {
+		t.Fatal("a listing without a domain id must fail")
+	}
 	check("global", 2)(rows(f.repo.GetAllByGlobalContext(ctx, nil)))
 	check("company", 1)(rows(f.repo.GetAllByCompanyContext(ctx, &c, nil)))
 }
