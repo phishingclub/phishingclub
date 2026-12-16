@@ -603,3 +603,80 @@ func TestGetOrphanedPageWalk(t *testing.T) {
 		t.Fatalf("sqlite page changed: %s", page)
 	}
 }
+
+// TestRecipientGroupAddRecipients checks recipients are added to a group once,
+// whether they are already members, listed twice or more than one batch, that
+// adding the same list again changes nothing, and that other groups are left
+// alone
+func TestRecipientGroupAddRecipients(t *testing.T) {
+	db := newOrphanedDB(t)
+	ctx := context.Background()
+	repo := &RecipientGroup{DB: db}
+
+	newGroup := func(name string) *uuid.UUID {
+		id := ptrUUID()
+		if err := db.Create(&database.RecipientGroup{ID: id, CreatedAt: ptrNow(), UpdatedAt: ptrNow(), Name: name}).Error; err != nil {
+			t.Fatalf("group: %v", err)
+		}
+		return id
+	}
+	group, other := newGroup("target"), newGroup("other")
+
+	const total = 1250
+	people := make([]*uuid.UUID, 0, total)
+	for i := 0; i < total; i++ {
+		id := ptrUUID()
+		email := fmt.Sprintf("p%d@example.test", i)
+		if err := db.Create(&database.Recipient{ID: id, CreatedAt: ptrNow(), UpdatedAt: ptrNow(), Email: &email}).Error; err != nil {
+			t.Fatalf("recipient: %v", err)
+		}
+		people = append(people, id)
+	}
+	members := func(g *uuid.UUID) int64 {
+		t.Helper()
+		var n int64
+		if err := db.Model(&database.RecipientGroupRecipient{}).Where("recipient_group_id = ?", g).Count(&n).Error; err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return n
+	}
+
+	// an empty list adds nothing
+	if err := repo.AddRecipients(ctx, group, nil); err != nil || members(group) != 0 {
+		t.Fatalf("empty list: err %v, members %d", err, members(group))
+	}
+	// some members already, one of them in another group too
+	if err := repo.AddRecipients(ctx, group, people[:10]); err != nil {
+		t.Fatalf("first add: %v", err)
+	}
+	if err := repo.AddRecipients(ctx, other, people[:3]); err != nil {
+		t.Fatalf("other add: %v", err)
+	}
+	// the whole list, with the first ten again and five listed twice
+	all := append(append([]*uuid.UUID{}, people...), people[100:105]...)
+	if err := repo.AddRecipients(ctx, group, all); err != nil {
+		t.Fatalf("add all: %v", err)
+	}
+	if got := members(group); got != total {
+		t.Fatalf("group has %d members, want %d", got, total)
+	}
+	// the same list again changes nothing
+	if err := repo.AddRecipients(ctx, group, all); err != nil {
+		t.Fatalf("add again: %v", err)
+	}
+	if got := members(group); got != total {
+		t.Fatalf("group has %d members after a repeat, want %d", got, total)
+	}
+	// every recipient is in the group exactly once
+	var dup int64
+	if err := db.Raw(
+		`SELECT COUNT(*) FROM (SELECT recipient_id FROM recipient_group_recipients WHERE recipient_group_id = ? GROUP BY recipient_id HAVING COUNT(*) > 1) d`,
+		group,
+	).Scan(&dup).Error; err != nil || dup != 0 {
+		t.Fatalf("recipients in the group twice: %d, err %v", dup, err)
+	}
+	// the other group keeps only what it had
+	if got := members(other); got != 3 {
+		t.Fatalf("other group has %d members, want 3", got)
+	}
+}

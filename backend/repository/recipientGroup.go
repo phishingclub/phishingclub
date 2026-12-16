@@ -92,60 +92,33 @@ func (rg *RecipientGroup) Insert(
 	return &id, nil
 }
 
-// AddRecipients adds recipients to a recipient group
+// recipientGroupInsertBatch is how many members one insert statement holds, two
+// bind values each, far below the bind value limit of SQLite
+const recipientGroupInsertBatch = 500
+
+// AddRecipients adds recipients to a recipient group. A recipient that is
+// already in the group, or listed twice, is skipped.
 func (rg *RecipientGroup) AddRecipients(
 	ctx context.Context,
 	groupID *uuid.UUID,
 	recipients []*uuid.UUID,
 ) error {
+	if len(recipients) == 0 {
+		return nil
+	}
+	rows := make([]database.RecipientGroupRecipient, 0, len(recipients))
 	for _, recipientID := range recipients {
-		/* when performing the below optizmie we can handle the whole batch as a single operation...
-		batch = append(batch, database.RecipientGroupRecipient{
+		rows = append(rows, database.RecipientGroupRecipient{
 			RecipientID:      recipientID,
 			RecipientGroupID: groupID,
 		})
-		*/
-
-		var c int64
-		// check if the recipient already exists, if so, skip
-		res := rg.DB.
-			Model(&database.RecipientGroupRecipient{}).
-			Where("recipient_id = ? AND recipient_group_id = ?", recipientID, groupID).
-			Count(&c)
-
-		if res.Error != nil {
-			return res.Error
-		}
-		// if already in group, skip it
-		if c > 0 {
-			continue
-		}
-		res = rg.DB.
-			Model(&database.RecipientGroupRecipient{}).
-			Create(&database.RecipientGroupRecipient{
-				RecipientID:      recipientID,
-				RecipientGroupID: groupID,
-			})
-		if res.Error != nil {
-			return res.Error
-		}
 	}
-
-	/* TODO OPTIMIZE - This very slow implementation is written like this because it was faster to write
-		   than it is to setup and handle different databases sqlite, mysql, postgres.
-	       Optmize this away by checking which db type we are using and using the correct query such as
-	       IGNORE on mysql and postgres and ON CONFLICT IGNORE on sqlite or something like that..
-	*/
-	// clause.Insert ignores unique constraint violations so they do not get created, but they do not error
-	// does not work in sqlite
-	/*
-		result := db.Clauses(clause.Insert{Modifier: "OR IGNORE"}).Create(&batch)
-		if result.Error != nil {
-			return result.Error
-		}
-	*/
-
-	return nil
+	// the unique index on the recipient and the group makes a member that exists
+	// a skipped row and not an error
+	res := rg.DB.
+		Clauses(clause.OnConflict{DoNothing: true}).
+		CreateInBatches(rows, recipientGroupInsertBatch)
+	return res.Error
 }
 
 // countRecipients gets the count of recipients in a group.
