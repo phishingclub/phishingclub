@@ -180,7 +180,7 @@ func (a *APISender) ToDBMap() map[string]interface{} {
 	return m
 }
 
-// TODO should the rest of the code be moved to value object
+// HTTPHeader is one header of an API sender request or expected response
 type HTTPHeader struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
