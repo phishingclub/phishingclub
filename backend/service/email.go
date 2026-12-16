@@ -68,7 +68,6 @@ func (m *Email) AddAttachments(
 		m.AuditLogNotAuthorized(ae)
 		return errs.ErrAuthorizationFailed
 	}
-	// TODO check if the user is privliged for the message
 	email, err := m.EmailRepository.GetByID(
 		ctx,
 		messageID,
@@ -99,6 +98,9 @@ func (m *Email) AddAttachments(
 	// add attachment to message
 	attachmentIdsStr := []string{}
 	for _, attachment := range attachments {
+		if attachment.ID == nil {
+			return errs.NewValidationError(errors.New("attachment id is required"))
+		}
 		attachmentIdsStr = append(attachmentIdsStr, attachment.ID.String())
 		// get the message to ensure it exists and the user is privliged
 		_, err = m.AttachmentService.GetByID(
@@ -147,17 +149,6 @@ func (m *Email) RemoveAttachment(
 		m.AuditLogNotAuthorized(ae)
 		return errs.ErrAuthorizationFailed
 	}
-	// TODO check if the user is privliged for the email
-	_, err = m.EmailRepository.GetByID(
-		ctx,
-		emailID,
-		&repository.EmailOption{},
-	)
-	if err != nil {
-		m.Logger.Errorw("failed to remove attachment from email", "error", err)
-		return errs.Wrap(err)
-	}
-	// get the email to ensure it exists and the user is privliged
 	_, err = m.EmailRepository.GetByID(
 		ctx,
 		emailID,
