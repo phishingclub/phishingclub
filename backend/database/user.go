@@ -28,7 +28,8 @@ type User struct {
 	TOTPEnabled bool `gorm:"default:false;"`
 	TOTPSecret  string
 	TOTPAuthURL string
-	// TODO rename to MFARecoveryCode
+	// TOTPRecoveryCode is the recovery code issued with the TOTP setup. Used at
+	// login it turns off TOTP and removes the passkeys of the user
 	TOTPRecoveryCode string `gorm:"type:varchar(64);"`
 
 	// SSO id
