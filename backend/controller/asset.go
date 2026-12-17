@@ -326,12 +326,6 @@ func (a *Asset) Create(g *gin.Context) {
 			)
 			return
 		}
-		// TODO can the creation of the ID be moved to the repo
-		var domainID string
-		if domain != nil {
-			did := domain.ID.MustGet()
-			domainID = did.String()
-		}
 		name, err := vo.NewOptionalString127(g.Request.PostFormValue("name"))
 		if err != nil {
 			a.Logger.Debugw("failed to parse name",
@@ -365,6 +359,7 @@ func (a *Asset) Create(g *gin.Context) {
 					"error", err,
 				)
 				a.Response.ValidationFailed(g, "CompanyID", err)
+				return
 			}
 			companyID.Set(cid)
 		} else {
@@ -375,21 +370,14 @@ func (a *Asset) Create(g *gin.Context) {
 		assetDescription := nullable.NewNullableWithValue(*description)
 		assetPath := nullable.NewNullableWithValue(*path)
 		assetDomainID := nullable.NewNullNullable[uuid.UUID]()
-		if len(domainID) > 0 {
-			did, err := uuid.Parse(domainID)
-			if err != nil {
-				a.Logger.Debugw("failed to parse domain id",
-					"error", err,
-				)
-				a.Response.ValidationFailed(g, "DomainID", err)
-				return
-			}
+		if domain != nil {
+			did := domain.ID.MustGet()
 			assetDomainID.Set(did)
 			// if the asset belongs to a domain it must not be 'global' context
 			if !companyID.IsSpecified() {
 				a.Logger.Debugw(
 					"cant add a shared asset to a company owned domain",
-					"domainID", domainID,
+					"domainID", did.String(),
 					"domainOwnerCompanyID", companyID,
 				)
 				a.Response.ValidationFailed(
