@@ -401,7 +401,6 @@ func main() {
 			logger.Fatalw("failed to handle the installers initial setup", "error", err)
 		}
 	}
-	// TODO run migrations for existing databases
 
 	// interactive account recovery
 	if *flagRecovery {
