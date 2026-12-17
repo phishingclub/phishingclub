@@ -332,17 +332,9 @@ func (d *Domain) validate(isNew bool) error {
 			))
 		}
 	}
-	/*
-		// TODO hostWebsite vs redirectURL are mutually exclusive
-		hostWebsite := d.HostWebsite.MustGet()
-		redirectURL := d.RedirectURL.MustGet()
-			redirectURLLen := len(redirectURL.String())
-			if hostWebsite && redirectURLLen > 0 {
-				return validate.WrapErrorWithField(
-					errors.New("both can not be set"),
-					"Host website and redirect url",
-				)
-				} */
+	// hostWebsite and redirectURL may both be set. The redirect is checked first.
+	// A redirect to a path on the same domain leaves that path served by the
+	// website, so every other path can be sent to the site
 	return nil
 }
 
