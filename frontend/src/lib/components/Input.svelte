@@ -1,5 +1,6 @@
 <script>
-	// TODO consider renaming component this to ? as it is more than just an input
+	// a label over a text input, the value is set on every key up. With submitOnEnter
+	// the Enter key submits the form around it. Used by the login form
 
 	// props
 	let {

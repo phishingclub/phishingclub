@@ -6,7 +6,6 @@
 	import { fade } from 'svelte/transition';
 	import { onMount, tick } from 'svelte';
 	import FormButton from './FormButton.svelte';
-	import Input from './Input.svelte';
 	import TextField from './TextField.svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import FormError from './FormError.svelte';
