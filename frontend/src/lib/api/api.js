@@ -28,6 +28,24 @@ import {
  */
 
 /**
+ * ImportRecipient is a recipient as a CSV import row holds it. Every field
+ * but the email is a string or null.
+ *
+ * @typedef {object} ImportRecipient
+ * @property {string} email
+ * @property {string|null} phone
+ * @property {string|null} extraIdentifier
+ * @property {string|null} firstName
+ * @property {string|null} lastName
+ * @property {string|null} position
+ * @property {string|null} department
+ * @property {string|null} city
+ * @property {string|null} country
+ * @property {string|null} misc
+ * @property {string|null} language
+ */
+
+/**
  * TableURLParams is a type that represents the query parameters for a table.
  *
  * @typedef {object} TableURLParams
@@ -3509,14 +3527,12 @@ export class API {
 		 *
 		 * @param {string} name
 		 * @param {string} companyID
-		 * @param {Object[]} recipients // TODO define type for recipient
 		 * @returns {Promise<ApiResponse>}
 		 */
-		createGroup: async (name, companyID, recipients) => {
+		createGroup: async (name, companyID) => {
 			return await postJSON(this.getPath('/recipient/group'), {
 				name: name,
-				companyID: companyID,
-				recipients: recipients ?? []
+				companyID: companyID
 			});
 		},
 
@@ -3645,7 +3661,7 @@ export class API {
 		 * Import recipients.
 		 *
 		 * @param {Object} import
-		 * @param {Object[]} import.recipients // TODO define type for recipients
+		 * @param {ImportRecipient[]} import.recipients
 		 * @param {string} import.companyID
 		 * @param {boolean} import.ignoreOverwriteEmptyFields existing recipient data for empty fields
 		 * @param {Array<{file: string, line: number}>} [import.notUTF8] lines of the files that are not UTF-8
@@ -3664,7 +3680,7 @@ export class API {
 		 * Import recipients to a group.
 		 *
 		 * @param {Object} import
-		 * @param {Object[]} import.recipients // TODO define type for recipients
+		 * @param {ImportRecipient[]} import.recipients
 		 * @param {string} import.groupID
 		 * @param {string} import.companyID
 		 * @param {boolean} import.ignoreOverwriteEmptyFields existing recipient data for empty fields
@@ -3698,7 +3714,7 @@ export class API {
 		 * Add recipients to a group.
 		 *
 		 * @param {string} groupID
-		 * @param {Object[]} recipients // TODO define type for recipients
+		 * @param {string[]} recipients IDs of the recipients
 		 * @returns {Promise<ApiResponse>}
 		 */
 		addToGroup: async (groupID, recipients) => {
@@ -3711,7 +3727,7 @@ export class API {
 		 * Remove recipients from a group.
 		 *
 		 * @param {string} groupID
-		 * @param {*[]} recipients // TODO define type for recipients
+		 * @param {string[]} recipients IDs of the recipients
 		 * @returns {Promise<ApiResponse>}
 		 */
 		removeFromGroup: async (groupID, recipients) => {

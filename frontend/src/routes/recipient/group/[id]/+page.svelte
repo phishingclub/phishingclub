@@ -77,7 +77,6 @@
 	let mapToSelectableRecipients = new BiMap({});
 	let selectedAddRecipients = $state.raw([]);
 	let selectedAddRecipientsPaginatedChunk = $state.raw([]);
-	let allAddRecipientsInGroup = [];
 
 	let importForm = $state(null);
 	let importError = $state('');
@@ -225,13 +224,10 @@
 			if (!res.success) {
 				throw res.error;
 			}
-			// filter out recipients that are already selected
+			// filter out recipients that are already selected. Members of the group
+			// are listed too, adding one again changes nothing
 			res.data.rows = res.data.rows.filter(
 				(r) => !selectedAddRecipients.find((sr) => sr.id === r.id)
-			);
-			// TODO ! filter out recipients that are already in the group
-			res.data.rows = res.data.rows.filter(
-				(r) => !allAddRecipientsInGroup.find((sr) => sr.id === r.id)
 			);
 
 			/** @type {Record<string, string>} */
@@ -492,7 +488,6 @@
 
 	const closeAddRecipientModal = () => {
 		isAddRecipientModalVisible = false;
-		allAddRecipientsInGroup = [];
 		selectedAddRecipients = [];
 		selectedAddRecipientsPaginatedChunk = [];
 		addRecipientForm.reset();

@@ -35,7 +35,7 @@ export const firstNotUTF8Line = async (file) => {
 /**
  * Parse CSV file to recipients
  * @param {File} file - CSV file
- * @returns {Promise<{recipients: Array<*>, skipped: Array<{line: number, reason: string, row: object}>, notUTF8Line: number|null}>}
+ * @returns {Promise<{recipients: Array<import('$lib/api/api.js').ImportRecipient>, skipped: Array<{line: number, reason: string, row: object}>, notUTF8Line: number|null}>}
  **/
 export const parseCSVToRecipients = async (file) => {
 	const notUTF8Line = await firstNotUTF8Line(file);

@@ -85,8 +85,7 @@
 
 	let formValues = $state({
 		name: null,
-		companyID: null,
-		recipients: []
+		companyID: null
 	});
 
 	let dynamicFormValues = $state({
@@ -259,17 +258,12 @@
 
 	const create = async () => {
 		try {
-			const res = await api.recipient.createGroup(
-				formValues.name,
-				contextCompanyID,
-				formValues.recipients
-			);
+			const res = await api.recipient.createGroup(formValues.name, contextCompanyID);
 			if (!res.success) {
 				modalError = res.error;
 				return;
 			}
 			addToast('Group created', 'Success');
-			formValues.recipients = [];
 			refreshGroups();
 			closeModal();
 		} catch (e) {
