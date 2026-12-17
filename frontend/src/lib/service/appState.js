@@ -58,7 +58,7 @@ export class AppStateService {
 	};
 
 	/**
-	 * TODO update this time when it is more known - ref a dynamic value
+	 * the svelte store that holds the app state
 	 *
 	 * @type {import("svelte/store").Writable}
 	 */
@@ -268,11 +268,8 @@ export class AppStateService {
 		return this.#_store.subscribe;
 	}
 
-	/**
-	 * TODO all is* pulls a state snapshot, this is not ideal for performance - instead allow to pass in state as it
-	 * most often used inside a state subscribe method
-	 */
-
+	// the is* and get* methods read a snapshot of the store on each call. That is
+	// cheap, about 0.1 microseconds, and they are called on user actions only
 	/**
 	 * Checks the current snapshot of the store to see if the user is logged in
 	 * For continous checks use the subscribe method

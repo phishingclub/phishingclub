@@ -204,7 +204,8 @@
 	let previewRenderDelay = 250;
 	let isRenderingPreview = false;
 	let previousQRCode = '';
-	let previousQRHash = 0;
+	// the url and the dot size of previousQRCode
+	let previousQRKey = '';
 
 	let isPreviewVisible = $state(false);
 	let fileInputRef = $state();
@@ -1288,16 +1289,14 @@
 			if (rr && rr[2]) {
 				dotSize = Number(rr[2]);
 			}
-			const qrHash = `${_qrURL}${dotSize}`
-				.split('')
-				.reduce((a, b) => ((a << 5) - a + b.charCodeAt(0)) | 0, 0); // TODO add credits for hashing func
-			if (previousQRHash === qrHash) {
+			const qrKey = JSON.stringify([_qrURL, dotSize]);
+			if (previousQRKey === qrKey) {
 				text = text.replace(r, (match, urlVar, size) => {
 					return previousQRCode;
 				});
 			} else {
 				const qr = await generateQR(_qrURL, dotSize);
-				previousQRHash = qrHash;
+				previousQRKey = qrKey;
 				previousQRCode = qr;
 				text = text.replace(r, (match, urlVar, size) => {
 					return qr;
