@@ -73,12 +73,6 @@ func (a *Asset) GetContentByID(g *gin.Context) {
 		a.Response.ValidationFailed(g, "Domain", err)
 		return
 	}
-	// if the target is the global folder, use the global folder
-	if domain.String() == data.ASSET_GLOBAL_FOLDER {
-		// TODO this shold require special permissions or be prefixed with a special path
-		// such as the company name or something that is prefixed
-		_ = data.ASSET_GLOBAL_FOLDER
-	}
 	// create root filesystem for secure asset access
 	root, err := os.OpenRoot(a.StaticAssetPath)
 	if err != nil {
