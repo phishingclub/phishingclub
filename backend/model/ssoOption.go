@@ -18,7 +18,7 @@ type SSOOption struct {
 	// ProviderType is "entra" or "oidc". An empty value is treated as "entra"
 	// so configurations stored before generic OIDC support keep working.
 	ProviderType string                `json:"providerType"`
-	ClientID     vo.OptionalString64   `json:"clientID"`
+	ClientID     vo.OptionalString255  `json:"clientID"`
 	TenantID     vo.OptionalString64   `json:"tenantID"`
 	ClientSecret vo.OptionalString1024 `json:"clientSecret"`
 	RedirectURL  vo.OptionalString1024 `json:"redirectURL"`
@@ -35,7 +35,7 @@ func NewSSOOptionDefault() *SSOOption {
 	return &SSOOption{
 		Enabled:      false,
 		ProviderType: data.SSOProviderEntra,
-		ClientID:     *vo.NewEmptyOptionalString64(),
+		ClientID:     *vo.NewEmptyOptionalString255(),
 		TenantID:     *vo.NewEmptyOptionalString64(),
 		ClientSecret: *vo.NewEmptyOptionalString1024(),
 		RedirectURL:  *vo.NewEmptyOptionalString1024(),
