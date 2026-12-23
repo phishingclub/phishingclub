@@ -403,13 +403,17 @@
 		passkeyAddError = '';
 	};
 
+	// a rate limited response has no body, so res.error is not readable
+	const passkeyErrorMessage = (res) =>
+		res.statusCode === 429 ? 'Too many attempts, try again in a moment' : res.error;
+
 	const onSubmitAddPasskey = async () => {
 		passkeyAddError = '';
 		isPasskeySubmitting = true;
 		try {
 			const begin = await api.user.registerPasskey(addPasskeyFormValues.password);
 			if (!begin.success) {
-				passkeyAddError = begin.error;
+				passkeyAddError = passkeyErrorMessage(begin);
 				return;
 			}
 			let credential;
@@ -425,7 +429,7 @@
 				credential
 			);
 			if (!res.success) {
-				passkeyAddError = res.error;
+				passkeyAddError = passkeyErrorMessage(res);
 				return;
 			}
 			addToast('Passkey added', 'Success');
@@ -465,7 +469,7 @@
 				removePasskeyFormValues.password
 			);
 			if (!res.success) {
-				passkeyRemoveError = res.error;
+				passkeyRemoveError = passkeyErrorMessage(res);
 				return;
 			}
 			addToast('Passkey removed', 'Success');
