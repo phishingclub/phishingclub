@@ -388,8 +388,8 @@
 					<Note class="mb-2">Needs SSO on.</Note>
 				{/if}
 				<SelectSquare
-					label="TOTP after SSO?"
-					toolTipText="Asks for the portal TOTP code after the provider sign in."
+					label="MFA after SSO?"
+					toolTipText="Asks for a portal passkey or authenticator code after the provider sign in."
 					options={yesNo}
 					disabled={isBusy}
 					bind:value={form.ssoRequireTOTP}
