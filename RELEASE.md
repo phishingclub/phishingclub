@@ -6,6 +6,7 @@
 - Added confirmation when a Bait Box update changes where stored credentials are sent
 - Added auto refresh is off when the campaign is closed
 - Fix Entra ID and OIDC admin login trusted the mail address, now bound to the provider subject
+- Fix SSO client ID was limited to 64 characters
 - Fix break glass login not possible with exclusive SSO
 - Fix slow adding of many recipients to a group
 - Fix failed campaign creation left a half made campaign behind
