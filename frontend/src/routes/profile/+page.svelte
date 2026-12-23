@@ -575,8 +575,12 @@
 					description={!hasPassword
 						? ''
 						: isMFAEnabled
-							? 'Sign in asks for a code from your authenticator app.'
-							: 'Confirm your password to set up an authenticator app.'}
+							? passkeys.length
+								? 'Sign in asks for a passkey or a code from your authenticator app.'
+								: 'Sign in asks for a code from your authenticator app.'
+							: passkeys.length
+								? 'Sign in asks for a passkey. You can also set up an authenticator app.'
+								: 'Confirm your password to set up an authenticator app.'}
 				>
 					{#if hasPassword}
 						{#if isMFAEnabled}
@@ -591,7 +595,7 @@
 									variant="danger-outline"
 									onclick={() => {
 										isDisableMFAModalVisible = true;
-									}}>Disable MFA</Button
+									}}>Disable authenticator app</Button
 								>
 							</div>
 						{:else}
@@ -599,7 +603,11 @@
 								<div>
 									<div class="text-sm flex items-center gap-2 mt-2 mb-2">
 										<span class="text-gray-500 dark:text-gray-400">Status</span>
-										<StatusBadge tone="warning">Not enabled</StatusBadge>
+										{#if passkeys.length}
+											<StatusBadge tone="success">Enabled</StatusBadge>
+										{:else}
+											<StatusBadge tone="warning">Not enabled</StatusBadge>
+										{/if}
 									</div>
 									<PasswordField
 										required
@@ -611,7 +619,7 @@
 									<FormError message={mfaSetupError} />
 								</div>
 								<div class={footerClass}>
-									<FormButton size={'large'}>Set up MFA</FormButton>
+									<FormButton size={'large'}>Set up authenticator app</FormButton>
 								</div>
 							</Form>
 						{/if}
@@ -713,7 +721,7 @@
 		<!-- Modals -->
 		<Modal
 			bind:visible={isDisableMFAModalVisible}
-			headerText="Disable Multi-Factor Authentication"
+			headerText="Disable authenticator app"
 			onClose={closeDisableMFAModal}
 		>
 			<FormGrid onsubmit={onClickDisableMFA}>
@@ -722,8 +730,10 @@
 						<div class="space-y-4 w-full">
 							<div class="bg-gray-50 dark:bg-gray-700 p-4 rounded-md">
 								<p class="text-sm text-gray-700 dark:text-gray-300">
-									Disabling MFA will reduce the security of your account. Please confirm this action
-									by entering a verification code.
+									{passkeys.length
+										? 'Sign in will ask for a passkey only.'
+										: 'Disabling it will reduce the security of your account.'} Please confirm this
+									action by entering a verification code.
 								</p>
 							</div>
 
@@ -738,7 +748,7 @@
 						</div>
 					</FormColumn>
 				</FormColumns>
-				<FormFooter closeModal={closeDisableMFAModal} okText="Disable MFA" />
+				<FormFooter closeModal={closeDisableMFAModal} okText="Disable" />
 			</FormGrid>
 		</Modal>
 		<Modal
