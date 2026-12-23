@@ -100,7 +100,7 @@ func (s *SSO) Upsert(
 
 	// if the config is incomplete, we clear it
 	if !ssoOpt.Enabled {
-		ssoOpt.ClientID = *vo.NewEmptyOptionalString64()
+		ssoOpt.ClientID = *vo.NewEmptyOptionalString255()
 		ssoOpt.TenantID = *vo.NewEmptyOptionalString64()
 		ssoOpt.ClientSecret = *vo.NewEmptyOptionalString1024()
 		ssoOpt.RedirectURL = *vo.NewEmptyOptionalString1024()
