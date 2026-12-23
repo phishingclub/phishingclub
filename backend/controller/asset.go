@@ -244,7 +244,9 @@ func (a *Asset) GetAllForContext(g *gin.Context) {
 		queryArgs,
 	)
 	// handle responses
-	a.handleErrors(g, err)
+	if ok := a.handleErrors(g, err); !ok {
+		return
+	}
 	a.Response.OK(g, assets)
 }
 
