@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.47.0] - 2026-12-23
+- Added passkeys as MFA for admin users and company portal users
+- Added Reset MFA for company portal users, removes authenticator app and passkeys
+- Added confirmation when a Bait Box update changes where stored credentials are sent
+- Added auto refresh is off when the campaign is closed
+- Fix Entra ID and OIDC admin login trusted the mail address, now bound to the provider subject
+- Fix break glass login not possible with exclusive SSO
+- Fix slow adding of many recipients to a group
+- Fix failed campaign creation left a half made campaign behind
+- Fix failed multi file upload left files behind
+- Fix asset upload continued after an invalid company ID
+- Fix asset list sent a broken response on errors
+- Fix long user agent panicked remote browser session
+- Fix search with special characters such as & and #
+- Fix campaign stats said of visits instead of of clicked
+
 ## [1.46.0] - 2026-12-10
 - Added company portal
 - Added experimental Postgres support
