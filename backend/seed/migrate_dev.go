@@ -4,6 +4,7 @@ package seed
 
 import (
 	"context"
+	"os"
 
 	"github.com/brianvoe/gofakeit/v7"
 	"github.com/go-errors/errors"
@@ -17,6 +18,22 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
+
+// test domains
+var (
+	TEST_DOMAIN_NAME_1 = devDomain("phishing.club.microsoft")
+	TEST_DOMAIN_NAME_2 = devDomain("phishing.club.google")
+	TEST_DOMAIN_NAME_3 = devDomain("phishing.club.vikings")
+	TEST_DOMAIN_NAME_4 = devDomain("phishing.club.dark-water")
+)
+
+// devDomain puts name under DEV_DOMAIN, which is test when unset
+func devDomain(name string) string {
+	if domain := os.Getenv("DEV_DOMAIN"); domain != "" {
+		return name + "." + domain
+	}
+	return name + ".test"
+}
 
 const (
 	// test company
@@ -36,12 +53,6 @@ const (
 
 	// test templates
 	TEST_TEMPLATE_NAME_MULTILINGUAL = "Phishing (multilingual)"
-
-	// test domains
-	TEST_DOMAIN_NAME_1 = "phishing.club.microsoft.test"
-	TEST_DOMAIN_NAME_2 = "phishing.club.google.test"
-	TEST_DOMAIN_NAME_3 = "phishing.club.vikings.test"
-	TEST_DOMAIN_NAME_4 = "phishing.club.dark-water.test"
 
 	// test recipients
 	TEST_RECIPIENT_EMAIL_1 = "alice@black-boat.test"

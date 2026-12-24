@@ -25,24 +25,26 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+var DEV_PORTAL_DOMAIN = devDomain("portal")
+
 // the development company portal: a company with the portal on at
 // https://portal.test and a company admin with a known password and TOTP
 // secret, so the portal dev server works against the real backend
 const (
 	DEV_PORTAL_COMPANY_NAME = "Portal Demo Corp"
-	DEV_PORTAL_DOMAIN       = "portal.test"
 	DEV_PORTAL_USERNAME     = "portaladmin"
 	DEV_PORTAL_EMAIL        = "portaladmin@portal-demo.test"
 	DEV_PORTAL_PASSWORD     = "portal-dev-password-1234"
 	DEV_PORTAL_TOTP_SECRET  = "JBSWY3DPEHPK3PXP"
 )
 
+var DEV_PORTAL_SHARED_DOMAIN = devDomain("clients.portal")
+
 // the development shared login host: a second company that signs in on
 // https://clients.portal.test with its own company admin, same password
 // and TOTP secret as the first
 const (
 	DEV_PORTAL_SHARED_COMPANY_NAME = "Shared Portal Corp"
-	DEV_PORTAL_SHARED_DOMAIN       = "clients.portal.test"
 	DEV_PORTAL_SHARED_USERNAME     = "sharedadmin"
 	DEV_PORTAL_SHARED_EMAIL        = "sharedadmin@shared-demo.test"
 )
