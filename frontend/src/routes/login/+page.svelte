@@ -444,6 +444,25 @@
 							>Password</label
 						>
 						<div class="relative flex items-center justify-end">
+							<input
+								required
+								onkeyup={(event) => {
+									const t = /** @type {HTMLInputElement} */ (event.target);
+									formValues.password = t.value;
+								}}
+								onkeydown={(event) => {
+									if (event.key === 'Enter') {
+										onSubmitLogin('password', null);
+									}
+								}}
+								value={formValues.password}
+								autocomplete="off"
+								tabindex="0"
+								type={inputType}
+								id="Password"
+								name="Password"
+								class="relative w-full p-2 pr-12 rounded-md border-2 border-transparent bg-pc-lightblue text-pc-darkblue dark:bg-gray-800 dark:border-gray-600 dark:text-white focus:outline-none focus:ring-0 focus:border-cta-blue dark:focus:border-highlight-blue transition-colors duration-200"
+							/>
 							<button
 								type="button"
 								class="pc-focus absolute h-8 w-8 z-10 mr-2 p-1 rounded hover:opacity-70"
@@ -465,25 +484,6 @@
 									/>
 								{/if}
 							</button>
-							<input
-								required
-								onkeyup={(event) => {
-									const t = /** @type {HTMLInputElement} */ (event.target);
-									formValues.password = t.value;
-								}}
-								onkeydown={(event) => {
-									if (event.key === 'Enter') {
-										onSubmitLogin('password', null);
-									}
-								}}
-								value={formValues.password}
-								autocomplete="off"
-								tabindex="0"
-								type={inputType}
-								id="Password"
-								name="Password"
-								class="relative w-full p-2 pr-12 rounded-md border-2 border-transparent bg-pc-lightblue text-pc-darkblue dark:bg-gray-800 dark:border-gray-600 dark:text-white focus:outline-none focus:ring-0 focus:border-cta-blue dark:focus:border-highlight-blue transition-colors duration-200"
-							/>
 						</div>
 					</div>
 					{/if}
