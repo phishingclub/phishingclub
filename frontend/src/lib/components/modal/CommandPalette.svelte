@@ -100,51 +100,39 @@
 
 		// add development mode links (open in new window)
 		if (import.meta.env.DEV) {
+			const host = window.location.hostname;
+			const devDomain = import.meta.env.VITE_DEV_DOMAIN || 'test';
 			items.push({
 				label: 'Database',
-				url: 'http://localhost:8101',
+				url: `http://${host}:8101`,
 				category: 'Development',
 				external: true
 			});
 
 			items.push({
 				label: 'Mailbox',
-				url: 'http://localhost:8102',
-				category: 'Development',
-				external: true
-			});
-
-			items.push({
-				label: 'Logs',
-				url: 'http://localhost:8103',
-				category: 'Development',
-				external: true
-			});
-
-			items.push({
-				label: 'Stats',
-				url: 'http://localhost:8104',
+				url: `http://${host}:8102`,
 				category: 'Development',
 				external: true
 			});
 
 			items.push({
 				label: 'Test Page',
-				url: 'http://localhost:8107',
+				url: `http://${host}:8107`,
 				category: 'Development',
 				external: true
 			});
 
 			items.push({
 				label: 'Keycloak',
-				url: 'http://keycloak.test:8108',
+				url: `http://keycloak.${devDomain}:8108`,
 				category: 'Development',
 				external: true
 			});
 
 			items.push({
-				label: 'Bait Box (local)',
-				url: 'https://localhost:8113',
+				label: 'Bait Box',
+				url: `https://${host}:8113`,
 				category: 'Development',
 				external: true
 			});
