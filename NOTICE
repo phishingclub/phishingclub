@@ -11,13 +11,15 @@ DUAL LICENSE NOTICE
 This software is available under a dual licensing model:
 
 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-   - For open source use, educational purposes, and non-commercial applications
+   - Allows any use, including commercial use, without a fee
    - Full license text available in the LICENSE file
-   - Source code must be made available when distributed or used as a network service
+   - If you distribute the software, or let users interact with a modified
+     version over a network, you must make the source code available as
+     the license describes
 
 2. Commercial License
-   - For commercial use without AGPL restrictions
-   - For proprietary integrations and SaaS offerings
+   - For those who do not want to meet the AGPL-3.0 conditions, for example
+     to keep modifications private or to distribute proprietary products
    - Contact license@phishing.club for commercial licensing terms
 
 ================================================================================

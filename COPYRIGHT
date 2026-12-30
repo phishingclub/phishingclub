@@ -31,19 +31,17 @@ DUAL LICENSING
 
 Phishing Club is available under a dual licensing model:
 
-1. Open Source License (AGPL-3.0)
-   - Free for open source projects
-   - Free for educational and research use
-   - Free for internal security testing
-   - Requires source code disclosure for network services
+1. GNU Affero General Public License v3.0 (AGPL-3.0)
+   - Allows any use, including commercial use, without a fee
+   - Full license text available in the LICENSE file
+   - If you distribute the software, or let users interact with a modified
+     version over a network, you must make the source code available as
+     the license describes
 
 2. Commercial License
-   - Removes AGPL restrictions
-   - Allows proprietary use and distribution
-   - Enables SaaS offerings without source disclosure
-   - Includes commercial support options
-
-For commercial licensing inquiries, contact: license@phishing.club
+   - For those who do not want to meet the AGPL-3.0 conditions, for example
+     to keep modifications private or to distribute proprietary products
+   - Contact license@phishing.club for commercial licensing terms
 
 ================================================================================
 
