@@ -83,10 +83,23 @@ export class Session {
 	 * @throws {Error} if session ping fails
 	 */
 	async ping() {
+		// ask first, a ping without a session answers 401
+		if (!this.#appStateService.isLoggedIn()) {
+			const state = await this.#apiClient.session.state();
+			if (!state.success || !state.data.signedIn) {
+				this.#appStateService.setLogin(AppStateService.LOGIN.LOGGED_OUT);
+				return;
+			}
+		}
 		this.#log('pinging...');
 		const sessionPingResult = await this.#apiClient.session.ping();
 		// user is not logged in
 		if (!sessionPingResult.success) {
+			// only a 401 ends a logged in session, so that a failing server does not
+			// stop the pings of a user who is still logged in
+			if (sessionPingResult.statusCode !== 401 && this.#appStateService.isLoggedIn()) {
+				return;
+			}
 			this.#appStateService.setLogin(AppStateService.LOGIN.LOGGED_OUT);
 			return;
 		}

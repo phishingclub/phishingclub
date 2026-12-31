@@ -2607,6 +2607,15 @@ export class API {
 		},
 
 		/**
+		 * Tells whether there is a signed in session, without a 401 when there is none.
+		 *
+		 * @returns {Promise<ApiResponse>}
+		 */
+		state: async () => {
+			return await getJSON(this.getPath(`/session/state`));
+		},
+
+		/**
 		 * Revoke a session.
 		 *
 		 * @param {string} sessionID

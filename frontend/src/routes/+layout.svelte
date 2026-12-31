@@ -115,6 +115,9 @@
 
 			updateCheckIntervalId = setInterval(
 				async () => {
+					if (!appState.isLoggedIn()) {
+						return;
+					}
 					await checkForUpdate();
 				},
 				1000 * 60 * 60

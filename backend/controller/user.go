@@ -80,6 +80,21 @@ type User struct {
 	Config      *config.Config
 }
 
+// sessionState is the answer of the public session state route
+type sessionState struct {
+	SignedIn bool `json:"signedIn"`
+}
+
+// SessionState tells the page whether the request holds a signed in session,
+// so a signed out page needs no failed request to find out. The session cookie
+// is checked as on the session routes, so an expired session or a changed IP is
+// handled the same way. It answers 200 with signedIn only.
+func (c *User) SessionState(g *gin.Context) {
+	session, err := c.SessionService.GetAndExtendSession(g)
+	signedIn := err == nil && model.IsAdminServerUser(session.User)
+	c.Response.OK(g, &sessionState{SignedIn: signedIn})
+}
+
 // Create creates a new user
 func (c *User) Create(g *gin.Context) {
 	session, _, ok := c.handleSession(g)

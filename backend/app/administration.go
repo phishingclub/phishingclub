@@ -78,6 +78,8 @@ const (
 	// session
 	ROUTE_V1_SESSION_ID   = "/api/v1/session/:id"
 	ROUTE_V1_SESSION_PING = "/api/v1/session/ping"
+	// public, tells a signed out page apart without a 401
+	ROUTE_V1_SESSION_STATE = "/api/v1/session/state"
 	// company
 	ROUTE_V1_COMPANY                   = "/api/v1/company"
 	ROUTE_V1_COMPANY_ID                = "/api/v1/company/:id"
@@ -450,6 +452,7 @@ func setupRoutes(
 		GET(ROUTE_V1_READY, controllers.Health.Health).
 		// login, logout and session
 		GET(ROUTE_V1_SESSION_PING, middleware.SessionHandler, controllers.User.SessionPing).
+		GET(ROUTE_V1_SESSION_STATE, controllers.User.SessionState).
 		POST(ROUTE_V1_USER_LOGIN, middleware.LoginRateLimiter, controllers.User.Login).
 		POST(ROUTE_V1_USER_LOGOUT, controllers.User.Logout).
 		// install
